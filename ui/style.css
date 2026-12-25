@@ -38,6 +38,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .wm{font-size:30px;line-height:1;display:flex;gap:9px;align-items:center}
 .wm svg{width:23px;height:31px}
 .bar p{font-size:16px;margin-top:6px}
+.bar p,.bar .link,.wm{text-shadow:0 0 3px var(--sky1),0 0 7px var(--sky1),0 0 12px var(--sky1)}
 .bar .link{margin-top:2px}
 .bar .link:first-of-type{margin-left:auto}
 .boat{cursor:pointer;transform:translate(var(--x),var(--y)) scale(var(--k));transition:transform 3.2s cubic-bezier(.45,.05,.25,1),opacity .8s;outline:0}
