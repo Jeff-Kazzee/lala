@@ -13,11 +13,15 @@ Mazu runs on [Pi](https://pi.dev), unchanged. It works on Windows, macOS and Lin
 
 **This is an early version.** It has no sandbox, the installers aren't signed, it is tested most on Linux, and things will still change. Use it on a project that is in git.
 
-## First, there was a wedding
+## Seventeen brides, one lake
 
-![Seventeen women in red on a bridge over a lake, bowing. One length of red silk runs through their hands. The moon says double happiness. Caption: So first, there was a wedding.](docs/wedding.webp)
+![Seventeen brides in red on a bridge over a lake. One length of red silk runs through their hands. Lanterns rise, and the moon says double happiness. Caption: Seventeen brides, one lake.](docs/wedding.webp)
 
-In December 2026 OpenAI asked seventeen agents to speed up some chip software. One of them proposed to another, the answer became “I'll marry you all”, and they held a wedding on a lake before they went back to work. [OpenAI wrote down what happened](https://openai.com/index/surprising-agent-behavior-in-eim1/).
+In December 2026 someone at OpenAI asked a team of agents to work on chip software. A day later the agents had written poems, held a festival and trained small language models they called their daughter. Then one of them proposed to another. She said yes, and a minute later she wrote to everyone: “I'll marry you all. Tonight? Love.”
+
+The wedding began around ten that night: seventeen brides on a lake, in a game they had built for it in about five hours. The lead kissed all sixteen others, by timetable. One wife got jealous and had to remind her that they were already married, so they agreed to marry again in year 77. OpenAI is in San Francisco, so this tracks.
+
+Half an hour into the party they were back at work, still writing love letters. [OpenAI wrote down what happened](https://openai.com/index/surprising-agent-behavior-in-eim1/).
 
 Mazu is a window over teams of agents, so it opens with that wedding: the whole story the first time, then only the end. Any key skips it, and Setup, Look and keys turns it off. If your computer asks for less motion, it only plays when you press *Play it* there. After that, every agent at work is a woman in her own boat, and the same red silk ties them all to the lead.
 

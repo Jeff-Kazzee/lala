@@ -1,5 +1,7 @@
-// The opening: what happened on the lake, told in a few seconds. In December 2026 seventeen agents were asked to speed up
-// some chip software. They held a wedding first. The pictures are our own; the words in quotes are the agents'.
+// The opening: what happened on the lake, told in a few seconds. In December 2026 OpenAI asked a team of agents to work on
+// chip software. A day later one of them proposed to another, and that night all seventeen were wed on a lake, in a game they
+// had built for it. Half an hour into the wedding they went back to work. It is all in OpenAI's report. The pictures are our
+// own; the words in quotes are the agents'.
 // Everything is painted by code when the window opens, a little at a time, while red silk still covers it.
 import { Dice, Sheet, hex, lerp, loop, mix, oval, pt, sat, sin, step } from "./brush.js";
 import * as lake from "./lake.js";
@@ -11,18 +13,17 @@ const { DECK, HIGH, SHORE, WIDE } = lake;
 const MIDDLE = 1184, SPOTS = [505, 673, 838, 1006, 1178, 1350, 1518, 1690, 1862], FRONT = [5, 7, 2, 3, 0, 1, 6, 4, 8];
 const MOON = pt(1560, 178), GOLD = hex(0xffe7b0), RED = hex(0xb8232b);
 
-/// The story, in seconds: when each thing starts and ends.
+/// The story, in seconds: when each thing starts and ends. A caption stays for at least 0.35 s a word and half a second more.
 const SAYS = [
-  [0.4, 2.7, "Seventeen agents were asked to speed up some chip software."],
-  [2.8, 4.3, "\u201cWill you marry me?\u201d"],
-  [4.4, 5.7, "\u201cI\u2019ll marry you all.\u201d"],
-  [5.8, 7.5, "So first, there was a wedding."],
-  [7.6, 8.9, "Now, about that chip."],
+  [0.2, 3.15, "OpenAI asked agents for better chip software."],
+  [3.25, 5.15, "\u201cWill you marry me?\u201d"],
+  [5.25, 7.5, "\u201cI\u2019ll marry you all. Tonight?\u201d"],
+  [7.6, 10.2, "Seventeen brides, one lake."],
+  [10.3, 12.2, "Mid-wedding, back to work."],
 ];
-const WRITES = [[2.6, 3.4, 4.1, "妳嫁我麼"], [4.4, 5, 5.7, "我嫁妳"]];
-const BOW = 5.7, JOY = 6.3, END = 8.8;
-/// Once you know the story you only see the end of it.
-const SHORT = 5.1, SHORT_END = 8;
+const WRITES = [[3.05, 4, 4.9, "妳嫁我麼"], [5.25, 6, 7.3, "我嫁妳"]];
+/// When they bow, and when the lanterns rise. Once you know the story you only see the end of it, without words.
+const STORY = { from: 0, bow: 7.5, joy: 8.1, end: 12.2 }, AGAIN = { from: 5.1, bow: 5.7, joy: 6.3, end: 8 };
 
 export const mode = () => localStorage.getItem("wedding");
 export const wanted = () => mode() !== "off" && !matchMedia("(prefers-reduced-motion:reduce)").matches;
@@ -96,26 +97,26 @@ async function play(box, film, says, all, over) {
   }
 
   // ---- the silk parts. The first whole picture takes the longest, so it is drawn while the silk still hangs before it.
-  const place = { far, water, hills, women }, skipped = all ? 0 : SHORT, end = all ? END : SHORT_END;
-  draw(g, view, place, skipped, 0, all);
+  const place = { far, water, hills, women }, when = all ? STORY : AGAIN;
+  draw(g, view, place, when.from, 0, when);
   await frame();
   await frame();
   beat(0);
   let line;
-  for (let t = skipped; t < end && !over(); t += beat(t - skipped < 1.3 ? 0.045 : 1)) {
+  for (let t = when.from; t < when.end && !over(); t += beat(t - when.from < 1.3 ? 0.045 : 1)) {
     const now = all && SAYS.find(([a, b]) => t >= a && t < b), said = now ? now[2] : "";
     if (said !== line) { line = said; if (said) says.textContent = said; says.classList.toggle("on", !!said); }
-    draw(g, view, place, t, t - skipped, all);
+    draw(g, view, place, t, t - when.from, when);
     await frame();
   }
   says.classList.remove("on");
 }
 
 /// How far a woman is bowed. The bow is a small wave down the bridge.
-const bow = (t, i) => { const u = t - BOW - i * 0.05; return step(0, 0.8, u) * (1 - step(1.2, 2, u)); };
+const bow = (t, i) => { const u = t - i * 0.05; return step(0, 0.8, u) * (1 - step(1.2, 2, u)); };
 
-function draw(g, view, { far, water, hills, women }, t, open, all) {
-  const { c } = g, away = 1.07 - 0.07 * step(0, 6, t), joy = sat((t - JOY) / 0.9);
+function draw(g, view, { far, water, hills, women }, t, open, when) {
+  const { c } = g, away = 1.07 - 0.07 * step(0, when.bow + 0.3, t), joy = sat((t - when.joy) / 0.9);
   // The view draws back slowly. What is far moves less.
   const depth = (z) => { const q = 1 + (away - 1) * z; c.setTransform(g.s * q, 0, 0, g.s * q, g.s * (MIDDLE * (1 - q) - view.x), g.s * (640 * (1 - q) - view.y)); };
   depth(0.4);
@@ -133,23 +134,23 @@ function draw(g, view, { far, water, hills, women }, t, open, all) {
   c.rect(view.x - 60, DECK + 26, view.w + 120, HIGH);
   c.clip();
   c.globalAlpha = 0.3;
-  for (const q of women) { c.save(); c.translate(0, 2 * (DECK + 28)); c.scale(1, -0.9); c.translate(sin(t * 1.4 + q.i) * 2, 96); her(g, q, t); c.restore(); }
+  for (const q of women) { c.save(); c.translate(0, 2 * (DECK + 28)); c.scale(1, -0.9); c.translate(sin(t * 1.4 + q.i) * 2, 96); her(g, q, t, when); c.restore(); }
   c.restore();
   g.lay(hills);
   lights(g, t);
-  if (joy > 0) lamps(g, t - JOY);
-  for (const q of women) her(g, q, t);
+  if (joy > 0) lamps(g, t - when.joy);
+  for (const q of women) her(g, q, t, when);
   ribbon(g, women.filter((q) => !q.back), t);
   petals(g, view, t, joy);
   // what they said, written above the roof
   depth(0);
-  for (const [a, b, z, words] of WRITES) if (all && t > a && t < z + 0.3) brushed(g, view, words, sat((t - a) / (b - a)), 1 - step(z, z + 0.3, t));
+  for (const [a, b, z, words] of WRITES) if (when === STORY && t > a && t < z + 0.3) brushed(g, view, words, sat((t - a) / (b - a)), 1 - step(z, z + 0.3, t));
   if (open < 1.3) silk(g, view, sat(open / 1.2), 1);
 }
 
 /// One woman, bending from the waist. Her picture is cut into strips and each one turns a little more than the last.
-function her(g, { her, rig, i, look }, t) {
-  const { c } = g, a = (rig.bow = bow(t, i) * 0.42), up = -her.y, cut = (from, to, turn) => {
+function her(g, { her, rig, i, look }, t, when) {
+  const { c } = g, a = (rig.bow = bow(t - when.bow, i) * 0.42), up = -her.y, cut = (from, to, turn) => {
     const m = Math.cos(turn), n = Math.sin(turn) * rig.dir;
     c.save();
     c.translate(rig.x, rig.y);
