@@ -391,7 +391,7 @@ select{appearance:none;font:inherit;color:inherit;background:var(--field) url("d
 /* the opening; ui/wedding paints it */
 body.wait>*{visibility:hidden}
 #wedding{position:fixed;inset:0;z-index:20;background:#a81d28;overflow:hidden;cursor:pointer}
-#wedding canvas{position:absolute;inset:0;width:100%;height:100%}
+#wedding canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #wedding p{position:absolute;inset:auto 0 max(26px,5.5vh);margin:0;padding:0 24px;text-align:center;font:500 clamp(20px,2.5vw,36px)/1.25 "Alegreya","Palatino Linotype",Palatino,serif;color:#fff3d8;text-shadow:0 1px 2px #1c1030,0 0 18px #1c1030,0 0 40px #1c1030;opacity:0;translate:0 6px;transition:opacity .35s,translate .35s;text-wrap:balance}
 #wedding p.on{opacity:1;translate:0 0}
 #wedding small{position:absolute;right:16px;top:12px;font-size:13px;color:#fff3d8;opacity:.8;text-shadow:0 1px 3px #1c1030}
