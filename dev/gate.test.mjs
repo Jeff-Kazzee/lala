@@ -1,14 +1,15 @@
 // Which commands wait for a yes. Run by dev/test.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 let hook;
 const cwd = mkdtempSync(join(tmpdir(), "gate-")), home = mkdtempSync(join(tmpdir(), "gate-home-"));
+let starts = 0; // every start reads the settings afresh, as a new process does
 const start = async (mode, hooks, role = "worker") => {
   Object.assign(process.env, { MAZU_MODE: mode, MAZU_ROLE: role, MAZU_HOOKS: hooks ?? join(home, "hooks.json"), PI_CODING_AGENT_DIR: join(home, "pi") });
-  const { default: load } = await import(`${pathToFileURL(process.argv[2])}?${mode}${role}${hooks ? 1 : 0}`);
+  const { default: load } = await import(`${pathToFileURL(process.argv[2])}?${++starts}`);
   load({ registerTool() {}, getAllTools: () => [{ name: "mcp__docs__read", annotations: { readOnlyHint: true } }, { name: "mcp__docs__send" }], on: (n, f) => n === "tool_call" && (hook = f) });
 };
 await start("auto");
@@ -126,10 +127,19 @@ says = '{"safe": false, "why": "No."}';
 await start("auto", join(home, "hooks2.json"));
 for (const [f, x] of [["post.md", false], ["data.json", false], ["in/deep.md", false], ["round-1.md", true], ["build-2-round-3.md", true], ["../goal.md", true], ["../session.json", true]])
   assert.deepEqual([await held("write", { path: join(kept, f) }), judged.length], [x, x && !f.endsWith(".json") ? 1 : 0], `draft ${f}`);
+// A link in the folder's place opens nothing.
+for (const [n, to] of [["s8", home], ["s9", join(home, "..")]]) {
+  mkdirSync(join(home, "sessions", n), { recursive: true });
+  symlinkSync(to, process.env.MAZU_DRAFTS = join(home, "sessions", n, "evidence"), "junction");
+  await start("auto", join(home, "hooks2.json"));
+  for (const f of ["hooks.json", "post.md"]) assert.equal(await held("write", { path: join(process.env.MAZU_DRAFTS, f) }), true, `${f} through a link to ${to}`);
+}
+process.env.MAZU_DRAFTS = kept;
+await start("auto", join(home, "hooks2.json"));
 await held("bash", { command: "node y.js" });
 assert.equal(JSON.parse(judged[0].text).drafts, kept);
 await start("ask", join(home, "hooks2.json"));
-assert.deepEqual([await held("write", { path: join(kept, "post.md") }), last.rule], [true, { kind: "folder", text: kept }]);
+assert.deepEqual([await held("write", { path: join(kept, "post.md") }), last.rule], [true, { kind: "folder", text: join(realpathSync.native(home), "sessions/s1/evidence") }]);
 delete process.env.MAZU_DRAFTS;
 await start("ask");
 // Pi runs what a trusted project keeps in .pi, so an agent can't put something there by itself.

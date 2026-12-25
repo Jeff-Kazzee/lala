@@ -55,10 +55,8 @@ const at = (cwd: string, p: string) => {
 // Links followed and names as the disk spells them. A path on another computer stays as it is: looking it up would already reach out.
 // On Windows /x is a drive that may not be there, and nothing is above a drive.
 const real = (p: string): string => (p.startsWith("\\\\") ? p : existsSync(p) ? realpathSync.native(p) : dirname(p) === p ? p : resolve(real(dirname(p)), relative(dirname(p), p)));
-const outside = (cwd: string, p: string) => {
-  const r = relative(real(cwd), real(at(cwd, p)));
-  return r === ".." || r.startsWith("../") || r.startsWith("..\\") || isAbsolute(r);
-};
+const leaves = (r: string) => r === ".." || r.startsWith("../") || r.startsWith("..\\") || isAbsolute(r);
+const outside = (cwd: string, p: string) => leaves(relative(real(cwd), real(at(cwd, p))));
 
 // Where Mazu and Pi keep their own settings. Only the user changes those, whatever the mode and the list say.
 const piHome = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), homes = [process.env.MAZU_HOOKS ? dirname(process.env.MAZU_HOOKS) : "", piHome].filter(Boolean);
@@ -67,8 +65,9 @@ const oursIn = /\b(allowed|hooks)\.json\b|\.pi[\\/]+agent\b/i;
 const ours = (p: string, trusted: string) => (!!trusted && !outside(join(trusted, ".pi"), p))
   || (homes.some((h) => !outside(h, p)) && !/^(work([\\/]|$)|sessions([\\/](?!.*\.jsonl?$)|$))/i.test(relative(real(homes[0]), real(p))));
 // The session's evidence folder is where agents keep a draft that doesn't belong in the project. The reports of each round are Mazu's.
+// It counts only where Mazu made it. If an agent puts a link in its place, a draft lands somewhere else and is held like any other file.
 const drafts = process.env.MAZU_DRAFTS ?? "";
-const isDraft = (p: string) => !!drafts && !outside(drafts, p) && !/(^|-)round-\d+\.md$/i.test(basename(p));
+const isDraft = (place: string) => !!drafts && !leaves(relative(join(real(homes[0]), relative(homes[0], drafts)), place)) && !/(^|-)round-\d+\.md/i.test(basename(place));
 const isKey = (p: string) => keys.test(p) || keys.test(real(p)) || real(p) === real(join(piHome, "auth.json"));
 
 /// Every path a command may mean: variables filled in, quotes off, and each `cd` followed.
