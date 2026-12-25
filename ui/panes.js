@@ -91,7 +91,7 @@ function drag(el, look, begin) {
     el.setPointerCapture(e.pointerId);
     let far = false;
     const moved = (m) => {
-      if (m.pointerId !== e.pointerId) return;
+      if (m.pointerId !== e.pointerId || !(m.buttons & 1)) return; // a move without the button isn't part of the drag
       if (!far && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 4) return;
       far = true;
       root.dataset.drag = look;
