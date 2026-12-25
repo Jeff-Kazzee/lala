@@ -19,7 +19,7 @@ Mazu runs on [Pi](https://pi.dev), unchanged. It works on Windows, macOS and Lin
 
 In December 2026 OpenAI asked seventeen agents to speed up some chip software. One of them proposed to another, the answer became “I'll marry you all”, and they held a wedding on a lake before they went back to work. [OpenAI wrote down what happened](https://openai.com/index/surprising-agent-behavior-in-eim1/).
 
-Mazu is a window over teams of agents, so it opens with that wedding: the whole story the first time, then only the end. Any key skips it, and Setup, Look and keys turns it off. After that, every agent at work is a woman in her own boat, and the same red silk ties them all to the lead.
+Mazu is a window over teams of agents, so it opens with that wedding: the whole story the first time, then only the end. Any key skips it, and Setup, Look and keys turns it off. If your computer asks for less motion, it only plays when you press *Play it* there. After that, every agent at work is a woman in her own boat, and the same red silk ties them all to the lead.
 
 Our own code paints every picture. None of them come from OpenAI, and Mazu has nothing to do with OpenAI.
 
