@@ -146,6 +146,12 @@ impl Mazu {
             }
             None => n.base = None,
         }
+        // The points to go back to are its own now, so deleting the old session can't take their files away.
+        for m in store::read_lines::<Mark>(&dir.join("marks.jsonl")) {
+            if let Some(f) = &m.files {
+                tools::git(&own, &["update-ref", &format!("refs/mazu/{new}/{}", m.chat), f])?;
+            }
+        }
         store::write_json(&dir.join("session.json"), &n)?;
         for m in store::read_lines::<Message>(&dir.join("chat.jsonl")) {
             store::add_text(&hold(&self.db), &new, &m.text);

@@ -286,6 +286,14 @@ fn going_back_makes_a_new_session_that_forgot_the_rest() {
     let first = m.fork(&id, Some(0)).unwrap();
     assert!(m.chat(&first, None).1.is_empty() && !m.own(&first).exists());
     assert_eq!(say(&m, &first, "count"), "I remember 1 messages.");
+
+    // A copy can still go back after the first session is gone and git has tidied up.
+    m.delete(&id).unwrap();
+    for a in [&["reflog", "expire", "--expire=now", "--all"][..], &["gc", "-q", "--prune=now"]] {
+        tools::git(&w.repo, a).unwrap();
+    }
+    let again = m.fork(&whole, Some(at)).unwrap();
+    assert!(m.own(&again).join("loose.txt").exists());
 }
 
 #[test]
