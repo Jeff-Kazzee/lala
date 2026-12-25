@@ -4,6 +4,7 @@ import { exec } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 
 const role = process.env.MAZU_ROLE ?? "", mode = process.env.MAZU_MODE ?? "auto";
@@ -43,9 +44,17 @@ const harmless = (c: string, cwd: string) => c.replace(/\s2>&1(?=\s|$)|\s[12&]?>
   return to ? !outside(cwd, to[1].replace(/^["']|["']$/g, "")) : plainly(part) || daily.test(part);
 });
 
-const real = (p: string): string => (existsSync(p) ? realpathSync(p) : resolve(real(dirname(p)), relative(dirname(p), p)));
+// A path the way Pi's own tools read it: "~" is the home folder, and on Windows /c/x is C:/x.
+const at = (cwd: string, p: string) => {
+  if (process.platform === "win32") p = p.replace(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/|$)/i, "$1:/");
+  if (/^~(?=$|[\\/])/.test(p)) p = homedir() + p.slice(1);
+  try { if (p.startsWith("file://")) p = fileURLToPath(p); } catch { /* not a file */ }
+  return resolve(cwd, p);
+};
+// Links followed and names as the disk spells them. A path on another computer stays as it is: looking it up would already reach out.
+const real = (p: string): string => (p.startsWith("\\\\") ? p : existsSync(p) ? realpathSync.native(p) : resolve(real(dirname(p)), relative(dirname(p), p)));
 const outside = (cwd: string, p: string) => {
-  const r = relative(real(cwd), real(resolve(cwd, p)));
+  const r = relative(real(cwd), real(at(cwd, p)));
   return r === ".." || r.startsWith("../") || r.startsWith("..\\") || isAbsolute(r);
 };
 
@@ -211,8 +220,8 @@ export default function (pi: any) {
     if (e.toolName === "write" || e.toolName === "edit") {
       const what = String(e.input.path ?? "");
       if (outside(cwd, what)) {
-        const at = real(resolve(cwd, what)), text = dirname(at);
-        if (ours(at)) return { why: "changes Mazu's or Pi's own settings", what };
+        const place = real(at(cwd, what)), text = dirname(place);
+        if (ours(place)) return { why: "changes Mazu's or Pi's own settings", what };
         return { why: "changes a file outside this project", what, loud: true, kind: "folder", text, rule: text === dirname(text) || text === homedir() ? undefined : text };
       }
       if (mode === "ask") return { why: "changes a file", what, kind: "folder", text: ".", rule: "." };
