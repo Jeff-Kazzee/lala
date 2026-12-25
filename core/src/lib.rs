@@ -675,12 +675,14 @@ impl Mazu {
             }
             return true;
         }
+        // A name alone doesn't say what it is there for.
+        let by = s.run.as_ref().and_then(|r| s.crew(&r.ensemble).iter().find(|n| n.name == who)).map_or_else(|| who.to_string(), |n| format!("{who}, the {},", n.role));
         let always = serde_json::from_value::<Rule>(g["rule"].clone()).ok().map(|r| Rule { project: Some(s.project), ..r });
         let why = match what.char_indices().nth(20_000) {
             Some((at, _)) => format!("{}\n\nThere is more: {} characters in all.", &what[..at], what.chars().count()),
             None => what.into(),
         };
-        self.hold_for(id, Ask { who: who.into(), q: format!("Let {who} do this? It {}.", g["why"].as_str().unwrap_or_default()), why, yes: "Allow once".into(), no: "Don't allow".into(), note: said, always, ..ask(Kind::Gate) }, stop).0
+        self.hold_for(id, Ask { who: who.into(), q: format!("Let {by} do this? It {}.", g["why"].as_str().unwrap_or_default()), why, yes: "Allow once".into(), no: "Don't allow".into(), note: said, always, ..ask(Kind::Gate) }, stop).0
     }
 
     /// Put a question in the session and wait here for the answer.

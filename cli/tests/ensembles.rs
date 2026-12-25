@@ -168,7 +168,7 @@ fn members_go_by_the_names_the_lead_gives_them() {
     let both = |a: &str, b: &str| vec![("Builder".to_string(), a.to_string()), ("Checker".to_string(), b.to_string())];
     let id = m.new_session(&p, "Make hello.txt. It should fail once. push case-names").unwrap();
     let q = asked(&m, &id, Kind::Gate);
-    assert!(q.who == "Petrel" && q.q.starts_with("Let Petrel do this?"), "{}", q.q);
+    assert!(q.who == "Petrel" && q.q.starts_with("Let Petrel, the Builder, do this?"), "{}", q.q);
     let v = m.view();
     let a = v.agents.iter().find(|a| a.name == "Petrel").unwrap();
     assert_eq!((a.role.as_str(), a.state), ("Builder", "needs"));
