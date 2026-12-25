@@ -7,7 +7,7 @@ Agents need a model, though, and you may connect other services. This is what le
 | What | When | Who gets it |
 |---|---|---|
 | Your messages, and the files, pictures and command results agents read | While agents work, and when a schedule starts a session | The model you picked. A model on your own computer keeps all of it there |
-| A risky step, the contents of a file it would write, and what you wrote in the session | In Auto, before that step runs | The judge: the session's own model, or the one you picked under Setup, Guardrails |
+| A risky step, the contents of a file it would write, and what you wrote in the session | In Auto, before that step runs | The judge: the model of the agent that takes the step, or the one you picked under Setup, Guardrails |
 | Whatever a command sends, for example `npm install` or `git push` | When an agent or you run it | Whoever that command talks to |
 | Your sign-in | When you add an account | That provider |
 | The words you search for | When you search for a plugin | npm |

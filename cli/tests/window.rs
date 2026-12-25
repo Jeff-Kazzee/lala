@@ -109,6 +109,26 @@ fn setup_reads_and_changes_pi_itself() {
 }
 
 #[test]
+fn a_key_typed_in_setup_goes_to_pi_and_nowhere_in_lalas_folder() {
+    fn holds(dir: &Path) -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path())
+            .flat_map(|p| if p.is_dir() { holds(&p) } else if String::from_utf8_lossy(&std::fs::read(&p).unwrap()).contains("typed-by-hand") { vec![p] } else { vec![] }).collect()
+    }
+    let w = world();
+    let m = w.open();
+    let n = Arc::downgrade(&m);
+    m.listen(move |e| if let Event::Desk { what: "form", id, .. } = e { n.upgrade().unwrap().desk_answer(&id, true, Some("typed-by-hand-1".into())); });
+    m.change(None, &json!({"do": "login", "provider": "openrouter", "key": true})).unwrap();
+    m.change(None, &json!({"do": "provider", "id": "mine", "name": "Mine", "url": "http://127.0.0.1:9/v1", "api": "openai-completions", "key": "typed-by-hand-2", "models": ["one"]})).unwrap();
+    let pi = w.home.with_file_name("pi");
+    let mut kept = holds(&pi);
+    kept.sort();
+    assert_eq!(kept, [pi.join("auth.json"), pi.join("models.json")]);
+    assert!(!m.look(None, true).unwrap().to_string().contains("typed-by-hand"));
+    assert_eq!(holds(&w.home), Vec::<std::path::PathBuf>::new());
+}
+
+#[test]
 fn setups_files_are_checked_before_they_are_saved() {
     let w = world();
     let m = w.open();

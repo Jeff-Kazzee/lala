@@ -375,7 +375,7 @@ await sleep(200);
 assert.deepEqual([kept().mode, await js("return document.querySelector('[data-do=mode]').value")], ["auto", "auto"], "a no leaves it as it was");
 await pickIn("[data-do=mode]", "full");
 await press(".dlg button", "Turn on YOLO");
-await has("#setup-main article", "Nothing asks.");
+await has("#setup-main article", "Agents need no permission.");
 assert.equal(kept().mode, "full");
 await pickIn("[data-do=mode]", "auto");
 await has("#setup-main article", "A model judges");

@@ -78,7 +78,7 @@ const draws = {
   models: () => {
     const c = k(), yes = c.providers.filter((p) => p.on);
     const how = (p) => [p.plan ? "On your plan" : p.from === "environment" ? `Key from ${p.label || "your environment"}` : "API key", `${c.models.filter((m) => m.provider === p.id).length} models`].join(", ");
-    return head("Models and accounts", "Pi's own models and sign-ins. Lala never sees your keys.") + (c.problem ? `<p class="bad">${E(c.problem)}</p>` : "") +
+    return head("Models and accounts", "Pi's own models and sign-ins. Pi keeps your sign-ins and keys, and a key you type here goes straight to Pi.") + (c.problem ? `<p class="bad">${E(c.problem)}</p>` : "") +
       item("Default model", `Every new session starts with this, and so does Pi in a terminal.`, `<button class="btn quiet" id="set-model" data-do="model" data-k="set-model">${c.model ? E(nameOf(c.model, where) + (c.thinking && c.thinking !== "off" ? `, ${c.thinking}` : "")) : "Pick one"}</button>`) +
       `<h2>Signed in</h2>${yes.map((p) => item(p.name, E(how(p)), p.from === "stored" || p.from === "" ? btn("Sign out", `data-do="logout" data-id="${E(p.id)}"`) : p.from === "models_json_key" || p.from === "models_json_command" ? btn("Edit", `data-do="provider" data-id="${E(p.id)}"`) + btn("Remove", `data-do="provider-off" data-id="${E(p.id)}"`) : "")).join("") || none("Nobody yet. Add an account to begin.")}
       <div class="act"><button class="btn go" id="login" data-do="login" data-k="login">Add an account</button><button class="btn quiet" data-do="provider" data-k="provider">Add your own provider</button></div>`;
@@ -101,7 +101,7 @@ const draws = {
   mcp: () => {
     const c = k(), adapter = !c.mcpOn && c.packages.find((p) => p.on && /mcp/.test(p.name));
     const state = (s) => { const t = tried?.find?.((x) => x.name === s.name); return t ? (t.ok ? `<span class="good">Connected, ${t.n} tools</span>` : `<span class="bad">${E(t.why)}</span>`) : ""; };
-    return head("MCP servers", "Other services agents can use. Anything that isn't plainly reading waits for your yes.") +
+    return head("MCP servers", "Other services agents can use. In Ask first their calls wait for your yes, in Auto a model judges those that may do more than read, and in YOLO nothing waits. What you always allowed just runs.") +
       (c.mcp === null ? `<p class="bad">Pi's mcp.json has a mistake in it. ${btn("Open it", 'data-do="edit" data-kind="mcp" data-id=""')}</p>` : "") +
       (adapter ? none(`Pi's own MCP part is off, because the plugin ${E(adapter.name)} does this job.`) : "") +
       ((c.mcp ?? []).map((s) => item(s.name, E(s.target), (s.web ? btn("Sign in", `data-do="mcp-login" data-id="${E(s.name)}"`) : "") + btn("Remove", `data-do="mcp-remove" data-id="${E(s.name)}"`) + sw(s.on, `data-do="mcp-on" data-id="${E(s.name)}"`, s.name), state(s) ? `<small>${state(s)}</small>` : "")).join("") || none("No servers yet.")) +
@@ -129,7 +129,7 @@ const draws = {
     const s = V.settings;
     return head("Guardrails", "What agents may do before they need your yes. Each session can have its own, next to the message box.") +
       item("New sessions start with", E(modes[s.mode][1]), `<select data-do="mode" aria-label="New sessions start with" data-k="mode">${["ask", "auto", "plan", "full"].map((m) => `<option value="${m}"${m === s.mode ? " selected" : ""}>${modes[m][0]}</option>`).join("")}</select>`) +
-      item("The judge", "The model that decides in Auto if a step is safe. A better model judges better, a smaller one answers sooner.", `<button class="link" data-do="judge" data-k="judge">${s.judge ? E(nameOf(s.judge, where)) : "The session's model"}</button>`) +
+      item("The judge", "The model that decides in Auto if a step is safe. A better model judges better, a smaller one answers sooner.", `<button class="link" data-do="judge" data-k="judge">${s.judge ? E(nameOf(s.judge, where)) : "The agent's own model"}</button>`) +
       `<h2>Always allowed</h2>` + ((own?.allowed ?? []).map((r, i) => item(allowed(r), E(r.project ? `In ${inProject(r.project)?.name ?? "a deleted project"}` : "In every project"), btn("Remove", `data-do="forbid" data-id="${i}"`))).join("") || none("Nothing yet. A question from an agent has a button that adds to this list.")) +
       `<div class="act"><button class="btn quiet" data-do="allow">Allow a command</button></div><p class="note">Lala's and Pi's own settings always ask, whatever is on this list. YOLO is the one mode where they don't.</p>`;
   },
@@ -351,7 +351,7 @@ const does = {
     if (names === "*") names = (await ask({ title: "What should the names be about?", yes: "Use it", fields: [{ name: "v", label: "Theme", place: "kinds of tea", need: true, hint: "One line, up to 60 letters. A model picks the names, so tell Lala if one is off." }] }))?.v;
     if (names !== undefined) keepSet({ names });
   },
-  judge: (_, el) => models(el, { p: where, on: V.settings.judge, first: V.settings.judge ? [{ label: "The session's model", run: () => keepSet({ judge: null }) }] : [], done: (judge) => keepSet({ judge }) }),
+  judge: (_, el) => models(el, { p: where, on: V.settings.judge, first: V.settings.judge ? [{ label: "The agent's own model", run: () => keepSet({ judge: null }) }] : [], done: (judge) => keepSet({ judge }) }),
   allow: async () => {
     const v = await ask({ title: "Allow a command", yes: "Allow it", fields: [{ name: "text", label: "Command", need: true, place: "git push *", hint: "End it with a space and * to allow everything that starts like this. Risky ones have to be named: git * doesn't cover git push." }, { name: "project", label: "Where", options: [["", "In every project"], ...V.projects.map((p) => [p.id, p.name])], value: where }] });
     if (v && (await did("allow", { rule: { kind: "run", text: v.text, project: v.project || null } }))) refreshOwn();

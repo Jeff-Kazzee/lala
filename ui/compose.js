@@ -57,10 +57,10 @@ export function changePi(step, p = at()) {
 // ---- model, thinking and mode
 
 export const modes = {
-  ask: ["Ask first", "Every change and command waits for your yes."],
-  auto: ["Auto", "A model judges each risky step. What it doesn't call safe waits for your yes."],
+  ask: ["Ask first", "Everything but plain reading waits for your yes, unless you always allowed it."],
+  auto: ["Auto", "A model judges risky steps you haven't allowed. What it doesn't call safe waits for your yes."],
   plan: ["Plan", "Lala writes a plan. Nothing changes before your yes."],
-  full: ["YOLO", "Nothing asks. Every permission is given."],
+  full: ["YOLO", "Agents need no permission. Hooks, limits and accepting the work still count."],
 };
 let next = {}; // what the next new session starts with
 
@@ -133,7 +133,7 @@ export function cycleThinking() {
   else { next.thinking = t; bar(); }
 }
 /// YOLO is never one slip away.
-export const sure = (what) => ask({ title: "Let agents do everything?", text: `Nothing in ${what} will wait for you. Agents can push, publish, delete and change files outside the project.`, yes: "Turn on YOLO", no: "Keep asking", bad: true });
+export const sure = (what) => ask({ title: "Let agents do everything?", text: `Agents in ${what} need no permission. They can push, publish, delete and change files outside the project. Hooks, limits and accepting the work still count.`, yes: "Turn on YOLO", no: "Keep asking", bad: true });
 async function setMode(mode) {
   if (mode === choice().mode) return;
   if (mode === "full" && !(await sure("this session"))) return;
@@ -155,7 +155,7 @@ export function bar() {
   $("#b-full").textContent = `${full}% full`;
   $("#b-full").title = full ? `Lala's memory of this session holds ${big(s.context)} of ${big(m.context)} tokens.` : "";
   $("#b-full").classList.toggle("bad", full > 80);
-  $("#box").textContent = !at() ? "" : s?.settled ? "This one is settled. Write to bring it back." : p?.unborn ? "This folder has no commit yet, so agents change it directly. After a first commit, each session gets its own copy." : !p?.git ? "This folder isn't in git, so agents change it directly." : { ask: "Every change and command waits for your yes.", plan: "Nothing changes before you say yes to a plan.", full: "Agents work in their own copy, and nothing waits for your yes.", auto: "Agents work in their own copy. A model judges the risky steps and asks you when it isn't sure." }[c.mode];
+  $("#box").textContent = !at() ? "" : s?.settled ? "This one is settled. Write to bring it back." : p?.unborn ? "This folder has no commit yet, so agents change it directly. After a first commit, each session gets its own copy." : !p?.git ? "This folder isn't in git, so agents change it directly." : { ask: "Everything but plain reading waits for your yes, unless you always allowed it.", plan: "Nothing changes before you say yes to a plan.", full: "Agents work in their own copy and need no permission. Hooks and limits still count.", auto: "Agents work in their own copy. A model judges risky steps you haven't allowed, or asks you." }[c.mode];
   const q = s?.queued ?? [];
   put($("#queue"), q.map((t, i) => `<div><span>${E(t)}</span><button class="link" data-now="${i}" data-k="qn${i}">Send now</button><button class="link" data-drop="${i}" data-k="qd${i}">Remove</button></div>`).join(""));
   $("#queue").hidden = !q.length;

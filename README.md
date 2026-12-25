@@ -68,7 +68,7 @@ Our own code paints every picture. Lala has nothing to do with OpenAI.
 
 The lead gives the two members names: Petrel builds, Tern checks. Pick a theme for them under Setup, Ensembles, or turn names off. A model picks the names, so ask for another if one is off.
 
-The checker never did the work it checks, and it starts fresh every round. No verdict counts as a fail, and so does a checker that changes the files. Rounds, minutes and tokens are limited in code, not in a prompt. Accepted work stays on the session's branch until you merge or push it.
+The checker never did the work it checks, and it starts fresh every round. One failed check fails the round. No verdict counts as a fail too, and so does a checker that changes the files. Rounds, minutes and tokens are limited in code, not in a prompt. Accepted work stays on the session's branch until you merge or push it.
 
 ## Pi is the source of truth
 
@@ -82,12 +82,12 @@ Agents get everything that is turned on in Pi. Lala adds plugins at one exact ve
 
 Pick one per session, next to the message box. Setup, Guardrails has the one new sessions start with.
 
-- **Ask first.** Every changed file, every connected service, every plugin's tool, and every command that does more than read waits for a yes.
-- **Auto.** Agents work on their own in the session's copy. A model judges each risky step, and what it doesn't call safe waits for your yes.
-- **Plan.** Lala writes a plan and nothing runs until you say yes to it.
-- **YOLO.** Nothing asks. Every permission is given.
+- **Ask first.** Every changed file, every connected service, every plugin's tool, and every command that does more than read waits for a yes, unless it is on your Always allowed list.
+- **Auto.** Agents work on their own in the session's copy. A model judges each risky step that isn't on that list, and what it doesn't call safe waits for your yes.
+- **Plan.** Lala writes a plan, and nothing changes until you say yes to it. Then the session goes on in Auto.
+- **YOLO.** Agents need no permission for anything. Your hooks can still stop a step, the limits still count, and you still accept the work.
 
-Every question has an **Always allow** button. It adds that command, tool or folder to this project's list. Change the list, or allow a command for every project, under Setup, Guardrails.
+Most of these questions have an **Always allow** button. It adds that command, tool or folder to this project's list. A few steps, such as changing Lala's or Pi's own settings, can only be allowed once. Change the list, or allow a command for every project, under Setup, Guardrails.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/judge-night.webp">
@@ -98,7 +98,7 @@ Every question has an **Always allow** button. It adds that command, tool or fol
 
 In Auto, plain reading, editing the project and everyday commands such as `npm test` just run. Anything else is shown to the judge first, with the contents of a file it would write and with what you wrote in the session. If you asked for a push, it can let the push go. It looks at every call anew and answers yes or no with a reason. A no, an unclear answer or no answer in 45 seconds all end at you.
 
-The judge is the session's own model unless you pick another one under Setup, Guardrails. Its cost counts towards the session's limits and shows in Usage. A risky step it lets go gets a line in the chat.
+The judge is the model of the agent that takes the step, unless you pick another one under Setup, Guardrails. Its cost counts towards the session's limits and shows in Usage. A risky step it lets go gets a line in the chat.
 
 It is a model, so it can be wrong, and a script an agent wrote can hide what it does. For work where one wrong push would hurt, use Ask first.
 
@@ -106,11 +106,11 @@ It is a model, so it can be wrong, and a script an agent wrote can hide what it 
 
 Pushing, publishing, changing things on GitHub, touching live services, deleting, admin rights, reaching other computers, sending data out, opening sign-ins or keys, starting other agents, using any tool from a plugin, or an MCP tool its server doesn't mark as read-only, and changing files outside the project. Agents may keep drafts in the session's own `evidence` folder, but not touch the reports there.
 
-In Plan these are held or wait for your yes. In Auto they go to the judge, and so does any command or tool Lala doesn't know. Changing Lala's or Pi's own settings, or the folders in your home that Lala starts programs from, always asks you, except in YOLO. That goes for the `.pi` folder of a project you trust too, because Pi runs what is in it.
+In Plan these are held or wait for your yes. In Auto they go to the judge, and so does any command or tool Lala doesn't know. Changing Lala's or Pi's own settings, or a folder in your home or your project that Lala starts programs from, always asks you, except in YOLO. That goes for the `.pi` folder of a project you trust too, because Pi runs what is in it.
 
 Lala also asks before it keeps a fact for later sessions.
 
-This list catches mistakes. It is not a wall: Lala has no sandbox yet, so agents can read whatever you can. If a project isn't in git, agents change the folder itself, and Lala says so.
+This list catches mistakes. It is not a wall: Lala has no sandbox yet, so agents can read whatever you can. If a project isn't in git, or has no commit yet, agents change the folder itself, and Lala says so.
 
 ## Deleting
 

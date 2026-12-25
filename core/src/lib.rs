@@ -48,7 +48,7 @@ pub struct Settings {
     pub mode: Mode,
     /// Tell the user when something needs them and the window is in the background.
     pub notify: bool,
-    /// The model that decides in Auto if a call is safe, as "provider/id". None is the session's own model.
+    /// The model that decides in Auto if a call is safe, as "provider/id". None is the model of the agent that makes the call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub judge: Option<String>,
     /// What the names of an ensemble's members are about, in the user's words. Empty means they go by their roles.

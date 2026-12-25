@@ -426,7 +426,7 @@ async function gitDo(what) {
   const v = await ask({
     commit: { title: "Commit the changes", text: `They are saved on ${w.branch}. Nothing leaves this computer.`, fields: [{ name: "text", label: "What changed", value: s.title, need: true }], yes: "Commit" },
     merge: { title: `Bring this work into ${w.into}?`, text: `The commits go into ${w.into} in your own folder. Nothing is pushed.`, yes: `Bring into ${w.into}` },
-    push: { title: "Push this branch?", text: `${w.branch} goes to GitHub, where others may see it.`, yes: "Push" },
+    push: { title: "Push this branch?", text: `${w.branch} goes to origin, the project's remote, where others may see it.`, yes: "Push" },
     pr: { title: "Open a pull request", text: "This pushes the branch and opens the pull request on GitHub, under your name.", fields: [{ name: "text", label: "Title", value: s.title, need: true }], yes: "Open it" },
   }[what]);
   if (!v) return;
