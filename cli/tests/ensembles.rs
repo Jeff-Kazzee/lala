@@ -142,7 +142,7 @@ fn in_auto_a_judge_answers_first() {
     // It hears the user's own words, so a push they asked for goes ahead, and the chat says so.
     let id = w.run(&m, "push, you may push case-judge-yes");
     asked(&m, &id, Kind::End);
-    assert_eq!(notes(&id), ["The judge let this go ahead: `git push origin HEAD` You asked for this."]);
+    assert_eq!(notes(&id), ["The judge let `git push origin HEAD` go ahead. You asked for this."]);
     assert!(!tools::git(&w.repo, &["ls-remote", "origin"]).unwrap().is_empty());
     assert_eq!(note(&m, &id, "usage.jsonl").matches(r#""who":"Judge""#).count(), 1, "what the judge costs is counted");
     // A no and an answer that isn't clear both end at the user, with the reason.

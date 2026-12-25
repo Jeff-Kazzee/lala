@@ -724,7 +724,7 @@ impl Mazu {
                 let v: Value = serde_json::from_str(r["statusText"].as_str().unwrap_or_default()).unwrap_or_default();
                 let t = |k: &str| pi::plain(v[k].as_str().unwrap_or_default());
                 let what: String = t("what").lines().next().unwrap_or_default().chars().take(200).collect();
-                return self.write_chat(id, "note", &format!("The judge let this go ahead: `{}` {}", what.replace('`', "'"), t("why")));
+                return self.write_chat(id, "note", &format!("The judge let `{}` go ahead. {}", what.replace('`', "'"), t("why")));
             }
             Some("setStatus") => (s("statusKey"), s("statusText")),
             Some("setWidget") => (s("widgetKey"), r["widgetLines"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).map(pi::plain).collect::<Vec<_>>().join("\n")),
