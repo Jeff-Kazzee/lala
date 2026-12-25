@@ -1,4 +1,4 @@
-//! Mazu's core: one lead agent per session, ensembles that loop until their checks pass, and limits that
+//! Lala's core: one lead agent per session, ensembles that loop until their checks pass, and limits that
 //! are enforced here in code rather than asked for in a prompt.
 pub mod clock;
 pub mod desk;
@@ -40,7 +40,7 @@ pub enum Event {
     Term { id: String },
 }
 
-/// Mazu's own settings. Models, thinking, skills, plugins and accounts are Pi's, and stay in Pi.
+/// Lala's own settings. Models, thinking, skills, plugins and accounts are Pi's, and stay in Pi.
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Settings {
@@ -137,12 +137,12 @@ pub struct EnsembleView {
     pub line: String,
 }
 
-/// Mazu's agents read the user's own rules, which may ask agents to log work under their name. These have none.
-const RECORD: &str = "You are part of Mazu, which keeps the record of this work. Don't log or post it anywhere else, and never act under another agent's name.";
+/// Lala's agents read the user's own rules, which may ask agents to log work under their name. These have none.
+const RECORD: &str = "You are part of Lala, which keeps the record of this work. Don't log or post it anywhere else, and never act under another agent's name.";
 
 type Listener = Box<dyn Fn(Event) + Send + Sync>;
 
-pub struct Mazu {
+pub struct Lala {
     pub home: PathBuf,
     db: Mutex<rusqlite::Connection>,
     book: Mutex<Book>,
@@ -169,18 +169,18 @@ fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub fn default_home() -> PathBuf {
-    std::env::var_os("MAZU_HOME").map_or_else(|| tools::user_home().join("Mazu"), PathBuf::from)
+    std::env::var_os("LALA_HOME").map_or_else(|| tools::user_home().join("Lala"), PathBuf::from)
 }
 
-impl Mazu {
-    pub fn open(home: &Path) -> Result<Arc<Mazu>, String> {
+impl Lala {
+    pub fn open(home: &Path) -> Result<Arc<Lala>, String> {
         std::fs::create_dir_all(home).map_err(|e| format!("Couldn't create {}: {e}", home.display()))?;
-        let lock = std::fs::File::create(home.join("mazu.lock")).map_err(|e| e.to_string())?;
-        lock.try_lock().map_err(|_| format!("Mazu is already open with {}.", home.display()))?;
-        store::write(&home.join("mazu.ts"), include_str!("../assets/mazu.ts"))?;
+        let lock = std::fs::File::create(home.join("lala.lock")).map_err(|e| e.to_string())?;
+        lock.try_lock().map_err(|_| format!("Lala is already open with {}.", home.display()))?;
+        store::write(&home.join("lala.ts"), include_str!("../assets/lala.ts"))?;
         store::write(&home.join("setup.ts"), include_str!("../assets/setup.ts"))?;
         ensemble::install(&home.join("ensembles"))?;
-        let (db, fresh) = store::open_db(&home.join("mazu.db"))?;
+        let (db, fresh) = store::open_db(&home.join("lala.db"))?;
         let mut book = Book { projects: store::read_json(&home.join("projects.json")).unwrap_or_default(), ..Default::default() };
         for d in std::fs::read_dir(home.join("sessions")).into_iter().flatten().flatten() {
             let Some(mut s) = store::read_json::<Session>(&d.path().join("session.json")) else { continue };
@@ -200,7 +200,7 @@ impl Mazu {
         if fresh {
             store::read_lines::<Used>(&home.join("usage.jsonl")).iter().for_each(|u| store::add_usage(&db, u));
         }
-        Ok(Arc::new(Mazu {
+        Ok(Arc::new(Lala {
             settings: Mutex::new(store::read_json(&home.join("settings.json")).unwrap_or_default()),
             guard: Mutex::new(()),
             lines: Mutex::default(),
@@ -223,7 +223,7 @@ impl Mazu {
         *hold(&self.listener) = Some(Arc::new(Box::new(f)));
     }
 
-    /// Pick up whatever was running when Mazu last closed.
+    /// Pick up whatever was running when Lala last closed.
     pub fn resume(self: &Arc<Self>) {
         let ids: Vec<_> = hold(&self.book).sessions.values().map(|s| (s.id.clone(), !s.pending.is_empty(), s.run.as_ref().is_some_and(|r| r.resume))).collect();
         for (id, talk, work) in ids {
@@ -322,7 +322,7 @@ impl Mazu {
             return Err("A project needs a name.".into());
         }
         let mut b = hold(&self.book);
-        b.projects.iter_mut().find(|p| p.id == id).ok_or("That project is not in Mazu.")?.name = name.into();
+        b.projects.iter_mut().find(|p| p.id == id).ok_or("That project is not in Lala.")?.name = name.into();
         store::write_json(&self.home.join("projects.json"), &b.projects)
     }
 
@@ -331,7 +331,7 @@ impl Mazu {
     }
 
     fn project(&self, id: &str) -> Result<Project, String> {
-        hold(&self.book).projects.iter().find(|p| p.id == id).cloned().ok_or_else(|| "That project is not in Mazu.".into())
+        hold(&self.book).projects.iter().find(|p| p.id == id).cloned().ok_or_else(|| "That project is not in Lala.".into())
     }
 
     fn create(&self, project: &str, text: &str, start: &Start) -> Result<String, String> {
@@ -427,7 +427,7 @@ impl Mazu {
         let taken = b.active.get(&key).map_or(0, |a| a.taken);
         let s = b.sessions.get_mut(id).ok_or("That session no longer exists.")?;
         if taken == 0 || taken + n >= s.pending.len() {
-            return Err("Mazu already has that message.".into());
+            return Err("Lala already has that message.".into());
         }
         let said = s.pending.remove(taken + n);
         store::write_json(&self.dir(id).join("session.json"), s)?;
@@ -485,7 +485,7 @@ impl Mazu {
     fn bring_back(&self, s: &Session) {
         let own = self.own(&s.id);
         if let Some(p) = s.base.as_ref().filter(|_| !own.is_dir()).and_then(|_| self.project(&s.project).ok()) {
-            let _ = tools::git(Path::new(&p.path), &["worktree", "add", &files::plain(&own), &format!("mazu/{}", s.id)]);
+            let _ = tools::git(Path::new(&p.path), &["worktree", "add", &files::plain(&own), &format!("lala/{}", s.id)]);
         }
     }
 
@@ -529,7 +529,7 @@ impl Mazu {
         let mut sessions: Vec<SessionView> = b.sessions.values().map(|s| {
             let live = |l| b.active.get(&(s.id.clone(), l));
             if let Some(a) = live(Lane::Lead) {
-                agents.push(Agent { session: s.id.clone(), name: "Mazu".into(), role: "Lead".into(), state: "working", doing: a.doing.clone() });
+                agents.push(Agent { session: s.id.clone(), name: "Lala".into(), role: "Lead".into(), state: "working", doing: a.doing.clone() });
             }
             let mut ensemble = None;
             if let Some(r) = &s.run
@@ -629,12 +629,12 @@ impl Mazu {
                 self.edit(id, |s| s.mode = Mode::Auto)?;
                 self.wake(id, "The user said yes to plan.md. Carry it out: write goal.md from it, then send the first ensemble.")?;
             }
-            Kind::Plan => self.write_chat(id, "mazu", "Okay. Tell me what should be different and I'll change the plan."),
+            Kind::Plan => self.write_chat(id, "lala", "Okay. Tell me what should be different and I'll change the plan."),
             Kind::Lead => self.wake(id, &format!("You asked: {}\nThe user chose: {label}", a.q))?,
             Kind::End if yes => self.finish(id)?,
             Kind::End => {
                 self.edit(id, |s| if let Some(r) = &mut s.run { r.phase = Phase::Stopped })?;
-                self.write_chat(id, "mazu", "Okay, I left it as it is. Tell me what should change and I'll send it back.");
+                self.write_chat(id, "lala", "Okay, I left it as it is. Tell me what should change and I'll send it back.");
             }
             Kind::More if yes => {
                 let e = self.get(id)?.run.map(|r| ensemble::load(&self.home.join("ensembles"), &r.ensemble)).transpose()?;
@@ -795,7 +795,7 @@ impl Mazu {
             me.changed(&id);
             let idle = me.get(&id).ok().filter(|s| lane == Lane::Lead && s.asks.is_empty() && !hold(&me.book).active.keys().any(|(s, _)| *s == id));
             if let Some(s) = idle {
-                me.tell(Event::Notice { session: id, title: s.title, text: "Mazu is done for now.".into() });
+                me.tell(Event::Notice { session: id, title: s.title, text: "Lala is done for now.".into() });
             }
         });
     }
@@ -837,7 +837,7 @@ impl Mazu {
         Ok(Spec {
             cwd: self.place(s)?,
             memory: Some(self.dir(&s.id).join("agents")),
-            extension: self.home.join("mazu.ts"),
+            extension: self.home.join("lala.ts"),
             trusted: self.project(&s.project)?.trusted,
             mode: s.mode.word(),
             hooks: self.home.join("hooks.json"),
@@ -886,7 +886,7 @@ impl Mazu {
         if let Some(a) = hold(&self.book).active.get_mut(&(id.to_string(), Lane::Lead)) {
             a.taken = n;
         }
-        self.doing(id, Lane::Lead, "Mazu", "thinking");
+        self.doing(id, Lane::Lead, "Lala", "thinking");
         self.bring_back(&s);
         self.mark(&s);
         let spec = self.lead_spec(&s)?;
@@ -897,7 +897,7 @@ impl Mazu {
         if !command(&prompt) {
             if !shown.is_empty() {
                 let all: Vec<String> = shown.iter().map(|p| files::plain(&self.dir(id).join(p))).collect();
-                prompt += &format!("\n\n(Mazu's note: the pictures are saved as {}. Name these files if an ensemble needs to see them.)", all.join(", "));
+                prompt += &format!("\n\n(Lala's note: the pictures are saved as {}. Name these files if an ensemble needs to see them.)", all.join(", "));
             }
             if let Some(r) = &s.run {
                 let how = match r.phase {
@@ -906,11 +906,11 @@ impl Mazu {
                     Phase::Done => "finished, and its work was accepted",
                     Phase::Stopped => "stopped without being accepted",
                 };
-                prompt += &format!("\n\n(Mazu's note: the last ensemble, {}, is {how}. Round {}. Evidence is in the session folder.)", r.ensemble, r.round);
+                prompt += &format!("\n\n(Lala's note: the last ensemble, {}, is {how}. Round {}. Evidence is in the session folder.)", r.ensemble, r.round);
             }
         }
         let (turn, end) = pi::turn(&spec, &prompt, &pictures, &host, stop);
-        self.spend(&s, "Mazu", &turn);
+        self.spend(&s, "Lala", &turn);
         if end == Err(Fail::Stopped) && self.closing.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -960,7 +960,7 @@ impl Mazu {
         } else {
             let at = tools::git(&project, &["rev-parse", "HEAD"])?;
             std::fs::create_dir_all(self.home.join("work")).map_err(|e| e.to_string())?;
-            let branch = format!("mazu/{id}");
+            let branch = format!("lala/{id}");
             let (dir, old) = (files::plain(&own), tools::git(&project, &["rev-parse", "--verify", &format!("refs/heads/{branch}")]).is_ok());
             let args = if old { vec!["worktree", "add", &dir, &branch] } else { vec!["worktree", "add", "-b", &branch, &dir, &at] };
             tools::git(&project, &args).map_err(|e| format!("Couldn't make a working copy of the project: {e}"))?;
@@ -980,7 +980,7 @@ impl Mazu {
         }
         // The same ensemble keeps its names for the whole session, unless the lead gives new ones.
         let given = e.crew(names);
-        let misfit = if names.is_empty() || given.is_some() { "" } else { " Those names didn't fit: Mazu needs two different ones, each one or two short words made of letters." };
+        let misfit = if names.is_empty() || given.is_some() { "" } else { " Those names didn't fit: Lala needs two different ones, each one or two short words made of letters." };
         let kept = || s.crews.get(kind).cloned().unwrap_or_default();
         let crew = if self.settings().names.is_empty() { vec![] } else { given.unwrap_or_else(kept) };
         let e = e.called(&crew);
@@ -1167,11 +1167,11 @@ impl Mazu {
         if own.is_dir() && !tools::git(&own, &["status", "--porcelain"])?.is_empty() {
             let title: String = s.title.chars().take(68).collect();
             let named = tools::git(&own, &["config", "user.email"]).is_ok();
-            let mut args = if named { vec![] } else { vec!["-c", "user.name=Mazu", "-c", "user.email=mazu@localhost"] };
+            let mut args = if named { vec![] } else { vec!["-c", "user.name=Lala", "-c", "user.email=lala@localhost"] };
             args.extend(["commit", "-q", "-m", &title, "-m", &r.summary]);
             tools::git(&own, &["add", "-A"])?;
             match tools::git(&own, &args) {
-                Ok(_) => line += &format!(" The work is saved on the branch mazu/{id}. Nothing was pushed."),
+                Ok(_) => line += &format!(" The work is saved on the branch lala/{id}. Nothing was pushed."),
                 Err(x) => line += &format!(" Git would not save it as a commit: {x}"),
             }
         }
@@ -1276,7 +1276,7 @@ fn evidence(e: &Ensemble, r: &Run, checks: &[Value], good: usize, pass: bool, fi
 }
 
 struct LeadHost<'a> {
-    m: &'a Arc<Mazu>,
+    m: &'a Arc<Lala>,
     id: &'a str,
     stop: &'a AtomicBool,
 }
@@ -1286,19 +1286,19 @@ impl pi::Host for LeadHost<'_> {
         self.m.tell(Event::Text { session: self.id.into(), delta: delta.into() });
     }
     fn said(&self, text: &str) {
-        self.m.write_chat(self.id, "mazu", text);
+        self.m.write_chat(self.id, "lala", text);
     }
     fn doing(&self, tool: &str, detail: &str) {
-        self.m.doing(self.id, Lane::Lead, "Mazu", &format!("{tool} {detail}"));
+        self.m.doing(self.id, Lane::Lead, "Lala", &format!("{tool} {detail}"));
     }
     fn gate(&self, g: &Value) -> bool {
-        self.m.gate(self.id, "Mazu", g, self.stop)
+        self.m.gate(self.id, "Lala", g, self.stop)
     }
     fn may(&self, call: &Value) -> Value {
         self.m.may(self.id, call)
     }
     fn form(&self, r: &Value) -> Value {
-        self.m.form(self.id, "Mazu", r, self.stop)
+        self.m.form(self.id, "Lala", r, self.stop)
     }
     fn show(&self, r: &Value) {
         self.m.show(self.id, r);
@@ -1317,7 +1317,7 @@ impl pi::Host for LeadHost<'_> {
             "start_ensemble" => self.m.send_ensemble(self.id, &s("ensemble"), &s("task"), &a["names"].as_array().into_iter().flatten().filter_map(|n| Some(n.as_str()?.trim().to_string())).collect::<Vec<_>>()),
             "ask_user" if s("question").is_empty() || s("yes").is_empty() || s("no").is_empty() => Err("A question needs question, yes and no.".into()),
             "ask_user" if self.m.get(self.id).is_ok_and(|x| x.asks.iter().any(|a| a.kind == Kind::Lead)) => Err("You already have a question open. Wait for the answer.".into()),
-            "ask_user" => self.m.ask(self.id, Ask { who: "Mazu".into(), q: s("question"), why: s("why"), yes: s("yes"), no: s("no"), ..ask(Kind::Lead) }).map(|()| "Asked. The answer will come as a message, so stop here.".into()),
+            "ask_user" => self.m.ask(self.id, Ask { who: "Lala".into(), q: s("question"), why: s("why"), yes: s("yes"), no: s("no"), ..ask(Kind::Lead) }).map(|()| "Asked. The answer will come as a message, so stop here.".into()),
             "write_note" => {
                 let f = s("file");
                 let ok = f.ends_with(".md") && f.len() < 60 && !f.starts_with('.') && f.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
@@ -1326,16 +1326,16 @@ impl pi::Host for LeadHost<'_> {
             "remember" => self.m.wants_to_remember(self.id, &s("fact")),
             "propose_plan" => store::write(&self.m.dir(self.id).join("plan.md"), &format!("{}\n", s("plan")))
                 .and_then(|()| self.m.edit(self.id, |x| x.asks.retain(|a| a.kind != Kind::Plan)))
-                .and_then(|()| self.m.ask(self.id, Ask { who: "Mazu".into(), q: "Go ahead with this plan?".into(), why: "It is in plan.md. Yes also turns plan mode off for this session.".into(), yes: "Go ahead".into(), no: "Not yet".into(), file: Some("plan.md".into()), ..ask(Kind::Plan) }))
+                .and_then(|()| self.m.ask(self.id, Ask { who: "Lala".into(), q: "Go ahead with this plan?".into(), why: "It is in plan.md. Yes also turns plan mode off for this session.".into(), yes: "Go ahead".into(), no: "Not yet".into(), file: Some("plan.md".into()), ..ask(Kind::Plan) }))
                 .map(|()| "The user is reading it.".into()),
-            _ => Err("Mazu doesn't know that tool.".into()),
+            _ => Err("Lala doesn't know that tool.".into()),
         };
         done.unwrap_or_else(|e| format!("That didn't work. {e}"))
     }
 }
 
 struct MemberHost<'a> {
-    m: &'a Mazu,
+    m: &'a Lala,
     id: &'a str,
     who: &'a str,
     tool: &'a str,

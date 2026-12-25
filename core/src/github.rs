@@ -1,5 +1,5 @@
 //! Open issues and pull requests for every project on GitHub, read through the gh program the user is signed in to.
-use crate::{Mazu, store, tools};
+use crate::{Lala, store, tools};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -19,7 +19,7 @@ fn checks(p: &Value) -> &'static str {
     }
 }
 
-impl Mazu {
+impl Lala {
     /// `kind` is "issue" or "pr". A repo that can't be read says why instead of disappearing.
     pub fn github(&self, kind: &str, force: bool) -> Value {
         let fields = if kind == "pr" { "number,title,body,url,updatedAt,isDraft,mergeable,statusCheckRollup" } else { "number,title,body,url,updatedAt" };
@@ -34,7 +34,7 @@ impl Mazu {
                 return serde_json::from_str(body).unwrap_or_default();
             }
             let list = tools::output("gh", &[kind, "list", "-R", repo, "--state", "open", "--limit", "100", "--json", fields], Some(path))
-                .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| "GitHub sent something Mazu can't read.".into()));
+                .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| "GitHub sent something Lala can't read.".into()));
             match list {
                 Ok(mut items) => {
                     for i in items.as_array_mut().into_iter().flatten() {

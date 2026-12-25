@@ -1,4 +1,4 @@
-//! What Mazu keeps. Plain files hold the work. SQLite holds usage, search and the GitHub cache, and can be rebuilt.
+//! What Lala keeps. Plain files hold the work. SQLite holds usage, search and the GitHub cache, and can be rebuilt.
 use crate::guard::Rule;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -195,7 +195,7 @@ pub struct Choice {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Message {
     pub at: u64,
-    /// "you", "mazu", "note" for things Mazu's code did, or "run" for a command the user ran.
+    /// "you", "lala", "note" for things Lala's code did, or "run" for a command the user ran.
     pub who: String,
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

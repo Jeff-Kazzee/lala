@@ -1,5 +1,5 @@
 // Setup. The first half is Pi's own settings, read and changed through Pi, so Pi in a terminal always agrees.
-// The second half is Mazu's: ensembles, schedules, hooks, memory, projects and how the window looks.
+// The second half is Lala's: ensembles, schedules, hooks, memory, projects and how the window looks.
 import { E } from "./text.js";
 import { $, ago, ask, busy, call, clock, day, did, invoke, list, put, refill, sw, toast } from "./kit.js";
 import { mode as wedding, wed } from "./wedding/opening.js";
@@ -11,7 +11,7 @@ const page = $("#setup"), nav = $("#setup-nav"), main = $("#setup-main");
 const sections = [
   ["Pi, here and in a terminal"],
   ["models", "Models and accounts"], ["skills", "Skills"], ["plugins", "Plugins"], ["mcp", "MCP servers"], ["commands", "Commands"], ["rules", "Instructions"], ["behaviour", "Behaviour"],
-  ["Mazu"],
+  ["Lala"],
   ["guard", "Guardrails"], ["ensembles", "Ensembles"], ["schedules", "Schedules"], ["hooks", "Hooks"], ["memory", "Memory"], ["projects", "Projects"], ["archive", "Archive"], ["look", "Look and keys"],
 ];
 let on = "models", again = null, where = "", own = null, found = null, tried = null, text = null, moving = "";
@@ -74,7 +74,7 @@ const draws = {
   models: () => {
     const c = k(), yes = c.providers.filter((p) => p.on);
     const how = (p) => [p.plan ? "On your plan" : p.from === "environment" ? `Key from ${p.label || "your environment"}` : "API key", `${c.models.filter((m) => m.provider === p.id).length} models`].join(", ");
-    return head("Models and accounts", "Pi's own models and sign-ins. Mazu never sees your keys.") + (c.problem ? `<p class="bad">${E(c.problem)}</p>` : "") +
+    return head("Models and accounts", "Pi's own models and sign-ins. Lala never sees your keys.") + (c.problem ? `<p class="bad">${E(c.problem)}</p>` : "") +
       item("Default model", `Every new session starts with this, and so does Pi in a terminal.`, `<button class="btn quiet" id="set-model" data-do="model" data-k="set-model">${c.model ? E(nameOf(c.model, where) + (c.thinking && c.thinking !== "off" ? `, ${c.thinking}` : "")) : "Pick one"}</button>`) +
       `<h2>Signed in</h2>${yes.map((p) => item(p.name, E(how(p)), p.from === "stored" || p.from === "" ? btn("Sign out", `data-do="logout" data-id="${E(p.id)}"`) : p.from === "models_json_key" || p.from === "models_json_command" ? btn("Edit", `data-do="provider" data-id="${E(p.id)}"`) + btn("Remove", `data-do="provider-off" data-id="${E(p.id)}"`) : "")).join("") || none("Nobody yet. Add an account to begin.")}
       <div class="act"><button class="btn go" id="login" data-do="login" data-k="login">Add an account</button><button class="btn quiet" data-do="provider" data-k="provider">Add your own provider</button></div>`;
@@ -92,7 +92,7 @@ const draws = {
       (c.packages.map((p) => item(p.name, E(p.about), btn("Update", `data-do="update" data-id="${E(p.source)}"`) + btn("Remove", `data-do="remove" data-id="${E(p.source)}" data-scope="${p.scope}"`) + (p.scope === "user" ? sw(p.on, `data-do="package" data-id="${E(p.source)}"`, p.name) : ""), `<small>${E([p.version, p.scope === "project" ? "This project" : ""].filter(Boolean).join(", "))}</small>`)).join("") || none("No plugins yet.")) +
       loose.map((r) => item(r.name.replace("builtin:", ""), "", sw(r.on, `data-do="turn" data-kind="extensions" data-path="${E(r.path)}"`, r.name), `<small>${E(from(r) || r.path)}</small>`)).join("") +
       `<h2>Add a plugin</h2><form class="hunt-for" id="plug-find"><input class="find" type="search" name="q" placeholder="Search every Pi plugin on npm" aria-label="Search every Pi plugin on npm" data-k="plug-q"><button class="btn quiet">Search</button></form>` +
-      (list.length ? list.map((p) => item(p.name, E(p.about ?? ""), have.has(p.name) ? "<span>Installed</span>" : btn("Add", `data-do="install" data-id="${E(p.name)}" data-version="${E(p.version)}" data-picked="${p.integrity ? 1 : ""}"`), `<small>${p.integrity ? "Picked for Mazu, " : ""}${E([p.version, p.by ? `by ${p.by}` : ""].filter(Boolean).join(", "))}${p.integrity ? "" : `, <span class="bad">not reviewed</span> ${btn("Read it", `data-url="https://www.npmjs.com/package/${E(p.name)}"`)}`}</small>`)).join("") : none(found ? "npm has no Pi plugin like that." : "Nothing is picked for Mazu yet. Search to find any Pi plugin."));
+      (list.length ? list.map((p) => item(p.name, E(p.about ?? ""), have.has(p.name) ? "<span>Installed</span>" : btn("Add", `data-do="install" data-id="${E(p.name)}" data-version="${E(p.version)}" data-picked="${p.integrity ? 1 : ""}"`), `<small>${p.integrity ? "Picked for Lala, " : ""}${E([p.version, p.by ? `by ${p.by}` : ""].filter(Boolean).join(", "))}${p.integrity ? "" : `, <span class="bad">not reviewed</span> ${btn("Read it", `data-url="https://www.npmjs.com/package/${E(p.name)}"`)}`}</small>`)).join("") : none(found ? "npm has no Pi plugin like that." : "Nothing is picked for Lala yet. Search to find any Pi plugin."));
   },
   mcp: () => {
     const c = k(), adapter = !c.mcpOn && c.packages.find((p) => p.on && /mcp/.test(p.name));
@@ -127,14 +127,14 @@ const draws = {
       item("New sessions start with", E(modes[s.mode][1]), `<select data-do="mode" aria-label="New sessions start with" data-k="mode">${["ask", "auto", "plan", "full"].map((m) => `<option value="${m}"${m === s.mode ? " selected" : ""}>${modes[m][0]}</option>`).join("")}</select>`) +
       item("The judge", "The model that decides in Auto if a step is safe. A better model judges better, a smaller one answers sooner.", `<button class="link" data-do="judge" data-k="judge">${s.judge ? E(nameOf(s.judge, where)) : "The session's model"}</button>`) +
       `<h2>Always allowed</h2>` + ((own?.allowed ?? []).map((r, i) => item(allowed(r), E(r.project ? `In ${inProject(r.project)?.name ?? "a deleted project"}` : "In every project"), btn("Remove", `data-do="forbid" data-id="${i}"`))).join("") || none("Nothing yet. A question from an agent has a button that adds to this list.")) +
-      `<div class="act"><button class="btn quiet" data-do="allow">Allow a command</button></div><p class="note">Mazu's and Pi's own settings always ask, whatever is on this list. YOLO is the one mode where they don't.</p>`;
+      `<div class="act"><button class="btn quiet" data-do="allow">Allow a command</button></div><p class="note">Lala's and Pi's own settings always ask, whatever is on this list. YOLO is the one mode where they don't.</p>`;
   },
   ensembles: () => head("Ensembles", "A worker, a checker and their limits. The checker starts fresh each round, and only a pass ends the loop.") +
-    item("Names", "Mazu names the members after a theme you like, and is told to keep it friendly. Ask for other names in the chat at any time.", `<select data-do="names" aria-label="What the names are about" data-k="names">${[...themes, ...(themes.some(([v]) => v === V.settings.names) ? [] : [[V.settings.names, V.settings.names]]), ["*", "Your own theme"]].map(([v, l]) => `<option value="${E(v)}"${v === V.settings.names ? " selected" : ""}>${E(l)}</option>`).join("")}</select>`) +
+    item("Names", "Lala names the members after a theme you like, and is told to keep it friendly. Ask for other names in the chat at any time.", `<select data-do="names" aria-label="What the names are about" data-k="names">${[...themes, ...(themes.some(([v]) => v === V.settings.names) ? [] : [[V.settings.names, V.settings.names]]), ["*", "Your own theme"]].map(([v, l]) => `<option value="${E(v)}"${v === V.settings.names ? " selected" : ""}>${E(l)}</option>`).join("")}</select>`) +
     (own?.ensembles.map((e) => e.problem ? item(e.id, `<span class="bad">${E(e.problem)}</span>`, btn("Edit", `data-do="edit" data-kind="ensemble" data-id="${E(e.id)}"`)) : item(e.name, E(e.about), btn("Edit", `data-do="edit" data-kind="ensemble" data-id="${E(e.id)}"`),
       `<p class="crew">${[["", e.worker, "works"], ["1", e.checker, "checks"]].map(([c, m, does]) => `<span>${E(m.name)} ${does} with <button class="link" id="mem-${E(e.id)}-${c || 0}" data-do="member" data-id="${E(e.id)}" data-checker="${c}" data-k="mem-${E(e.id)}-${c || 0}">${m.model ? E(nameOf(m.model) + (m.thinking ? `, ${m.thinking}` : "")) : "the session's model"}</button></span>`).join("")}</p><small>Up to ${e.rounds} rounds, ${e.minutes} minutes and ${(e.tokens / 1e6).toFixed(1).replace(".0", "")}M tokens. ${e.asks ? "Asks you at the end." : "Finishes by itself."}</small>`)).join("") ?? "") +
     `<div class="act"><button class="btn quiet" data-do="new" data-kind="ensemble">Make an ensemble</button></div>`,
-  schedules: () => head("Schedules", "A message that starts a session by itself. It runs while Mazu is open. One you missed runs once when you open Mazu again.") +
+  schedules: () => head("Schedules", "A message that starts a session by itself. It runs while Lala is open. One you missed runs once when you open Lala again.") +
     (own?.schedules.map((s) => item(s.text.split("\n")[0], E(`${inProject(s.project)?.name ?? "A deleted project"}, ${rhythm(s)}`), btn("Edit", `data-do="schedule" data-id="${E(s.id)}"`) + btn("Delete", `data-do="schedule-off" data-id="${E(s.id)}"`) + sw(s.on, `data-do="schedule-on" data-id="${E(s.id)}"`, s.text), `<small>${s.on ? `Next ${E(day(s.next).toLowerCase())}, ${E(clock(s.next))}. ` : ""}${s.last ? (V.sessions.some((x) => x.id === s.last) ? btn("Open the last one", `data-s="${E(s.last)}"`) : `Last time: ${E(s.last)}`) : ""}</small>`)).join("") || none("No schedules yet.")) +
     `<div class="act"><button class="btn go" data-do="schedule"${V.projects.length ? "" : " disabled"}>Add a schedule</button></div>`,
   hooks: () => {
@@ -143,8 +143,8 @@ const draws = {
       (l.map((h, i) => item(h.run, E(`${{ start: "When an agent starts", end: "When an agent stops", before: "Before", after: "After" }[h.on]}${h.on === "before" || h.on === "after" ? ` ${h.match || "every tool"}` : ""}`), btn("Delete", `data-do="hook-off" data-id="${i}"`) + sw(!h.off, `data-do="hook-on" data-id="${i}"`, h.run))).join("") || none("No hooks yet.")) +
       `<div class="act"><button class="btn quiet" data-do="hook">Add a hook</button></div>`;
   },
-  memory: () => head("Memory", "What Mazu keeps for every future session. Agents add a line when they learn something that will stay true.") + editor(),
-  projects: () => head("Projects", "Folders Mazu may work in. Deleting one here never touches the folder.") +
+  memory: () => head("Memory", "What Lala keeps for every future session. Agents add a line when they learn something that will stay true.") + editor(),
+  projects: () => head("Projects", "Folders Lala may work in. Deleting one here never touches the folder.") +
     V.projects.map((p) => item(p.name, E(p.path), btn("Rename", `data-do="p-rename" data-id="${E(p.id)}"`) + btn("Delete", `data-do="p-delete" data-id="${E(p.id)}"`, true), `<small>${[p.git ? "" : "Not in git, so agents change it directly", p.repo ?? "", p.trusted ? "Trusted" : ""].filter(Boolean).map(E).join(", ")}</small>`)).join("") +
     `<div class="act"><button class="btn go" data-do="p-add">Add a project</button></div>`,
   archive: () => {
@@ -157,11 +157,11 @@ const draws = {
     const s = V.settings, mac = navigator.platform.startsWith("Mac"), key = (t) => t.split(" ").map((x) => `<kbd>${E(mac ? x.replace("Ctrl", "⌘").replace("Alt", "⌥") : x)}</kbd>`).join("");
     return head("Look and keys", "") +
       item("Light", "", `<select data-do="light" aria-label="Light" data-k="light">${[["", "Like the computer"], ["day", "Day"], ["night", "Night"]].map(([v, l]) => `<option value="${v}"${v === look() ? " selected" : ""}>${l}</option>`).join("")}</select>`) +
-      item("The wedding", "Plays when Mazu opens: the whole story the first time, then only the end. Any key skips it.", btn("Play it", 'data-do="wed"') + sw(wedding() !== "off", 'data-do="wedding"', "Play the wedding when Mazu opens")) +
+      item("The wedding", "Plays when Lala opens: the whole story the first time, then only the end. Any key skips it.", btn("Play it", 'data-do="wed"') + sw(wedding() !== "off", 'data-do="wedding"', "Play the wedding when Lala opens")) +
       item("Panes", "Drag the lines between them to resize. Drag the small handle on top of one to move it, or click it.", changed() ? btn("Put them back", 'data-do="panes"') : "") +
-      item("Tell me when something needs me", "A notice from your computer, only while Mazu is in the background.", sw(s.notify, 'data-do="notify"', "Tell me when something needs me")) +
+      item("Tell me when something needs me", "A notice from your computer, only while Lala is in the background.", sw(s.notify, 'data-do="notify"', "Tell me when something needs me")) +
       `<h2>Keys</h2><dl class="keys">${[["Go anywhere", "Ctrl K"], ["New session", "Ctrl N"], ["Pick a model", "Ctrl L"], ["Next thinking level", "Alt T"], ["Next mode", "Alt M"], ["Next or previous session", "Alt ↓ ↑"], ["Files, changes, terminal", "Alt 1 2 3"], ["Terminal", "Ctrl `"], ["Hide the right side", "Ctrl B"], ["Settle", "Ctrl E"], ["Setup", "Ctrl ,"], ["Bigger or smaller", "Ctrl + −"], ["New line", "Shift Enter"]].map(([t, x]) => `<dt>${t}</dt><dd>${key(x)}</dd>`).join("")}</dl>
-      <p class="note">Mazu keeps everything in ${E(own?.home ?? "")}.</p>`;
+      <p class="note">Lala keeps everything in ${E(own?.home ?? "")}.</p>`;
   },
 };
 
@@ -239,7 +239,7 @@ async function move(el, step) {
 }
 
 const themes = [["sea birds", "Sea birds"], ["stars and constellations", "Stars"], ["sailors and explorers of long ago", "Old sailors"], ["rivers", "Rivers"], ["", "No names, just roles"]];
-/// Save one of Mazu's own settings.
+/// Save one of Lala's own settings.
 const keepSet = async (x) => { await did("set", { settings: { ...V.settings, ...x } }); await refreshNow(); draw(); };
 
 const does = {
@@ -309,7 +309,7 @@ const does = {
     const s = own.schedules.find((s) => s.id === d.id) ?? { project: where || V.projects[0].id, text: "", every: "weekday", at: "09:00", day: 0, on: true, id: "" };
     const v = await ask({
       title: d.id ? "Change this schedule" : "Add a schedule", yes: "Save",
-      fields: [{ name: "text", label: "What Mazu should do", type: "long", value: s.text, need: true }, { name: "project", label: "Project", value: s.project, options: V.projects.map((p) => [p.id, p.name]) },
+      fields: [{ name: "text", label: "What Lala should do", type: "long", value: s.text, need: true }, { name: "project", label: "Project", value: s.project, options: V.projects.map((p) => [p.id, p.name]) },
         { name: "every", label: "How often", value: s.every === "week" ? `week${s.day}` : s.every, options: [["hour", "Every hour"], ["day", "Every day"], ["weekday", "Monday to Friday"], ...days.map((n, i) => [`week${i}`, `Every ${n}`])] }, { name: "at", label: "At", type: "time", value: s.at, need: true, hint: "For every hour, only the minutes count." }],
     });
     if (v && (await did("save_schedule", { schedule: { ...s, ...v, every: v.every.replace(/\d$/, ""), day: +(v.every.match(/\d$/)?.[0] ?? 0) } }))) refreshOwn();
@@ -317,7 +317,7 @@ const does = {
   "schedule-on": async (d, el) => { await did("save_schedule", { schedule: { ...own.schedules.find((s) => s.id === d.id), on: el.checked } }); refreshOwn(); },
   "schedule-off": async (d) => { if (await ask({ title: "Delete this schedule?", text: "Sessions it already started stay.", yes: "Delete", bad: true })) { await did("delete_schedule", { id: d.id }); refreshOwn(); } },
   hook: async () => {
-    const v = await ask({ title: "Add a hook", text: "The command runs in the project's folder. MAZU_TOOL and MAZU_INPUT tell it what the agent is doing.", yes: "Add it", fields: [{ name: "on", label: "When", options: [["before", "Before a tool runs"], ["after", "After a tool ran"], ["start", "When an agent starts"], ["end", "When an agent stops"]] }, { name: "match", label: "Which tool", place: "write|edit", hint: "Empty means every tool." }, { name: "run", label: "Command", need: true, place: "npm run format" }] });
+    const v = await ask({ title: "Add a hook", text: "The command runs in the project's folder. LALA_TOOL and LALA_INPUT tell it what the agent is doing.", yes: "Add it", fields: [{ name: "on", label: "When", options: [["before", "Before a tool runs"], ["after", "After a tool ran"], ["start", "When an agent starts"], ["end", "When an agent stops"]] }, { name: "match", label: "Which tool", place: "write|edit", hint: "Empty means every tool." }, { name: "run", label: "Command", need: true, place: "npm run format" }] });
     if (v) saveHooks([...hooks(), { on: v.on, ...(v.match ? { match: v.match } : {}), run: v.run }]);
   },
   "hook-on": (d, el) => saveHooks(hooks().map((h, i) => (i === +d.id ? { ...h, off: el.checked ? undefined : true } : h))),
@@ -340,7 +340,7 @@ const does = {
   names: async (_, el) => {
     let names = el.value;
     el.value = V.settings.names;
-    if (names === "*") names = (await ask({ title: "What should the names be about?", yes: "Use it", fields: [{ name: "v", label: "Theme", place: "kinds of tea", need: true, hint: "One line, up to 60 letters. A model picks the names, so tell Mazu if one is off." }] }))?.v;
+    if (names === "*") names = (await ask({ title: "What should the names be about?", yes: "Use it", fields: [{ name: "v", label: "Theme", place: "kinds of tea", need: true, hint: "One line, up to 60 letters. A model picks the names, so tell Lala if one is off." }] }))?.v;
     if (names !== undefined) keepSet({ names });
   },
   judge: (_, el) => models(el, { p: where, on: V.settings.judge, first: V.settings.judge ? [{ label: "The session's model", run: () => keepSet({ judge: null }) }] : [], done: (judge) => keepSet({ judge }) }),

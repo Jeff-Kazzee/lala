@@ -24,7 +24,7 @@ const plan = (m, tools, ask) => {
     if (said.startsWith("hurry")) return "Hurrying.";
     if (said.startsWith("look at this")) return `I see ${m.flatMap((x) => (Array.isArray(x.content) ? x.content : [])).filter((p) => p.type === "image_url").length} picture.`;
     if (said.startsWith("tidy")) return "TIDY " + said.includes("Put things away");
-    if (said.startsWith("call ") && step === 0) return JSON.parse(said.slice(5).split("\n\n(Mazu's note")[0]);
+    if (said.startsWith("call ") && step === 0) return JSON.parse(said.slice(5).split("\n\n(Lala's note")[0]);
     if (said.startsWith("call ")) return "Tool said: " + text(m.at(-1)).slice(0, 300);
   }
   if (has("propose_plan")) return step ? "Read it, please." : ["propose_plan", { plan: "# Plan\n\n1. Make hello.txt" }];

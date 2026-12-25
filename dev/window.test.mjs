@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
-const app = process.argv[2], shots = "/work/.cache/shots", dir = mkdtempSync(join(tmpdir(), "mazu-window-"));
+const app = process.argv[2], shots = "/work/.cache/shots", dir = mkdtempSync(join(tmpdir(), "lala-window-"));
 const at = (...p) => join(dir, ...p), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(shots, { recursive: true });
-for (const d of ["mazu/sessions/tide-1", "pi/skills/release-notes", "pi/prompts", "bin", "repo"]) mkdirSync(at(d), { recursive: true });
+for (const d of ["lala/sessions/tide-1", "pi/skills/release-notes", "pi/prompts", "bin", "repo"]) mkdirSync(at(d), { recursive: true });
 
 // ---- the world the app opens
 const model = spawn("node", ["/work/cli/tests/fake-model.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
@@ -17,18 +17,18 @@ const port = String(await new Promise((r) => model.stdout.once("data", r))).trim
 const json = (p, v) => writeFileSync(at(p), JSON.stringify(v));
 json("pi/models.json", { providers: { fake: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "none", api: "openai-completions", models: [{ id: "fake-1", name: "Fake One", input: ["text", "image"], contextWindow: 20000 }, { id: "fake-2", name: "Fake Two", reasoning: true, cost: { input: 2, output: 8, cacheRead: 0, cacheWrite: 0 } }] } } });
 json("pi/settings.json", { defaultProvider: "fake", defaultModel: "fake-1" });
-json("mazu/settings.json", { pi_dir: at("pi") });
+json("lala/settings.json", { pi_dir: at("pi") });
 writeFileSync(at("pi/skills/release-notes/SKILL.md"), "---\nname: release-notes\ndescription: Turn merged work into notes people can read.\n---\nWrite them.\n");
 writeFileSync(at("pi/prompts/tidy-up.md"), "---\ndescription: Put things away neatly\n---\ntidy: Put things away $ARGUMENTS\n");
-json("mazu/projects.json", [{ id: "clock", name: "Tide Clock", path: at("repo"), repo: "someone/tide-clock" }]);
+json("lala/projects.json", [{ id: "clock", name: "Tide Clock", path: at("repo"), repo: "someone/tide-clock" }]);
 const git = (...a) => execFileSync("git", a, { cwd: at("repo") }).toString();
 git("init", "-q", "-b", "main"); git("config", "user.name", "Test"); git("config", "user.email", "test@example.com");
 writeFileSync(at("repo/README.md"), "# Tide Clock\n"); git("add", "-A"); git("commit", "-q", "-m", "first");
 const now = Math.floor(Date.now() / 1000);
-json("mazu/sessions/tide-1/session.json", { id: "tide-1", project: "clock", title: "Moon phases on the dial", created: now - 9e5, updated: now - 7200, settled: false, asks: [], run: null, base: null, pending: [] });
-writeFileSync(at("mazu/sessions/tide-1/chat.jsonl"), Array.from({ length: 130 }, (_, i) => JSON.stringify({ at: now - 7200 - (130 - i) * 5000, who: i % 2 ? "mazu" : "you", text: i % 2 ? `Answer ${i}. I wrote it in goal.md, and \`cargo test\` passes.` : `Question ${i} <img src=x onerror="window.hacked=1">` })).join("\n") + "\n");
-writeFileSync(at("mazu/sessions/tide-1/goal.md"), "# Moon phases\n\n- [x] Right for the next ten years\n- [ ] Readable from across the room\n\nSee [the almanac](https://example.com/almanac?a=1&b=\"2\") and [this](javascript:alert(1)).\n\nThe days come from [`evidence/moon.md`](evidence/moon.md), drawn by [`dial.rs`](dial.rs).\n\n| Phase | Days |\n|---|---|\n| New | 0 |\n| Full | 15 |\n");
-mkdirSync(at("mazu/sessions/tide-1/evidence")); writeFileSync(at("mazu/sessions/tide-1/evidence/moon.md"), "# Moon\n");
+json("lala/sessions/tide-1/session.json", { id: "tide-1", project: "clock", title: "Moon phases on the dial", created: now - 9e5, updated: now - 7200, settled: false, asks: [], run: null, base: null, pending: [] });
+writeFileSync(at("lala/sessions/tide-1/chat.jsonl"), Array.from({ length: 130 }, (_, i) => JSON.stringify({ at: now - 7200 - (130 - i) * 5000, who: i % 2 ? "lala" : "you", text: i % 2 ? `Answer ${i}. I wrote it in goal.md, and \`cargo test\` passes.` : `Question ${i} <img src=x onerror="window.hacked=1">` })).join("\n") + "\n");
+writeFileSync(at("lala/sessions/tide-1/goal.md"), "# Moon phases\n\n- [x] Right for the next ten years\n- [ ] Readable from across the room\n\nSee [the almanac](https://example.com/almanac?a=1&b=\"2\") and [this](javascript:alert(1)).\n\nThe days come from [`evidence/moon.md`](evidence/moon.md), drawn by [`dial.rs`](dial.rs).\n\n| Phase | Days |\n|---|---|\n| New | 0 |\n| Full | 15 |\n");
+mkdirSync(at("lala/sessions/tide-1/evidence")); writeFileSync(at("lala/sessions/tide-1/evidence/moon.md"), "# Moon\n");
 const pr = { number: 7, title: "Draw the second hand", body: "It **ticks** now.", url: "https://github.com/someone/tide-clock/pull/7", updatedAt: "", isDraft: false, mergeable: "MERGEABLE", statusCheckRollup: [{ conclusion: "FAILURE" }] };
 writeFileSync(at("bin/gh"), `#!/bin/sh\ncase "$1" in issue) printf %s '${JSON.stringify([{ number: 12, title: "Low tide is an hour late", body: "Since the clocks changed.\n\n- [ ] summer\n- [x] winter", url: "https://github.com/someone/tide-clock/issues/12", updatedAt: "" }])}';; pr) printf %s '${JSON.stringify([pr])}';; *) echo gh;; esac\n`, { mode: 0o755 });
 
@@ -38,7 +38,7 @@ sh("grok", `printf %s '${JSON.stringify({ plan: "SuperGrok", period: "weekly", u
 sh("npm", `if [ "$1" = search ]; then printf %s '${JSON.stringify([{ name: "pi-tides", version: "1.2.3", description: "Looks up tide times.", publisher: { username: "someone" }, date: "" }])}'; else exec ${execFileSync("which", ["npm"]).toString().trim()} "$@"; fi`);
 
 // ---- WebDriver, by hand
-const driver = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...process.env, MAZU_HOME: at("mazu"), XDG_DATA_HOME: at("data"), PATH: at("bin") + ":" + process.env.PATH } });
+const driver = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...process.env, LALA_HOME: at("lala"), XDG_DATA_HOME: at("data"), PATH: at("bin") + ":" + process.env.PATH } });
 const stop = () => { driver.kill(); model.kill(); };
 process.on("exit", stop);
 const wd = async (method, path, body) => {
@@ -362,7 +362,7 @@ await press("#setup-nav .row", "Guardrails");
 await click("[data-do=judge]");
 await press(".opt", "Fake Two");
 await has("[data-do=judge]", "Fake Two");
-const kept = () => JSON.parse(readFileSync(at("mazu/settings.json")));
+const kept = () => JSON.parse(readFileSync(at("lala/settings.json")));
 assert.deepEqual([kept().judge, kept().mode, kept().pi_dir], ["fake/fake-2", "auto", at("pi")]);
 await pickIn("[data-do=mode]", "full");
 await has(".dlg", "Let agents do everything?");
@@ -385,7 +385,7 @@ await until("the command on the list", "return [...document.querySelectorAll('#s
 await shot("8-setup-guardrails");
 await press("#setup-main article button", "Remove");
 await has("#setup-main .note", "Nothing yet.");
-assert.deepEqual(JSON.parse(readFileSync(at("mazu/allowed.json"))), []);
+assert.deepEqual(JSON.parse(readFileSync(at("lala/allowed.json"))), []);
 await press("#setup-nav .row", "Ensembles");
 await has("#setup-main .crew", "Builder works with the session's model");
 await pickIn("[data-do=names]", "*");
@@ -397,7 +397,7 @@ await until("the usual theme", "return document.querySelector('[data-do=names]')
 await click("#mem-build-1");
 await press(".opt", "Fake Two");
 await has("#setup-main .crew", "checks with Fake Two");
-assert.match(readFileSync(at("mazu/ensembles/build.toml"), "utf8"), /model = "fake\/fake-2"/);
+assert.match(readFileSync(at("lala/ensembles/build.toml"), "utf8"), /model = "fake\/fake-2"/);
 await click("#mem-build-1");
 await press(".opt", "The session's model");
 await until("the session's model again", "return !document.querySelector('#setup-main').textContent.includes('Fake Two')");
@@ -420,7 +420,7 @@ await press("#setup-main button", "Save");
 await has("#saved", "Saved.");
 for (const s of ["Instructions", "Behaviour", "Projects", "Archive", "Look and keys"]) { await press("#setup-nav .row", s); await has("#setup-main h1", s); await sleep(150); await shot("8-setup-" + s.split(" ")[0].toLowerCase()); }
 await click("#setup-done");
-done("Setup changes Pi's own files, and Mazu's");
+done("Setup changes Pi's own files, and Lala's");
 
 await click("#t-inbox");
 await type("#hunt-chat", "moon");
@@ -449,7 +449,7 @@ await type("#m", "push it case-always\uE007");
 await has(".ask .always", "git push origin HEAD");
 await click(".ask .always");
 await has(".ask h3", "Accept what Build did?");
-assert.deepEqual(JSON.parse(readFileSync(at("mazu/allowed.json"))), [{ kind: "run", text: "git push origin HEAD", project: "clock" }]);
+assert.deepEqual(JSON.parse(readFileSync(at("lala/allowed.json"))), [{ kind: "run", text: "git push origin HEAD", project: "clock" }]);
 done("search finds sessions, a push the judge won't pass waits for a yes, and one click allows it for good");
 
 // ---- the terminal, the command centre, going back and deleting
@@ -493,7 +493,7 @@ done("a terminal, going anywhere, going back, and deleting a session");
 await click("#mode");
 await shot("9-other-light");
 for (const w of [1000, 390]) {
-  try { await wd("POST", `/session/${id}/window/rect`, { width: w, height: 844 }); } catch { execFileSync("xdotool", ["search", "--name", "^Mazu$", "windowsize", "--sync", String(w), "844"]); }
+  try { await wd("POST", `/session/${id}/window/rect`, { width: w, height: 844 }); } catch { execFileSync("xdotool", ["search", "--name", "^Lala$", "windowsize", "--sync", String(w), "844"]); }
   await until("the window to be " + w, `return Math.abs(innerWidth - ${w}) < 4`);
   await sleep(300);
   assert.ok(await js("return document.documentElement.scrollWidth <= innerWidth"), "nothing sticks out at " + w);
@@ -513,19 +513,19 @@ for (const w of [1000, 390]) {
 }
 done("it fits a narrow window");
 
-try { await wd("POST", `/session/${id}/window/rect`, { width: 1440, height: 900 }); } catch { execFileSync("xdotool", ["search", "--name", "^Mazu$", "windowsize", "--sync", "1440", "900"]); }
+try { await wd("POST", `/session/${id}/window/rect`, { width: 1440, height: 900 }); } catch { execFileSync("xdotool", ["search", "--name", "^Lala$", "windowsize", "--sync", "1440", "900"]); }
 await until("the wide window", "return innerWidth > 1400");
 await sleep(300); // a list closes when the window changes size
 await clear();
 await js("document.querySelector('[data-pm]').click()");
 await press(".opt", "Delete");
-await has(".dlg", "Delete Tide Clock from Mazu?");
+await has(".dlg", "Delete Tide Clock from Lala?");
 await has(".dlg", "stays as it is");
 await shot("12-delete-project");
 await press(".dlg button", "Delete");
 await has("#inbox .note", "No projects yet.");
-assert.ok(existsSync(at("repo/README.md")) && !git("branch", "--list", "mazu/*").trim(), "only Mazu's own branches go");
-assert.equal(JSON.parse(readFileSync(at("mazu/projects.json"))).length, 0);
+assert.ok(existsSync(at("repo/README.md")) && !git("branch", "--list", "lala/*").trim(), "only Lala's own branches go");
+assert.equal(JSON.parse(readFileSync(at("lala/projects.json"))).length, 0);
 done("deleting a project takes its sessions and leaves its folder");
 
 // ---- the opening can be played again, and turned off

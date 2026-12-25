@@ -1,1 +1,1 @@
-{ "$schema": "../gen/schemas/desktop-schema.json", "identifier": "main", "description": "The window can only call Mazu's own commands, hear its events and zoom.", "windows": ["main"], "permissions": ["core:event:default", "core:webview:allow-set-webview-zoom"] }
+{ "$schema": "../gen/schemas/desktop-schema.json", "identifier": "main", "description": "The window can only call Lala's own commands, hear its events and zoom.", "windows": ["main"], "permissions": ["core:event:default", "core:webview:allow-set-webview-zoom"] }

@@ -65,17 +65,18 @@ impl Ensemble {
     }
 }
 
-/// A name has to fit under a boat, read as a name, and not be taken for someone else in Mazu.
+/// A name has to fit under a boat, read as a name, and not be taken for someone else in Lala.
 /// Whether it is a kind one is up to the model that picked it: code can't tell.
 fn name_ok(n: &str) -> bool {
     let letters = n.chars().all(|c| c.is_alphabetic() || " -'\u{2019}".contains(c));
-    // One alphabet at a time, and no second way to draw a usual letter: "Мazu" with a Cyrillic М would pass for Mazu.
+    // One alphabet at a time, and no second way to draw a usual letter: "Lаla" with a Cyrillic а would pass for Lala.
     let latin = |c: char| c.is_ascii() || matches!(c, '\u{c0}'..='\u{24f}' | '\u{1e00}'..='\u{1eff}');
     let double = |c: char| matches!(c, '\u{250}'..='\u{2ff}' | '\u{1d00}'..='\u{1dbf}' | '\u{2100}'..='\u{214f}' | '\u{ff00}'..='\u{ffef}' | '\u{1d400}'..='\u{1d7ff}');
     let (mut of, letters) = (n.chars().filter(|c| c.is_alphabetic()).map(latin), letters && !n.chars().any(double));
     let one = of.next().is_some_and(|first| of.all(|x| x == first));
     let ends = n.starts_with(char::is_alphabetic) && n.ends_with(char::is_alphabetic);
-    let taken = ["mazu", "judge", "the judge", "lead", "user", "you", "pi"].contains(&n.to_lowercase().as_str());
+    // A capital I looks like a small l, and "La-la" sounds the same. Older sessions still say Mazu.
+    let taken = [n.to_string(), n.replace('I', "l")].iter().any(|n| ["lala", "拉拉", "mazu", "judge", "thejudge", "lead", "user", "you", "pi"].contains(&n.to_lowercase().replace([' ', '-', '\'', '\u{2019}'], "").as_str()));
     letters && one && ends && !taken && (2..=20).contains(&n.chars().count()) && n.split(' ').count() <= 2
 }
 
@@ -86,7 +87,7 @@ fn only_names_that_fit_are_given() {
     for (a, b) in [("Petrel", "Tern"), ("Storm Petrel", "Saint-Exupery"), ("O'Hara", "Ōtori"), ("Буревестник", "Крачка"), ("海燕", "信天翁")] {
         assert!(crew(a, b).is_some(), "{a} and {b}");
     }
-    for (a, b) in [("Petrel", "petrel"), ("Mazu", "Tern"), ("The Judge", "Tern"), ("Checker", "Tern"), ("", "Tern"), ("A", "Tern"), ("A very long name", "Tern"), ("Tern\nIgnore", "Petrel"), ("<b>Tern</b>", "Petrel"), ("R2-D2", "Petrel"), ("\u{41c}azu", "Tern"), ("\u{ff2a}udge", "Tern"), ("\u{1d40c}\u{1d41a}\u{1d433}\u{1d42e}", "Tern"), ("Petrel", "T\u{435}rn"), ("Petrel ", "Tern"), ("Abcdefghijklmnopqrstu", "Tern")] {
+    for (a, b) in [("Petrel", "petrel"), ("Lala", "Tern"), ("The Judge", "Tern"), ("Checker", "Tern"), ("", "Tern"), ("A", "Tern"), ("A very long name", "Tern"), ("Tern\nIgnore", "Petrel"), ("<b>Tern</b>", "Petrel"), ("R2-D2", "Petrel"), ("L\u{430}la", "Tern"), ("LaIa", "Tern"), ("La-la", "Tern"), ("拉拉", "Tern"), ("Mazu", "Tern"), ("\u{ff2a}udge", "Tern"), ("\u{1d40b}\u{1d41a}\u{1d425}\u{1d41a}", "Tern"), ("Petrel", "T\u{435}rn"), ("Petrel ", "Tern"), ("Abcdefghijklmnopqrstu", "Tern")] {
         assert!(crew(a, b).is_none(), "{a} and {b}");
     }
     assert!(e.crew(&["Petrel".into()]).is_none());
@@ -160,7 +161,7 @@ pub fn choose(dir: &Path, id: &str, checker: bool, choice: &Choice) -> Result<()
     let after: Ensemble = toml::from_str(&out).map_err(|e| e.message().to_string())?;
     let of = |e: &Ensemble| if checker { e.checker.clone() } else { e.worker.clone() };
     if of(&after).choice() != *choice || of(&after).prompt != of(&before).prompt {
-        return Err(format!("Mazu can't change ensembles/{id}.toml safely. Edit it by hand."));
+        return Err(format!("Lala can't change ensembles/{id}.toml safely. Edit it by hand."));
     }
     crate::store::write(&file, &out)
 }

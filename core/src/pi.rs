@@ -18,12 +18,12 @@ pub struct Spec<'a> {
     /// "lead", "worker", "checker", or "ask" for a process that only answers questions.
     pub role: &'a str,
     pub cwd: PathBuf,
-    /// Pi keeps the conversation here, so a turn can pick up after Mazu itself was closed. None keeps nothing.
+    /// Pi keeps the conversation here, so a turn can pick up after Lala itself was closed. None keeps nothing.
     pub memory: Option<PathBuf>,
     pub id: &'a str,
     pub system: String,
     pub tools: Vec<String>,
-    /// Mazu's own extension. Everything else Pi loads is up to Pi's settings, which Setup changes.
+    /// Lala's own extension. Everything else Pi loads is up to Pi's settings, which Setup changes.
     pub extension: PathBuf,
     /// The project's own Pi files may load: its skills, plugins and MCP servers.
     pub trusted: bool,
@@ -44,7 +44,7 @@ pub struct Spec<'a> {
     pub tokens: u64,
 }
 
-/// What Pi asks of Mazu while a turn runs.
+/// What Pi asks of Lala while a turn runs.
 pub trait Host {
     fn text(&self, delta: &str);
     fn said(&self, text: &str);
@@ -203,8 +203,8 @@ struct Live {
 }
 
 fn start(spec: &Spec) -> Result<Live, String> {
-    let exe = std::env::var_os("MAZU_PI").map(PathBuf::from).or_else(|| tools::find("pi"))
-        .ok_or("Pi is not installed, or Mazu can't find it. Get it at pi.dev, then sign in by running pi and typing /login.")?;
+    let exe = std::env::var_os("LALA_PI").map(PathBuf::from).or_else(|| tools::find("pi"))
+        .ok_or("Pi is not installed, or Lala can't find it. Get it at pi.dev, then sign in by running pi and typing /login.")?;
     // A .js path runs with node. That is how the tests point at one exact Pi version.
     let mut c = if exe.extension().is_some_and(|e| e == "js") {
         let mut c = tools::command(tools::find("node").ok_or("Node.js is not installed.")?);
@@ -232,8 +232,8 @@ fn start(spec: &Spec) -> Result<Live, String> {
         }
     }
     let kept: Vec<&str> = BUILT_IN.into_iter().filter(|t| !spec.tools.iter().any(|w| w == t)).collect();
-    c.args(["--exclude-tools", &kept.join(",")]).env("MAZU_TOOLS", spec.tools.join(","));
-    c.arg("-e").arg(&spec.extension).env("MAZU_MODE", spec.mode).env("MAZU_HOOKS", &spec.hooks).env("MAZU_DRAFTS", &spec.drafts).env("MAZU_JUDGE", spec.judge.as_deref().unwrap_or_default());
+    c.args(["--exclude-tools", &kept.join(",")]).env("LALA_TOOLS", spec.tools.join(","));
+    c.arg("-e").arg(&spec.extension).env("LALA_MODE", spec.mode).env("LALA_HOOKS", &spec.hooks).env("LALA_DRAFTS", &spec.drafts).env("LALA_JUDGE", spec.judge.as_deref().unwrap_or_default());
     if let Some(m) = &spec.model {
         c.args(["--model", m]);
     }
@@ -244,7 +244,7 @@ fn start(spec: &Spec) -> Result<Live, String> {
         c.env("PI_CODING_AGENT_DIR", d);
     }
     c.current_dir(&spec.cwd)
-        .env("MAZU_ROLE", spec.role)
+        .env("LALA_ROLE", spec.role)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|e| format!("Couldn't start Pi: {e}"))?;
@@ -287,7 +287,7 @@ impl Live {
 }
 
 /// Send commands one after the other and collect what they return. `on` sees everything Pi shows or asks on the way
-/// and may answer it. A prompt here is always one for Mazu's own `/mazu` command, which answers with a status.
+/// and may answer it. A prompt here is always one for Lala's own `/lala` command, which answers with a status.
 pub fn ask(spec: &Spec, commands: &[Value], on: &mut dyn FnMut(&Value) -> Option<Value>, stop: &AtomicBool) -> Result<Vec<Value>, String> {
     let mut live = start(spec)?;
     let (mut out, start, mut waited) = (Vec::new(), Instant::now(), Duration::ZERO);
@@ -312,7 +312,7 @@ pub fn ask(spec: &Spec, commands: &[Value], on: &mut dyn FnMut(&Value) -> Option
                         break Ok(v["data"].clone());
                     }
                 }
-                Ok(v) if v["statusKey"] == "mazu:answer" && prompt => {
+                Ok(v) if v["statusKey"] == "lala:answer" && prompt => {
                     let a: Value = serde_json::from_str(v["statusText"].as_str().unwrap_or_default()).unwrap_or_default();
                     break a["error"].as_str().map_or(Ok(a["ok"].clone()), |e| Err(e.to_string()));
                 }
@@ -417,25 +417,25 @@ fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &At
                 let t = Instant::now();
                 let told = || serde_json::from_str::<Value>(s("statusText")).unwrap_or_default();
                 let reply = match (s("method"), s("title")) {
-                    ("confirm", "mazu:gate") => {
+                    ("confirm", "lala:gate") => {
                         json!({"confirmed": host.gate(&serde_json::from_str(s("message")).unwrap_or_default())})
                     }
-                    ("input", "mazu:may") => json!({"value": host.may(&serde_json::from_str(s("placeholder")).unwrap_or_default()).to_string()}),
-                    ("input", title) if title.starts_with("mazu:") => {
+                    ("input", "lala:may") => json!({"value": host.may(&serde_json::from_str(s("placeholder")).unwrap_or_default()).to_string()}),
+                    ("input", title) if title.starts_with("lala:") => {
                         json!({"value": host.call(&title[5..], serde_json::from_str(s("placeholder")).unwrap_or_default())})
                     }
                     ("confirm" | "input" | "select" | "editor", _) => host.form(&v),
-                    ("setStatus", _) if s("statusKey") == "mazu:facts" => {
+                    ("setStatus", _) if s("statusKey") == "lala:facts" => {
                         plans = told()["plans"].clone();
                         continue;
                     }
-                    ("setStatus", _) if s("statusKey") == "mazu:judged" => {
+                    ("setStatus", _) if s("statusKey") == "lala:judged" => {
                         let mut t = Turn::default();
                         t.add(&told(), &plans);
                         out.judged.push(t);
                         continue;
                     }
-                    ("setStatus", _) if s("statusKey") == "mazu:limits" => {
+                    ("setStatus", _) if s("statusKey") == "lala:limits" => {
                         out.limits = Some(told());
                         continue;
                     }

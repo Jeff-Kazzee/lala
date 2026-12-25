@@ -1,9 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The window. Everything it can do is one of the commands below.
-use mazu_core::clock::Schedule;
-use mazu_core::guard::Rule;
-use mazu_core::store::{Choice, Message, Mode, Project};
-use mazu_core::{Event, Mazu, Settings, Start, View, default_home, files, tools, work};
+use lala_core::clock::Schedule;
+use lala_core::guard::Rule;
+use lala_core::store::{Choice, Message, Mode, Project};
+use lala_core::{Event, Lala, Settings, Start, View, default_home, files, tools, work};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,11 +14,11 @@ use tauri_plugin_opener::OpenerExt;
 
 type Res<T> = Result<T, String>;
 
-/// Opening can fail, for example when Mazu is already open. The window then says so.
-struct Core(Res<Arc<Mazu>>);
+/// Opening can fail, for example when Lala is already open. The window then says so.
+struct Core(Res<Arc<Lala>>);
 
 impl Core {
-    fn get(&self) -> Res<&Arc<Mazu>> {
+    fn get(&self) -> Res<&Arc<Lala>> {
         self.0.as_ref().map_err(Clone::clone)
     }
 }
@@ -33,7 +33,7 @@ fn view(m: M) -> Res<View> {
 #[tauri::command(async)]
 fn ready() -> Vec<Value> {
     [("pi", "Pi runs the agents. Get it at pi.dev, then run pi and type /login."), ("git", "Git gives each session its own copy of the project."), ("gh", "GitHub CLI shows issues and pull requests.")]
-        .into_iter().filter(|(n, _)| tools::find(n).is_none() && !(*n == "pi" && std::env::var_os("MAZU_PI").is_some())).map(|(name, why)| json!({"name": name, "why": why})).collect()
+        .into_iter().filter(|(n, _)| tools::find(n).is_none() && !(*n == "pi" && std::env::var_os("LALA_PI").is_some())).map(|(name, why)| json!({"name": name, "why": why})).collect()
 }
 
 #[derive(serde::Serialize)]
@@ -212,7 +212,7 @@ fn git(m: M, id: String, what: String, text: String) -> Res<Option<String>> {
         "push" => m.push(&id).map(|()| None),
         "merge" => m.merge(&id).map(|()| None),
         "pr" => m.pull_request(&id, &text).map(Some),
-        _ => Err("Mazu doesn't know that step.".into()),
+        _ => Err("Lala doesn't know that step.".into()),
     }
 }
 
@@ -290,7 +290,7 @@ fn delete_text(m: M, kind: String, name: String) -> Res<()> {
     m.get()?.delete_text(&kind, &name)
 }
 
-/// What Setup shows of Mazu's own: ensembles, schedules, picked plugins and copies on disk.
+/// What Setup shows of Lala's own: ensembles, schedules, picked plugins and copies on disk.
 #[tauri::command(async)]
 fn own(m: M) -> Res<Value> {
     let m = m.get()?;
@@ -357,7 +357,7 @@ fn open_link(app: AppHandle, url: String) -> Res<()> {
 }
 
 fn main() {
-    let core = Mazu::open(&default_home());
+    let core = Lala::open(&default_home());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -381,7 +381,7 @@ fn main() {
                             let _ = h.notification().builder().title(title).body(text).show();
                         }
                     }
-                    let _ = h.emit("mazu", e);
+                    let _ = h.emit("lala", e);
                 });
                 m.resume();
                 m.start_clock();
@@ -389,7 +389,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("Mazu's window could not start");
+        .expect("Lala's window could not start");
     app.run(|app, e| {
         if let RunEvent::Exit = e
             && let Ok(m) = &app.state::<Core>().0

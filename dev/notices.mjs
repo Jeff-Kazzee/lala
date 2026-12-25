@@ -1,4 +1,4 @@
-// Writes app/THIRD-PARTY.txt: who wrote the parts that ship inside Mazu, and under which licence. Run it in dev/run after
+// Writes app/THIRD-PARTY.txt: who wrote the parts that ship inside Lala, and under which licence. Run it in dev/run after
 // changing a dependency. With --check it only says if the file is out of date.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -6,12 +6,12 @@ import { dirname, join } from "node:path";
 
 const out = "app/THIRD-PARTY.txt", tidy = (t) => t.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trim();
 
-// Everything the app and the terminal client link to on the systems Mazu ships for. What only builds or tests them doesn't ship.
+// Everything the app and the terminal client link to on the systems Lala ships for. What only builds or tests them doesn't ship.
 const byId = new Map();
 for (const target of ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]) {
   const { packages, resolve } = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--locked", "--filter-platform", target], { maxBuffer: 1 << 28 }));
   const all = new Map(packages.map((p) => [p.id, p])), deps = new Map(resolve.nodes.map((n) => [n.id, n.deps]));
-  const seen = new Set(), todo = packages.filter((p) => ["mazu-app", "mazu-cli"].includes(p.name)).map((p) => p.id);
+  const seen = new Set(), todo = packages.filter((p) => ["lala-app", "lala-cli"].includes(p.name)).map((p) => p.id);
   while (todo.length) {
     const id = todo.pop();
     if (seen.has(id)) continue;
@@ -29,7 +29,7 @@ const kept = (p) => [p.name, p.repository?.replace(/\/+$|\.git$/g, "").split("/"
 for (const p of used) {
   const dir = dirname(p.manifest_path), who = `${p.name} ${p.version}`;
   let files = readdirSync(dir).sort().filter((f) => /^(licen[cs]e|copying|notice|unlicense|copyright)/i.test(f) && !/\.(rs|html|json)$/i.test(f));
-  // Where a library lets you choose, Mazu takes it under the MIT licence.
+  // Where a library lets you choose, Lala takes it under the MIT licence.
   const mit = files.filter((f) => /mit/i.test(f));
   if (mit.length && /\bMIT\b/.test(p.license ?? "") && !/ AND /.test(p.license)) files = [...mit, ...files.filter((f) => /^(notice|copyright)/i.test(f))];
   const read = (f) => { try { return [tidy(readFileSync(f, "utf8"))].filter(Boolean); } catch { return []; /* a folder of texts */ } };
@@ -45,7 +45,7 @@ if (bare.length) {
 const fonts = readdirSync("ui/fonts").sort().filter((f) => f.endsWith(".txt")).map((f) => [f.slice(4, -4).replace(/-/g, " "), tidy(readFileSync(`ui/fonts/${f}`, "utf8"))]);
 const line = "=".repeat(80), mpl = used.filter((p) => /MPL/.test(p.license ?? "") && !/ OR |\//.test(p.license));
 const text = [
-  `Mazu is under this licence. The parts below it were written by others.\n\n${tidy(readFileSync("LICENSE", "utf8"))}`,
+  `Lala is under this licence. The parts below it were written by others.\n\n${tidy(readFileSync("LICENSE", "utf8"))}`,
   `${used.length} Rust libraries:\n\n` + used.map((p) => `${p.name} ${p.version}, ${p.license ?? "see its text below"}, ${p.repository ?? `https://crates.io/crates/${p.name}`}`).join("\n"),
   `These are under the Mozilla Public License 2.0 and used unchanged. Their source is at https://crates.io/crates/ followed by the name:\n\n` + mpl.map((p) => `${p.name} ${p.version}`).join("\n"),
   `${line}\nThe brush strokes of five Chinese characters in ui/wedding/hanzi.js, from Make Me a Hanzi (https://github.com/skishore/makemeahanzi),\nwhich took them from Arphic PL KaitiM and UKai\n${line}\n\n${tidy(readFileSync("dev/licences/strokes.txt", "utf8"))}`,

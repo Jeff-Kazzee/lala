@@ -1,4 +1,4 @@
-//! Finding and running the programs Mazu relies on: Pi, git and gh.
+//! Finding and running the programs Lala relies on: Pi, git and gh.
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -101,7 +101,7 @@ pub fn output_within(program: &str, args: &[&str], cwd: Option<&Path>, seconds: 
 }
 
 pub fn output_with(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[(&str, &str)]) -> Result<String, String> {
-    let exe = find(program).ok_or_else(|| format!("{program} is not installed, or Mazu can't find it."))?;
+    let exe = find(program).ok_or_else(|| format!("{program} is not installed, or Lala can't find it."))?;
     let mut c = command(exe);
     // Never let git or gh stop to ask a question nobody can see.
     c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").env("GH_PROMPT_DISABLED", "1").envs(env.iter().copied());

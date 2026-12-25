@@ -1,1 +1,1 @@
-{ "name": "mazu-test-pi", "private": true, "type": "module", "description": "The exact Pi version the tests run against.", "dependencies": { "@earendil-works/pi-coding-agent": "1.11.0" } }
+{ "name": "lala-test-pi", "private": true, "type": "module", "description": "The exact Pi version the tests run against.", "dependencies": { "@earendil-works/pi-coding-agent": "1.11.0" } }

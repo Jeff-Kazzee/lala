@@ -1,4 +1,4 @@
-# The Research ensemble. Edit this copy to change how it works. Mazu's code enforces the limits.
+# The Research ensemble. Edit this copy to change how it works. Lala's code enforces the limits.
 name = "Research"
 about = "Answers a question with sources. A second agent challenges every claim. Changes no files."
 steps = ["Find", "Challenge", "Write up"]

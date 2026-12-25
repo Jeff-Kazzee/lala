@@ -1,6 +1,6 @@
 //! A terminal inside the window, one for each session or project. The shell runs here and its screen is kept here.
 //! The window only gets rows of plain text with colours, so nothing a program prints can become part of the page.
-use crate::{Event, Mazu, files, hold, tools};
+use crate::{Event, Lala, files, hold, tools};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -142,7 +142,7 @@ impl Term {
     }
 }
 
-impl Mazu {
+impl Lala {
     /// `id` is a session or a project. A terminal that is already open is kept, with everything on its screen.
     pub fn term_open(self: &Arc<Self>, id: &str, rows: u16, cols: u16) -> Result<(), String> {
         if let Some(t) = hold(&self.terms).get(id).filter(|t| !t.over.load(Ordering::Relaxed)) {

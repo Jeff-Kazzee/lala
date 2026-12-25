@@ -1,5 +1,5 @@
 //! What the right-hand pane shows: the session's notes and evidence, and the project's files.
-use crate::{Mazu, store, tools};
+use crate::{Lala, store, tools};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -42,8 +42,8 @@ fn picture(b: &[u8]) -> Option<(&'static str, &'static str)> {
 pub fn keep_pictures(dir: &Path, urls: &[String]) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for u in urls {
-        let body = u.split_once(";base64,").ok_or("Mazu can't read that picture.")?.1;
-        let b = B64.decode(body).map_err(|_| "Mazu can't read that picture.")?;
+        let body = u.split_once(";base64,").ok_or("Lala can't read that picture.")?.1;
+        let b = B64.decode(body).map_err(|_| "Lala can't read that picture.")?;
         let (_, end) = picture(&b).ok_or("Use a PNG, JPEG, GIF or WebP picture.")?;
         if b.len() > PICTURE {
             return Err("That picture is over 8 MB.".into());
@@ -117,7 +117,7 @@ pub(crate) fn notes(dir: &Path) -> Vec<String> {
     out
 }
 
-impl Mazu {
+impl Lala {
     pub fn files(&self, id: &str) -> Result<Listing, String> {
         let s = self.session(id)?;
         let place = self.place(&s)?;

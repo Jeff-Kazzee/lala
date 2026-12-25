@@ -1,7 +1,7 @@
 //! What the window offers beyond the ensembles, against real Pi processes and a pretend model: Pi's own models,
 //! skills, plugins and servers, going back, plan mode, git, schedules, the terminal and deleting.
-use mazu_core::store::{Choice, Kind, Mode, Phase};
-use mazu_core::{Event, Mazu, Start, tools};
+use lala_core::store::{Choice, Kind, Mode, Phase};
+use lala_core::{Event, Lala, Start, tools};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -11,17 +11,17 @@ use world::{World, asked, note, phase, until, world};
 
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-fn last(m: &Mazu, id: &str) -> String {
+fn last(m: &Lala, id: &str) -> String {
     m.chat(id, None).1.last().map(|x| x.text.clone()).unwrap_or_default()
 }
 
-fn talk(w: &World, m: &Arc<Mazu>, text: &str, start: &Start) -> String {
+fn talk(w: &World, m: &Arc<Lala>, text: &str, start: &Start) -> String {
     let id = m.new_with(&m.add_project(&w.repo).unwrap().id, text, start).unwrap();
     until(m, &id, "the lead to answer", |m| !m.busy());
     id
 }
 
-fn say(m: &Arc<Mazu>, id: &str, text: &str) -> String {
+fn say(m: &Arc<Lala>, id: &str, text: &str) -> String {
     m.say(id, text).unwrap();
     until(m, id, "the lead to answer", |m| !m.busy());
     last(m, id)
@@ -188,7 +188,7 @@ fn a_waiting_message_can_be_sent_now_or_dropped() {
     let (tx, rx) = std::sync::mpsc::channel();
     m.listen(move |e| if matches!(e, Event::Text { .. }) { let _ = tx.send(()); });
     let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "take your time").unwrap();
-    let queued = |m: &Mazu| m.view().sessions[0].queued.clone();
+    let queued = |m: &Lala| m.view().sessions[0].queued.clone();
     rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the lead starts to answer");
     m.say(&id, "never mind this").unwrap();
     m.say(&id, "hurry up").unwrap();
@@ -200,7 +200,7 @@ fn a_waiting_message_can_be_sent_now_or_dropped() {
     m.unqueue(&id, 0, false).unwrap();
     assert!(queued(&m).is_empty());
     until(&m, &id, "the lead to finish", |m| !m.busy());
-    let all: Vec<String> = m.chat(&id, None).1.into_iter().filter(|x| x.who == "mazu").map(|x| x.text).collect();
+    let all: Vec<String> = m.chat(&id, None).1.into_iter().filter(|x| x.who == "lala").map(|x| x.text).collect();
     assert_eq!(all, ["Slowly done.", "Hurrying."]);
     assert_eq!(say(&m, &id, "count"), "I remember 3 messages.");
     assert_eq!(say(&m, &id, "look at this"), "I see 0 picture.");
@@ -337,7 +337,7 @@ fn the_user_can_save_share_and_undo_the_work() {
     assert!(c.diff.contains("+changed") && c.diff.contains("extra.txt"));
     m.discard(&id, "README.md").unwrap();
     m.discard(&id, "extra.txt").unwrap();
-    assert!(m.discard(&id, "../../mazu.db").is_err());
+    assert!(m.discard(&id, "../../lala.db").is_err());
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("hello.txt", own.join("short")).unwrap();
@@ -365,10 +365,10 @@ fn deleting_takes_the_session_and_leaves_the_users_folder() {
     assert_eq!(m.only_here(&id).unwrap(), (0, 1));
     m.delete(&id).unwrap();
     assert!(m.session(&id).is_err() && !m.dir(&id).exists() && !m.own(&id).exists());
-    assert_eq!(tools::git(&w.repo, &["for-each-ref", "refs/heads/mazu", "refs/mazu"]).unwrap(), "");
+    assert_eq!(tools::git(&w.repo, &["for-each-ref", "refs/heads/lala", "refs/lala"]).unwrap(), "");
     let (a, b) = (talk(&w, &m, "count one", &Start::default()), talk(&w, &m, "count two", &Start::default()));
     m.settle(&b, true).unwrap();
-    let spent = |m: &Mazu| m.usage(false)["keys"][0]["tokens"].clone();
+    let spent = |m: &Lala| m.usage(false)["keys"][0]["tokens"].clone();
     let before = spent(&m);
     m.delete_project(&p).unwrap();
     assert!(m.projects().is_empty() && m.session(&a).is_err() && m.session(&b).is_err());
@@ -377,7 +377,7 @@ fn deleting_takes_the_session_and_leaves_the_users_folder() {
     let m = w.open();
     assert!(m.view().sessions.is_empty() && m.search("count").is_empty(), "it stays deleted");
     drop(m);
-    std::fs::remove_file(w.home.join("mazu.db")).unwrap();
+    std::fs::remove_file(w.home.join("lala.db")).unwrap();
     let m = w.open();
     assert!(before.as_u64().unwrap() > 0 && spent(&m) == before, "what it cost is still known");
 }

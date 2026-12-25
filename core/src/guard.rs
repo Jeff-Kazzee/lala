@@ -1,7 +1,7 @@
 //! What agents may do without asking: the list behind "Always allow".
-//! It is allowed.json in Mazu's folder. The gate in mazu.ts says what an agent wants, and this says what the user allowed.
+//! It is allowed.json in Lala's folder. The gate in lala.ts says what an agent wants, and this says what the user allowed.
 use crate::store::{Message, Mode};
-use crate::{Mazu, hold, store};
+use crate::{Lala, hold, store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -61,12 +61,12 @@ impl Rule {
 }
 
 /// If the judge's yes is enough for this call. It only speaks for the user in Auto,
-/// and never about a call without a kind, such as one that changes Mazu's own settings.
+/// and never about a call without a kind, such as one that changes Lala's own settings.
 pub(crate) fn judge_may(mode: Mode, g: &Value) -> bool {
     mode == Mode::Auto && serde_json::from_value::<What>(g["kind"].clone()).is_ok() && g["judged"]["safe"] == true
 }
 
-impl Mazu {
+impl Lala {
     pub fn allowed(&self) -> Vec<Rule> {
         store::read_json(&self.home.join("allowed.json")).unwrap_or_default()
     }

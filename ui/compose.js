@@ -53,7 +53,7 @@ export function changePi(step, p = at()) {
 export const modes = {
   ask: ["Ask first", "Every change and command waits for your yes."],
   auto: ["Auto", "A model judges each risky step. What it doesn't call safe waits for your yes."],
-  plan: ["Plan", "Mazu writes a plan. Nothing changes before your yes."],
+  plan: ["Plan", "Lala writes a plan. Nothing changes before your yes."],
   full: ["YOLO", "Nothing asks. Every permission is given."],
 };
 let next = {}; // what the next new session starts with
@@ -147,7 +147,7 @@ export function bar() {
   const full = s?.context && m?.context ? Math.min(100, Math.round((s.context / m.context) * 100)) : 0;
   $("#b-full").hidden = !full;
   $("#b-full").textContent = `${full}% full`;
-  $("#b-full").title = full ? `Mazu's memory of this session holds ${big(s.context)} of ${big(m.context)} tokens.` : "";
+  $("#b-full").title = full ? `Lala's memory of this session holds ${big(s.context)} of ${big(m.context)} tokens.` : "";
   $("#b-full").classList.toggle("bad", full > 80);
   $("#box").textContent = !at() ? "" : s?.settled ? "This one is settled. Write to bring it back." : !git ? "This folder isn't in git, so agents change it directly." : { ask: "Every change and command waits for your yes.", plan: "Nothing changes before you say yes to a plan.", full: "Agents work in their own copy, and nothing waits for your yes.", auto: "Agents work in their own copy. A model judges the risky steps and asks you when it isn't sure." }[c.mode];
   const q = s?.queued ?? [];
@@ -161,7 +161,7 @@ $("#queue").addEventListener("click", (e) => {
 export async function tidy() {
   const s = session();
   if (!s) return;
-  const v = await ask({ title: "Tidy Mazu's memory?", text: "Mazu keeps a summary of this session and forgets the details. The chat stays here for you to read.", fields: [{ name: "words", label: "Anything it must keep", place: "Optional" }], yes: "Tidy it" });
+  const v = await ask({ title: "Tidy Lala's memory?", text: "Lala keeps a summary of this session and forgets the details. The chat stays here for you to read.", fields: [{ name: "words", label: "Anything it must keep", place: "Optional" }], yes: "Tidy it" });
   if (v) call("compact", { id: s.id, words: v.words });
 }
 
@@ -216,17 +216,17 @@ function insert(t, to) {
 
 // ---- "/" for commands and "@" for files
 
-/// Mazu's own commands. The rest of the list is Pi's: skills, prompts and what plugins add.
+/// Lala's own commands. The rest of the list is Pi's: skills, prompts and what plugins add.
 export const own = () => [
   { name: "model", about: "Pick the model and how hard it thinks", run: pickModel },
   { name: "mode", about: "How much agents may do on their own", run: pickMode },
-  { name: "plan", about: "Mazu writes a plan before anyone starts", run: () => setMode("plan") },
+  { name: "plan", about: "Lala writes a plan before anyone starts", run: () => setMode("plan") },
   { name: "new", about: "Start a new session", run: () => start(null) },
   ...(cur ? [
-    { name: "compact", about: "Tidy Mazu's memory of this session", run: tidy },
+    { name: "compact", about: "Tidy Lala's memory of this session", run: tidy },
     { name: "name", about: "Rename this session", run: () => act.rename(cur) },
     { name: "fork", about: "Carry on in a copy of this session", run: () => act.fork(cur) },
-    { name: "copy", about: "Copy Mazu's last answer", run: act.copyLast },
+    { name: "copy", about: "Copy Lala's last answer", run: act.copyLast },
     { name: "export", about: "Save the conversation as a web page", run: () => act.export(cur) },
     { name: "settle", about: "Close this session", run: () => act.settle(cur) },
     { name: "delete", about: "Delete this session for good", run: () => act.remove(cur) },
@@ -237,7 +237,7 @@ export const own = () => [
   { name: "login", about: "Sign in to a model provider", run: () => openSetup("models") },
   ...[["skills", "Turn Pi's skills on and off"], ["plugins", "Add or remove Pi's plugins"], ["mcp", "Connect other services"], ["settings", "Everything else"]].map(([name, about]) => ({ name, about, run: () => openSetup(name === "settings" ? "look" : name) })),
 ];
-/// Something typed after "/" that Mazu does itself. True when it did.
+/// Something typed after "/" that Lala does itself. True when it did.
 export function runOwn(text) {
   const c = own().find((c) => text === "/" + c.name);
   c?.run();
@@ -246,9 +246,9 @@ export function runOwn(text) {
 const kinds = { skill: "Skills", prompt: "Commands", extension: "From plugins" };
 async function commands(w) {
   const k = known() ?? (await readPi());
-  const mazu = own().map((c) => ({ label: "/" + c.name, about: c.about, group: "Mazu", run: () => { box.value = ""; box.dispatchEvent(new Event("input")); c.run(); } }));
+  const lala = own().map((c) => ({ label: "/" + c.name, about: c.about, group: "Lala", run: () => { box.value = ""; box.dispatchEvent(new Event("input")); c.run(); } }));
   const theirs = (k?.commands ?? []).map((c) => ({ label: "/" + c.name, about: c.about, group: kinds[c.source] ?? "Pi", run: () => { box.value = `/${c.name} `; insert(""); } }));
-  const q = w.toLowerCase(), all = [...mazu, ...theirs.filter((c) => !mazu.some((m) => m.label === c.label)).sort((a, b) => a.group.localeCompare(b.group))];
+  const q = w.toLowerCase(), all = [...lala, ...theirs.filter((c) => !lala.some((m) => m.label === c.label)).sort((a, b) => a.group.localeCompare(b.group))];
   return [...all.filter((c) => c.label.slice(1).toLowerCase().startsWith(q)), ...all.filter((c) => !c.label.slice(1).toLowerCase().startsWith(q) && c.label.toLowerCase().includes(q))];
 }
 async function mention(w) {

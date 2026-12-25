@@ -1,7 +1,7 @@
 //! What agents cost: how much of each subscription is used, and what API keys were charged. The meters come from the
-//! programs the user is already signed in to. Mazu never touches a sign-in, and asking costs no tokens.
+//! programs the user is already signed in to. Lala never touches a sign-in, and asking costs no tokens.
 use crate::store::now;
-use crate::{Mazu, hold, tools};
+use crate::{Lala, hold, tools};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::process::Stdio;
@@ -43,7 +43,7 @@ pub fn read_claude(text: &str) -> Vec<Value> {
 
 fn claude() -> Result<Value, String> {
     let t = tools::output_within("claude", &["-p", "/usage", "--output-format", "json", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"], None, 25)?;
-    let v: Value = serde_json::from_str(&t).map_err(|_| "Claude Code sent something Mazu can't read.")?;
+    let v: Value = serde_json::from_str(&t).map_err(|_| "Claude Code sent something Lala can't read.")?;
     let meters = read_claude(v["result"].as_str().unwrap_or_default());
     if meters.is_empty() { Err("Claude Code shows no plan limits. It may be using an API key.".into()) } else { Ok(json!({"meters": meters})) }
 }
@@ -71,7 +71,7 @@ fn chatgpt() -> Result<Value, String> {
         }
     });
     let lines = [
-        json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "mazu", "version": env!("CARGO_PKG_VERSION")}}}),
+        json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "lala", "version": env!("CARGO_PKG_VERSION")}}}),
         json!({"method": "initialized"}),
         json!({"id": 2, "method": "account/rateLimits/read"}),
     ];
@@ -93,7 +93,7 @@ pub fn read_grok(v: &Value) -> Value {
 }
 
 fn grok() -> Result<Value, String> {
-    serde_json::from_str(&tools::output_within("grok", &["usage", "--json"], None, 25)?).map(|v| read_grok(&v)).map_err(|_| "Grok sent something Mazu can't read.".into())
+    serde_json::from_str(&tools::output_within("grok", &["usage", "--json"], None, 25)?).map(|v| read_grok(&v)).map_err(|_| "Grok sent something Lala can't read.".into())
 }
 
 pub fn read_opencode(v: &Value) -> Value {
@@ -104,7 +104,7 @@ pub fn read_opencode(v: &Value) -> Value {
 }
 
 fn opencode() -> Result<Value, String> {
-    let v = serde_json::from_str(&tools::output_within("opencode", &["api", "GET", "/api/experimental/usage/limits"], None, 40)?).map_err(|_| "OpenCode sent something Mazu can't read.")?;
+    let v = serde_json::from_str(&tools::output_within("opencode", &["api", "GET", "/api/experimental/usage/limits"], None, 40)?).map_err(|_| "OpenCode sent something Lala can't read.")?;
     let v = read_opencode(&v);
     if v["meters"].as_array().is_some_and(Vec::is_empty) { Err("OpenCode shows no plan.".into()) } else { Ok(v) }
 }
@@ -118,9 +118,9 @@ const PLANS: [(&str, &str, &str, Reader, &[&str]); 4] = [
     ("opencode", "OpenCode", "opencode", opencode, &["opencode-go", "opencode"]),
 ];
 
-impl Mazu {
+impl Lala {
     pub fn usage(&self, fresh: bool) -> Value {
-        // What Mazu's own agents used in the last 30 days, by who was paid for it.
+        // What Lala's own agents used in the last 30 days, by who was paid for it.
         let since = now().saturating_sub(30 * 86_400) as i64;
         let rows: Vec<(String, bool, f64, i64)> = {
             let db = hold(&self.db);
@@ -162,7 +162,7 @@ impl Mazu {
             plans.retain(|p| p["key"] != "chatgpt");
             plans.insert(plans.len().min(1), v);
         }
-        // A plan Mazu used that has no meter anywhere still belongs on the list.
+        // A plan Lala used that has no meter anywhere still belongs on the list.
         for (p, _, _, tokens) in rows.iter().filter(|r| r.1) {
             if !PLANS.iter().any(|x| x.4.contains(&p.as_str()) && plans.iter().any(|y| y["key"] == x.0)) {
                 plans.push(json!({"name": p, "key": p, "meters": [], "tokens": tokens}));

@@ -1,5 +1,5 @@
-// Loaded into every Pi agent Mazu starts. It adds the few tools a role needs, tells Mazu what this Pi is signed
-// in to, runs the user's hooks, and holds risky actions until the user answers. Everything goes to Mazu's Rust core through Pi's dialogs.
+// Loaded into every Pi agent Lala starts. It adds the few tools a role needs, tells Lala what this Pi is signed
+// in to, runs the user's hooks, and holds risky actions until the user answers. Everything goes to Lala's Rust core through Pi's dialogs.
 import { exec } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 
-const role = process.env.MAZU_ROLE ?? "", mode = process.env.MAZU_MODE ?? "auto";
+const role = process.env.LALA_ROLE ?? "", mode = process.env.LALA_MODE ?? "auto";
 const keys = /\.ssh[\\/](?!config\b|known_hosts\b)|\.aws[\\/]credentials|\.netrc\b|\.git-credentials|\.(codex|grok)[\\/]auth|\.claude[\\/]\.credentials|\bgh[\\/]hosts\.yml|\.pi[\\/]+agent[\\/]+auth\.json/i;
 const asksFirst: [RegExp, string][] = [
   [/\bgit(\s+-{1,2}\S+(\s+[^-\s]\S*)?)*\s+push\b/i, "sends code to a remote"],
@@ -22,7 +22,7 @@ const asksFirst: [RegExp, string][] = [
   [/\bgit\s+(reset\s+--hard|clean\b|checkout\s+--|restore\b|branch\s+-D)/i, "throws away work"],
   [/\b(sudo|doas|runas)\b/i, "uses admin rights"],
   [/(?<!\.)\b(ssh|scp|rsync|sftp)\b/i, "reaches another computer"],
-  [/(^|[;&|(]\s*)(pi|claude|codex|grok|opencode|gemini|aider)\s+(?!(-v|--version|-h|--help)\b)/i, "starts another agent, which Mazu can't watch"],
+  [/(^|[;&|(]\s*)(pi|claude|codex|grok|opencode|gemini|aider)\s+(?!(-v|--version|-h|--help)\b)/i, "starts another agent, which Lala can't watch"],
   [keys, "opens sign-ins or keys"],
   [/\bcurl\b[^|;\n]*(\s(-X|--request)[\s=]*(POST|PUT|PATCH|DELETE)|\s(-d|--data\S*|-F|--form|-T|--upload-file)\b)/i, "sends data out"],
 ];
@@ -58,15 +58,15 @@ const real = (p: string): string => (p.startsWith("\\\\") ? p : existsSync(p) ? 
 const leaves = (r: string) => r === ".." || r.startsWith("../") || r.startsWith("..\\") || isAbsolute(r);
 const outside = (cwd: string, p: string) => leaves(relative(real(cwd), real(at(cwd, p))));
 
-// Where Mazu and Pi keep their own settings. Only the user changes those, whatever the mode and the list say.
-const piHome = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), homes = [process.env.MAZU_HOOKS ? dirname(process.env.MAZU_HOOKS) : "", piHome].filter(Boolean);
+// Where Lala and Pi keep their own settings. Only the user changes those, whatever the mode and the list say.
+const piHome = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), homes = [process.env.LALA_HOOKS ? dirname(process.env.LALA_HOOKS) : "", piHome].filter(Boolean);
 const oursIn = /\b(allowed|hooks)\.json\b|\.pi[\\/]+agent\b/i;
 // A session's copy of the project and its notes are not settings. The .pi folder of a trusted project is: Pi runs what is in it.
 const ours = (p: string, trusted: string) => (!!trusted && !outside(join(trusted, ".pi"), p))
   || (homes.some((h) => !outside(h, p)) && !/^(work([\\/]|$)|sessions([\\/](?!.*\.jsonl?$)|$))/i.test(relative(real(homes[0]), real(p))));
-// The session's evidence folder is where agents keep a draft that doesn't belong in the project. The reports of each round are Mazu's.
-// It counts only where Mazu made it. If an agent puts a link in its place, a draft lands somewhere else and is held like any other file.
-const drafts = process.env.MAZU_DRAFTS ?? "";
+// The session's evidence folder is where agents keep a draft that doesn't belong in the project. The reports of each round are Lala's.
+// It counts only where Lala made it. If an agent puts a link in its place, a draft lands somewhere else and is held like any other file.
+const drafts = process.env.LALA_DRAFTS ?? "";
 const isDraft = (place: string) => !!drafts && !leaves(relative(join(real(homes[0]), relative(homes[0], drafts)), place)) && !/(^|-)round-\d+\.md/i.test(basename(place));
 const isKey = (p: string) => keys.test(p) || keys.test(real(p)) || real(p) === real(join(piHome, "auth.json"));
 
@@ -135,7 +135,7 @@ export default function (pi: any) {
     pi.registerTool({
       name, label: name, description, parameters,
       async execute(_id: string, p: any, _signal: any, _update: any, ctx: any) {
-        const text = (await ctx.ui.input(`mazu:${name}`, JSON.stringify(p))) ?? "Stopped.";
+        const text = (await ctx.ui.input(`lala:${name}`, JSON.stringify(p))) ?? "Stopped.";
         return { content: [{ type: "text", text }], details: {}, ...(ends ? { terminate: true } : {}) };
       },
     });
@@ -185,23 +185,23 @@ export default function (pi: any) {
   }
 
   pi.on("session_start", (_e: any, ctx: any) => {
-    const wanted = (process.env.MAZU_TOOLS ?? "").split(",").filter(Boolean), known = new Set(pi.getAllTools().map((t: any) => t.name));
+    const wanted = (process.env.LALA_TOOLS ?? "").split(",").filter(Boolean), known = new Set(pi.getAllTools().map((t: any) => t.name));
     pi.setActiveTools([...new Set([...pi.getActiveTools(), ...wanted])].filter((n) => known.has(n)));
     const reg = ctx.modelRegistry, plans = new Set<string>();
     for (const m of reg.getAvailable()) if (reg.isUsingOAuth?.(m) && reg.getProvider?.(m.provider)?.auth?.oauth?.isSubscription !== false) plans.add(m.provider);
-    ctx.ui.setStatus("mazu:facts", JSON.stringify({ plans: [...plans] }));
+    ctx.ui.setStatus("lala:facts", JSON.stringify({ plans: [...plans] }));
   });
 
   // The ChatGPT plan says how much of it is used with every answer.
   pi.on("provider_stream_event", (e: any, ctx: any) => {
-    if (e.data?.type === "codex.rate_limits") ctx.ui.setStatus("mazu:limits", JSON.stringify(e.data));
+    if (e.data?.type === "codex.rate_limits") ctx.ui.setStatus("lala:limits", JSON.stringify(e.data));
   });
 
   // The user's own commands, from hooks.json. One before a tool can stop it by failing.
   let hooks: any[] = [];
-  try { hooks = JSON.parse(readFileSync(process.env.MAZU_HOOKS ?? "", "utf8")).filter((h: any) => !h.off); } catch { /* none written */ }
+  try { hooks = JSON.parse(readFileSync(process.env.LALA_HOOKS ?? "", "utf8")).filter((h: any) => !h.off); } catch { /* none written */ }
   const run = (on: string, cwd: string, tool = "", input: unknown = {}) => Promise.all(hooks.filter((h) => h.on === on && (!h.match || new RegExp(`^(?:${h.match})$`).test(tool))).map((h) =>
-    new Promise<string>((done) => exec(h.run, { cwd, timeout: 60_000, windowsHide: true, env: { ...process.env, MAZU_EVENT: on, MAZU_TOOL: tool, MAZU_INPUT: JSON.stringify(input).slice(0, 30_000) } }, (err, _out, bad) => done(err ? `${h.run} said no. ${bad.trim().slice(0, 600)}` : "")))));
+    new Promise<string>((done) => exec(h.run, { cwd, timeout: 60_000, windowsHide: true, env: { ...process.env, LALA_EVENT: on, LALA_TOOL: tool, LALA_INPUT: JSON.stringify(input).slice(0, 30_000) } }, (err, _out, bad) => done(err ? `${h.run} said no. ${bad.trim().slice(0, 600)}` : "")))));
   if (hooks.length && role) {
     pi.on("agent_start", (_e: any, ctx: any) => void run("start", ctx.cwd));
     pi.on("agent_end", (_e: any, ctx: any) => run("end", ctx.cwd).then(() => undefined));
@@ -213,11 +213,11 @@ export default function (pi: any) {
     const no = (why: string) => ({ safe: false, why });
     if (h.what.length > 20_000) return no("It is too long to judge.");
     try {
-      const [provider, ...id] = (process.env.MAZU_JUDGE ?? "").split("/"), model = (provider && ctx.modelRegistry.find(provider, id.join("/"))) || ctx.model;
+      const [provider, ...id] = (process.env.LALA_JUDGE ?? "").split("/"), model = (provider && ctx.modelRegistry.find(provider, id.join("/"))) || ctx.model;
       const text = JSON.stringify({ the_person_wrote: asked, folder: ctx.cwd, drafts: drafts || undefined, held_because: `It ${h.why}.`, tool, call: h.what }, null, 1);
       const signal = AbortSignal.any([AbortSignal.timeout(45_000), ...(ctx.signal ? [ctx.signal] : [])]);
       const m = await ctx.modelRegistry.streamSimple(model, { systemPrompt: judging, messages: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] }, { ...(model.reasoning ? { reasoning: "low" } : {}), signal }).result();
-      ctx.ui.setStatus("mazu:judged", JSON.stringify({ provider: m.provider, model: m.model, usage: m.usage }));
+      ctx.ui.setStatus("lala:judged", JSON.stringify({ provider: m.provider, model: m.model, usage: m.usage }));
       const said = m.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("").trim().replace(/^```(json)?|```$/g, "").trim();
       if (m.stopReason !== "stop") return no("The judge couldn't be reached.");
       let v: any;
@@ -234,7 +234,7 @@ export default function (pi: any) {
     if (e.toolName === "bash" || e.toolName === "powershell") {
       const what = String(e.input.command ?? ""), text = what.trim(), run = { what, text, kind: "run" };
       const named = paths(what, cwd);
-      if (!plainly(what) && (oursIn.test(what) || named.some((p) => ours(p, trusted)))) return { why: "touches Mazu's or Pi's own settings", what };
+      if (!plainly(what) && (oursIn.test(what) || named.some((p) => ours(p, trusted)))) return { why: "touches Lala's or Pi's own settings", what };
       const hit = asksFirst.find(([r]) => r.test(what)) ?? (named.some(isKey) ? [keys, "opens sign-ins or keys"] as const : undefined);
       if (hit) return { ...run, why: hit[1], rule: text, hit: hit[0], loud: true };
       return (mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd)) ? { ...run, why: "runs a command", rule: offer(text) } : undefined;
@@ -247,13 +247,13 @@ export default function (pi: any) {
     if (far && (mode === "ask" || mode === "plan" || !looks)) {
       return { why: "uses a connected service", what: `${far}\n${JSON.stringify(e.toolName === "mcp" ? (e.input.args ?? {}) : e.input, null, 1)}`, kind: "tool", text: far, rule: far, loud: true };
     }
-    if (helper) return { why: "starts another agent, which Mazu can't watch", what: `${e.toolName}\n${JSON.stringify(e.input, null, 1)}`, kind: "tool", text: e.toolName, rule: e.toolName, loud: true };
-    // The other tools only read, and Mazu has no say over what is read, except for this.
+    if (helper) return { why: "starts another agent, which Lala can't watch", what: `${e.toolName}\n${JSON.stringify(e.input, null, 1)}`, kind: "tool", text: e.toolName, rule: e.toolName, loud: true };
+    // The other tools only read, and Lala has no say over what is read, except for this.
     if ((e.toolName === "read" || e.toolName === "grep") && [e.input.path ?? ".", join(e.input.path ?? ".", "_")].some((p) => isKey(at(cwd, p)))) return { why: "opens sign-ins or keys", what: String(e.input.path) };
     if (e.toolName === "write" || e.toolName === "edit") {
       const what = change(e.input), place = real(at(cwd, String(e.input.path ?? ""))), text = dirname(place);
       if (isDraft(place)) return mode === "ask" ? { why: "changes a file", what, kind: "folder", text, rule: text } : undefined;
-      if (ours(place, trusted)) return { why: "changes Mazu's or Pi's own settings", what };
+      if (ours(place, trusted)) return { why: "changes Lala's or Pi's own settings", what };
       if (outside(cwd, place)) {
         return { why: "changes a file outside this project", what, loud: true, kind: "folder", text, rule: text === dirname(text) || text === homedir() ? undefined : text };
       }
@@ -270,13 +270,13 @@ export default function (pi: any) {
     if (typeof h === "string") return { block: true, reason: h };
     let judged;
     if (h.kind) {
-      const { rules = [], asked = [] } = JSON.parse((await ctx.ui.input("mazu:may", JSON.stringify({ kind: h.kind, text: h.text }))) || "{}");
+      const { rules = [], asked = [] } = JSON.parse((await ctx.ui.input("lala:may", JSON.stringify({ kind: h.kind, text: h.text }))) || "{}");
       // "npm run *" doesn't reach as far as "npm run x publish". A rule covers a command on the list above only when it names it.
       if (rules.some((r: string) => !h.hit || r === h.text || h.hit.test(r))) return;
       if (mode === "auto") judged = await judge(ctx, e.toolName, h, asked);
     }
-    // Mazu decides: it counts the judge's yes, or asks the user.
-    const ok = await ctx.ui.confirm("mazu:gate", JSON.stringify({ why: h.why, what: h.what, kind: h.kind, loud: h.loud, judged, rule: h.rule ? { kind: h.kind, text: h.rule } : null }));
+    // Lala decides: it counts the judge's yes, or asks the user.
+    const ok = await ctx.ui.confirm("lala:gate", JSON.stringify({ why: h.why, what: h.what, kind: h.kind, loud: h.loud, judged, rule: h.rule ? { kind: h.kind, text: h.rule } : null }));
     if (!ok) return { block: true, reason: "The user said no. Don't try another way around it. Carry on without it, or say what is blocked." };
   });
 }

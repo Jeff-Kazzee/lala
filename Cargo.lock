@@ -2002,6 +2002,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "lala-app"
+version = "0.1.0"
+dependencies = [
+ "lala-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+]
+
+[[package]]
+name = "lala-cli"
+version = "0.1.0"
+dependencies = [
+ "lala-core",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "lala-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "portable-pty",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vt100",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2126,45 +2165,6 @@ dependencies = [
  "log",
  "tendril",
  "web_atoms",
-]
-
-[[package]]
-name = "mazu-app"
-version = "0.1.0"
-dependencies = [
- "mazu-core",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
-]
-
-[[package]]
-name = "mazu-cli"
-version = "0.1.0"
-dependencies = [
- "mazu-core",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "mazu-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "chrono",
- "portable-pty",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "vt100",
 ]
 
 [[package]]

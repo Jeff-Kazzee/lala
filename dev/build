@@ -14,5 +14,5 @@ cd "$(dirname "$0")/.." && exec dev/run sh -ec '
   cp "$dll" $win/
   cargo tauri build --target x86_64-pc-windows-gnu --no-bundle
   find target -path "*release/bundle/*" -type f \( -name "*.deb" -o -name "*.rpm" \) -exec ls -la {} +
-  ls -la $win/mazu-app.exe $win/WebView2Loader.dll
+  ls -la $win/lala-app.exe $win/WebView2Loader.dll
 '

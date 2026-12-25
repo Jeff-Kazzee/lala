@@ -1,4 +1,4 @@
-// Mazu's window. It shows what the Rust core knows and sends back what you click. It keeps no work of its own.
+// Lala's window. It shows what the Rust core knows and sends back what you click. It keeps no work of its own.
 import { scene, boat } from "./scene.js";
 import { hand, her, part } from "./wedding/crew.js";
 import { wanted, wed } from "./wedding/opening.js";
@@ -17,7 +17,7 @@ const dots = '<svg viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"
 export let V = { projects: [], sessions: [], agents: [], settings: null };
 export let cur = null; // the open session, or null on the new-session screen
 export let project = null; // picked on the new-session screen
-let missing = []; // programs Mazu needs that aren't installed
+let missing = []; // programs Lala needs that aren't installed
 let chat = { from: 0, items: [], marks: [] };
 let listing = { notes: [], changed: [], folder: "" };
 let right = "files"; // files, changes, term or gh
@@ -93,7 +93,7 @@ async function only(ids) {
 export const act = {
   rename: async (id) => { const v = await ask({ title: "Rename this session", fields: [{ name: "title", label: "Name", value: session(id).title, need: true }], yes: "Rename" }); if (v) call("rename", { id, title: v.title }); },
   fork: async (id, at = null) => { const to = await call("fork", { id, at }); if (to) { await refreshNow(); await pick(to); } return to; },
-  copyLast: () => { const m = chat.items.findLast((m) => m.who === "mazu"); if (m) copy(m.text); else toast("Mazu hasn't said anything yet."); },
+  copyLast: () => { const m = chat.items.findLast((m) => m.who === "lala"); if (m) copy(m.text); else toast("Lala hasn't said anything yet."); },
   export: async (id) => { if (await call("export", { id })) toast("Saved the conversation."); },
   settle: async (id) => {
     if (!(await did("settle", { id, on: true }))) return;
@@ -113,11 +113,11 @@ export const act = {
     toast("Deleted.");
     return true;
   },
-  renameProject: async (id) => { const v = await ask({ title: "Rename this project", text: "Only its name in Mazu changes, not its folder.", fields: [{ name: "name", label: "Name", value: inProject(id).name, need: true }], yes: "Rename" }); if (v && (await did("rename_project", { id, name: v.name }))) await refreshNow(); },
+  renameProject: async (id) => { const v = await ask({ title: "Rename this project", text: "Only its name in Lala changes, not its folder.", fields: [{ name: "name", label: "Name", value: inProject(id).name, need: true }], yes: "Rename" }); if (v && (await did("rename_project", { id, name: v.name }))) await refreshNow(); },
   deleteProject: async (id) => {
     const p = inProject(id), ids = V.sessions.filter((s) => s.project === id).map((s) => s.id);
     const with_ = ids.length ? ` ${ids.length === 1 ? "Its session goes" : `Its ${ids.length} sessions go`} with it, for good.${await only(ids)}` : "";
-    if (!(await ask({ title: `Delete ${p.name} from Mazu?`, text: `The folder ${p.path} stays as it is.${with_}`, yes: "Delete", no: "Keep it", bad: true }))) return false;
+    if (!(await ask({ title: `Delete ${p.name} from Lala?`, text: `The folder ${p.path} stays as it is.${with_}`, yes: "Delete", no: "Keep it", bad: true }))) return false;
     if (!(await did("delete_project", { id }))) { await refreshNow(); return false; }
     if (ids.includes(cur)) cur = null;
     if (project === id) project = null;
@@ -133,12 +133,12 @@ export const act = {
 
 const count = (n) => ["No", "One", "Two", "Three", "Four", "Five", "Six"][n] ?? String(n);
 function sky() {
-  const need = V.sessions.filter((s) => s.state === "needs").length, out = V.agents.filter((a) => a.name !== "Mazu").length;
+  const need = V.sessions.filter((s) => s.state === "needs").length, out = V.agents.filter((a) => a.name !== "Lala").length;
   put($("#sum"), `${need ? `${count(need)} ${need === 1 ? "session needs" : "sessions need"} you.` : "Nothing needs you."}<span> ${out ? `${count(out)} ${out === 1 ? "agent is" : "agents are"} out.` : ""}</span>`);
   fleet();
 }
 
-/// Every ensemble member is a woman in a boat of her own. Mazu itself, with the crown, stays home in the pavilion.
+/// Every ensemble member is a woman in a boat of her own. Lala itself, with the crown, stays home in the pavilion.
 const slots = [2130, 2470, 1800, 1480, 1200, 920], boats = new Map(), home = [2960, 318, 0.9], lead = [2772, 301, 0.25, -1], aboard = [-10, 9, 0.36];
 const berth = (slot) => [slots[slot], 302 + ((slot * 5) % 13), 1.24 - ((slot * 7) % 3) * 0.09];
 function place(el, [x, y, k]) {
@@ -149,7 +149,7 @@ function place(el, [x, y, k]) {
 function fleet() {
   const here = new Set();
   for (const a of V.agents) {
-    if (a.name === "Mazu") continue;
+    if (a.name === "Lala") continue;
     const key = a.session + "/" + a.name;
     here.add(key);
     let b = boats.get(key);
@@ -204,7 +204,7 @@ function message(m, before, i) {
   if (m.who === "run") return `${line}<pre class="ran">${E(m.text)}</pre>`;
   const say = `<div class="does">${m.text ? `<button class="link" data-copy="${i}">Copy</button>` : ""}${m.who === "you" && chat.marks.includes(i) ? `<button class="link" data-back="${i}">Go back to here</button>` : ""}</div>`;
   if (m.who === "you") return `${line}<div class="msg me${m.text.startsWith("!") ? " cmd" : ""}"><b>You</b>${E(m.text)}${(m.pictures ?? []).map((p) => `<button class="pic" data-pic="${E(p)}" aria-label="Open the picture"></button>`).join("")}${say}</div>`;
-  return `${line}<div class="msg"><b>Mazu</b><div class="md">${md(m.text, notes())}</div>${say}</div>`;
+  return `${line}<div class="msg"><b>Lala</b><div class="md">${md(m.text, notes())}</div>${say}</div>`;
 }
 /// Pictures in the chat are read when they are first drawn.
 async function drawPics() {
@@ -231,9 +231,9 @@ function tail() {
   if (!cur) return;
   const s = session();
   if (!s) return;
-  const text = (live[cur] ?? "").trim(), e = s.ensemble, crew = V.agents.filter((a) => a.session === cur && a.name !== "Mazu");
-  const busy = crew.find((a) => a.state === "working"), lead = V.agents.find((a) => a.session === cur && a.name === "Mazu");
-  let html = text ? `<div class="msg"><b>Mazu</b><div class="md">${md(text, notes())}</div></div>` : "";
+  const text = (live[cur] ?? "").trim(), e = s.ensemble, crew = V.agents.filter((a) => a.session === cur && a.name !== "Lala");
+  const busy = crew.find((a) => a.state === "working"), lead = V.agents.find((a) => a.session === cur && a.name === "Lala");
+  let html = text ? `<div class="msg"><b>Lala</b><div class="md">${md(text, notes())}</div></div>` : "";
   if (e && crew.length) {
     html += `<section class="ens"><header><h3>${E(e.name)}</h3><span>${E(e.line)}</span></header><ol class="loop">${e.steps.map((t, i) => `<li class="${i < e.at ? "was" : i === e.at ? "now" : ""}"${i === e.at ? ' aria-current="step"' : ""}>${E(t)}${crew[i] && crew[i].name !== crew[i].role ? `<small>${E(crew[i].name)}</small>` : ""}</li>`).join("")}</ol><span>${busy ? `${E(busy.name)} is ${E(doing(busy.doing))}` : s.asks.length ? "Waiting for you" : ""}</span></section>`;
   }
@@ -248,7 +248,7 @@ function tail() {
   // Don't draw over a field someone is typing in.
   if (!document.activeElement?.matches?.("#tail .field") || !html.includes(document.activeElement.id)) keep(() => put($("#tail"), html));
   $("#title").textContent = s.title;
-  $("#line").textContent = inProject(s.project)?.name + (lead ? `, Mazu is ${doing(lead.doing || "thinking")}` : s.settled ? ", settled" : "");
+  $("#line").textContent = inProject(s.project)?.name + (lead ? `, Lala is ${doing(lead.doing || "thinking")}` : s.settled ? ", settled" : "");
   $("#stop").hidden = !V.agents.some((a) => a.session === cur && a.state === "working") && s.state !== "working";
   $("#settle").hidden = s.settled || s.state !== "";
   $("#more").hidden = false;
@@ -262,7 +262,7 @@ function fresh() {
   $("#line").textContent = "";
   for (const id of ["#stop", "#settle", "#more"]) $(id).hidden = true;
   $("#old").innerHTML = "";
-  put($("#tail"), `<section class="fresh">${missing.length ? `<div class="ask"><h3>${missing.length === 1 ? "One thing is" : "A few things are"} missing</h3>${missing.map((m) => `<p>${E(m.why)}</p>`).join("")}<div><button class="btn quiet" id="again">Look again</button></div></div>` : ""}<h2>${V.projects.length ? "Which project?" : "Start with a project"}</h2>${V.projects.length ? `<div class="pick">${V.projects.map((p) => `<button data-p="${E(p.id)}" data-k="p ${E(p.id)}" aria-pressed="${p.id === project}" title="${E(p.path)}">${E(p.name)}</button>`).join("")}</div>` : '<p class="note">A project is a folder on this computer. Mazu reads it, and sends small teams to do the work.</p>'}<button class="${V.projects.length ? "link" : "btn go"}" id="add">Add a project</button></section>`);
+  put($("#tail"), `<section class="fresh">${missing.length ? `<div class="ask"><h3>${missing.length === 1 ? "One thing is" : "A few things are"} missing</h3>${missing.map((m) => `<p>${E(m.why)}</p>`).join("")}<div><button class="btn quiet" id="again">Look again</button></div></div>` : ""}<h2>${V.projects.length ? "Which project?" : "Start with a project"}</h2>${V.projects.length ? `<div class="pick">${V.projects.map((p) => `<button data-p="${E(p.id)}" data-k="p ${E(p.id)}" aria-pressed="${p.id === project}" title="${E(p.path)}">${E(p.name)}</button>`).join("")}</div>` : '<p class="note">A project is a folder on this computer. Lala reads it, and sends small teams to do the work.</p>'}<button class="${V.projects.length ? "link" : "btn go"}" id="add">Add a project</button></section>`);
   bar();
 }
 
@@ -279,7 +279,7 @@ async function newMessages() {
   const add = items.slice(known - from);
   if (!add.length) { if (more) keep(drawChat); return; }
   for (const m of add) {
-    if (m.who !== "mazu") continue;
+    if (m.who !== "lala") continue;
     // The finished message replaces the text that was streaming in. Keep anything that came after it.
     const text = (live[id] ?? "").trimStart(), said = m.text.trim();
     live[id] = text.startsWith(said) ? text.slice(said.length) : "";
@@ -360,7 +360,7 @@ function body() {
   }
   const { x, repo, k } = view;
   const state = k === "pr" ? `<p class="meta">${x.isDraft ? "Draft, " : ""}<span class="${x.checks === "checks failed" ? "bad" : ""}">${E(x.checks)}</span>${x.conflict ? ", conflicts with its base branch" : ""}</p>` : "";
-  sheet(`${repo} #${x.number}`, [], `<h1>${E(x.title)}</h1>${state}<div class="md">${x.body?.trim() ? md(x.body, new Set()) : '<p class="meta">Nothing written.</p>'}</div><div class="act"><button class="btn go" id="give">${k === "pr" ? "Ask Mazu to review" : "Give to Mazu"}</button><button class="btn quiet" data-url="${E(x.url)}">Open on GitHub</button></div>`);
+  sheet(`${repo} #${x.number}`, [], `<h1>${E(x.title)}</h1>${state}<div class="md">${x.body?.trim() ? md(x.body, new Set()) : '<p class="meta">Nothing written.</p>'}</div><div class="act"><button class="btn go" id="give">${k === "pr" ? "Ask Lala to review" : "Give to Lala"}</button><button class="btn quiet" data-url="${E(x.url)}">Open on GitHub</button></div>`);
 }
 
 async function openFile(path, note, move = true) {
@@ -371,7 +371,7 @@ async function openFile(path, note, move = true) {
   if (right !== "files" || move) side("files");
   const want = view, id = cur, r = await call("read_file", { id, note, path });
   if (view !== want || id !== cur) return;
-  shown = r ?? { text: "", note: "Mazu couldn't open this file.", diff: null };
+  shown = r ?? { text: "", note: "Lala couldn't open this file.", diff: null };
   body();
   if (move) $("#body").scrollTop = 0;
 }
@@ -400,7 +400,7 @@ async function readWork() {
   if (right === "changes") changes();
 }
 function changes() {
-  if (!work) return put($("#body"), `<p class="note" id="empty">${cur ? (inProject(session()?.project)?.git ? "Nothing has changed yet. Agents work in a copy of the project, and what they change shows up here." : "This folder isn't in git, so Mazu can't show what changed.") : "Pick a session to see what it changed."}</p>`);
+  if (!work) return put($("#body"), `<p class="note" id="empty">${cur ? (inProject(session()?.project)?.git ? "Nothing has changed yet. Agents work in a copy of the project, and what they change shows up here." : "This folder isn't in git, so Lala can't show what changed.") : "Pick a session to see what it changed."}</p>`);
   const w = work, parts = w.diff.split(/^(?=diff --git )/m).filter(Boolean), of = (p) => parts.find((t) => t.includes(`\n+++ b/${p}`) || t.includes(`\n--- a/${p}`)) ?? "";
   const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
   const state = [w.loose ? `${many(w.loose, "file", "files")} not committed` : "", w.ahead ? `${many(w.ahead, "commit", "commits")} not in ${w.into || "your branch"} yet` : "", w.pushed ? "pushed" : ""].filter(Boolean).join(", ") || "Nothing left to do";
@@ -443,9 +443,9 @@ async function openUsage(fresh = false) {
   const u = await call("usage", { fresh });
   if (!u) return;
   const when = (m) => (m.when ? `starts again ${m.when}` : m.resets ? `starts again ${dayIn(m.resets)}, ${clock(m.resets)}` : "");
-  const plan = (p) => `<section class="plan"><h3>${E(p.name)}${p.tier ? ` <small>${E(p.tier)}</small>` : ""}</h3>${p.meters.map((m) => { const n = Math.round(m.used), id = E(`${p.key}-${m.name}`.replace(/\W+/g, "-")); return `<div class="meter${n >= 85 ? " bad" : ""}"><label for="${id}">${E(m.name)}</label><b>${n}% used</b><progress id="${id}" max="100" value="${Math.min(100, n)}"></progress><small>${E(when(m))}</small></div>`; }).join("")}${p.extra ? `<p class="meta">$${p.extra.toFixed(2)} on top of the plan.</p>` : ""}${p.meters.length || p.problem ? "" : `<p class="meta">This plan has no meter Mazu can read. Mazu used ${big(p.tokens ?? 0)} tokens of it in 30 days.</p>`}${p.problem ? `<p class="meta">${E(p.problem)}${p.meters.length ? ` This is from ${ago(p.at)}${ago(p.at) === "now" ? "" : " ago"}.` : ""}</p>` : ""}</section>`;
+  const plan = (p) => `<section class="plan"><h3>${E(p.name)}${p.tier ? ` <small>${E(p.tier)}</small>` : ""}</h3>${p.meters.map((m) => { const n = Math.round(m.used), id = E(`${p.key}-${m.name}`.replace(/\W+/g, "-")); return `<div class="meter${n >= 85 ? " bad" : ""}"><label for="${id}">${E(m.name)}</label><b>${n}% used</b><progress id="${id}" max="100" value="${Math.min(100, n)}"></progress><small>${E(when(m))}</small></div>`; }).join("")}${p.extra ? `<p class="meta">$${p.extra.toFixed(2)} on top of the plan.</p>` : ""}${p.meters.length || p.problem ? "" : `<p class="meta">This plan has no meter Lala can read. Lala used ${big(p.tokens ?? 0)} tokens of it in 30 days.</p>`}${p.problem ? `<p class="meta">${E(p.problem)}${p.meters.length ? ` This is from ${ago(p.at)}${ago(p.at) === "now" ? "" : " ago"}.` : ""}</p>` : ""}</section>`;
   const names = Object.fromEntries((Object.values(pi)[0]?.providers ?? []).map((p) => [p.id, p.name]));
-  put(el, `<h2>Plans</h2>${u.plans.length ? u.plans.map(plan).join("") : '<p class="note">No plan found. Sign in to Claude Code, Codex, Grok or OpenCode on this computer and its limits show up here.</p>'}<h2>API keys, last 30 days</h2>${u.keys.length ? u.keys.map((k) => `<div class="row"><span>${E(names[k.provider] ?? k.provider)}</span><i>$${k.cost.toFixed(2)}</i></div>`).join("") + (u.keys.length > 1 ? `<div class="row sum"><span>Together</span><i>$${u.total.toFixed(2)}</i></div>` : "") : '<p class="note">Mazu spent nothing on API keys.</p>'}<p class="note"><button class="link" id="usage-again" data-k="usage-again">Read again</button></p>`);
+  put(el, `<h2>Plans</h2>${u.plans.length ? u.plans.map(plan).join("") : '<p class="note">No plan found. Sign in to Claude Code, Codex, Grok or OpenCode on this computer and its limits show up here.</p>'}<h2>API keys, last 30 days</h2>${u.keys.length ? u.keys.map((k) => `<div class="row"><span>${E(names[k.provider] ?? k.provider)}</span><i>$${k.cost.toFixed(2)}</i></div>`).join("") + (u.keys.length > 1 ? `<div class="row sum"><span>Together</span><i>$${u.total.toFixed(2)}</i></div>` : "") : '<p class="note">Lala spent nothing on API keys.</p>'}<p class="note"><button class="link" id="usage-again" data-k="usage-again">Read again</button></p>`);
 }
 
 // ---- moving around
@@ -463,7 +463,7 @@ function label() {
   $("#show").textContent = wide() && !("nofiles" in panes.dataset) ? "Hide files" : "Files";
   $("#swap").textContent = swapped() ? "Swap back" : "Swap with chat";
   lay();
-  box.placeholder = innerWidth < 640 ? "Tell Mazu what you want" : "Tell Mazu what you want. Type / for commands, @ for files";
+  box.placeholder = innerWidth < 640 ? "Tell Lala what you want" : "Tell Lala what you want. Type / for commands, @ for files";
 }
 
 export async function pick(id) {
@@ -515,7 +515,7 @@ async function send() {
   if (text === "/" || runOwn(text)) { box.value = ""; return size(); }
   const pictures = takePics();
   if (!text && !pictures.length) return;
-  if (!id && !project) { givePics(pictures); return toast("Add a project first, so Mazu knows where to work."); }
+  if (!id && !project) { givePics(pictures); return toast("Add a project first, so Lala knows where to work."); }
   if (!id && text.startsWith("!")) { givePics(pictures); return side("term", text.slice(1).trim()); }
   box.value = draft[id ?? ""] = "";
   size();
@@ -743,7 +743,7 @@ addEventListener("panes", label);
 label();
 try {
   V = await invoke("view");
-  await listen("mazu", ({ payload: p }) => {
+  await listen("lala", ({ payload: p }) => {
     if (p.type === "term") return termEvent(p.id);
     if (p.type === "desk") return deskEvent(p);
     if (p.type === "notice") return;
@@ -762,7 +762,7 @@ try {
   await pick(V.sessions.find((s) => s.state === "needs")?.id ?? V.sessions.find((s) => !s.settled)?.id ?? null);
   setInterval(left, 60_000);
 } catch (e) {
-  $("#title").textContent = "Mazu can't start";
+  $("#title").textContent = "Lala can't start";
   $("#tail").innerHTML = `<p class="msg">${E(e)}</p>`;
   $("#say").hidden = true;
 }

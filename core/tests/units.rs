@@ -1,4 +1,4 @@
-use mazu_core::{Mazu, ensemble, limits, pi, store};
+use lala_core::{Lala, ensemble, limits, pi, store};
 use serde_json::{Value, json};
 
 #[test]
@@ -25,16 +25,16 @@ fn reading_stays_inside_the_project() {
     std::fs::write(repo.join("pic.bin"), [0u8, 159, 146, 150]).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(d.path().join("secret.txt"), repo.join("link.txt")).unwrap();
-    let home = d.path().join("mazu");
+    let home = d.path().join("lala");
     std::fs::create_dir_all(home.join("sessions/s")).unwrap();
-    let m = Mazu::open(&home).unwrap();
+    let m = Lala::open(&home).unwrap();
     let p = m.add_project(&repo).unwrap();
     drop(m);
     let s = store::Session { id: "s".into(), project: p.id, title: "T".into(), ..Default::default() };
     store::write_json(&home.join("sessions/s/session.json"), &s).unwrap();
     store::append(&home.join("sessions/s/chat.jsonl"), &store::Message { at: 1, who: "you".into(), text: "find the pagoda".into(), pictures: vec![] }).unwrap();
-    std::fs::remove_file(home.join("mazu.db")).unwrap();
-    let m = Mazu::open(&home).unwrap();
+    std::fs::remove_file(home.join("lala.db")).unwrap();
+    let m = Lala::open(&home).unwrap();
     assert_eq!(m.search("pagoda"), ["s"], "a lost database is filled again from the files");
     assert_eq!(m.read("s", false, "src/a.txt").unwrap().text, "hello");
     assert!(m.read("s", false, "pic.bin").unwrap().note.is_some());
@@ -42,7 +42,7 @@ fn reading_stays_inside_the_project() {
     for bad in ["../secret.txt", "link.txt", d.path().join("secret.txt").to_str().unwrap()] {
         assert!(m.read("s", false, bad).is_err(), "{bad} must not be readable");
     }
-    assert!(m.read("s", true, "../../mazu.db").is_err());
+    assert!(m.read("s", true, "../../lala.db").is_err());
     m.save("s", false, "src/a.txt", "hello", "bye").unwrap();
     assert!(m.save("s", false, "src/a.txt", "hello", "again").is_err(), "a file that changed meanwhile is not overwritten");
     assert_eq!(m.read("s", false, "src/a.txt").unwrap().text, "bye");
@@ -86,7 +86,7 @@ fn colours_are_taken_out_of_what_plugins_say() {
 #[test]
 fn picked_plugins_are_pinned() {
     let d = tempfile::tempdir().unwrap();
-    for p in Mazu::open(d.path()).unwrap().picks().as_array().unwrap() {
+    for p in Lala::open(d.path()).unwrap().picks().as_array().unwrap() {
         for k in ["name", "version", "integrity", "about"] {
             assert!(p[k].as_str().is_some_and(|x| !x.is_empty()), "{p}");
         }

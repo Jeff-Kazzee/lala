@@ -1,8 +1,8 @@
-//! Setup: models, thinking, skills, plugins, MCP servers, commands and sign-ins. All of it is Pi's. Mazu reads it
-//! and changes it through Pi's own code (assets/setup.ts), so Pi in a terminal and Mazu always agree.
+//! Setup: models, thinking, skills, plugins, MCP servers, commands and sign-ins. All of it is Pi's. Lala reads it
+//! and changes it through Pi's own code (assets/setup.ts), so Pi in a terminal and Lala always agree.
 use crate::ensemble;
 use crate::store::{self, Choice, new_id, now};
-use crate::{Event, Mazu, files, hold, pi, tools};
+use crate::{Event, Lala, files, hold, pi, tools};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// Packages picked for Mazu, each pinned to the exact files that were looked at.
+/// Packages picked for Lala, each pinned to the exact files that were looked at.
 const PICKS: &str = include_str!("../assets/picks.json");
 
 /// A name that is safe as a file name and as an argument.
@@ -18,7 +18,7 @@ fn name_ok(n: &str) -> bool {
     !n.is_empty() && n.len() < 60 && n.starts_with(|c: char| c.is_ascii_alphanumeric()) && n.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && !n.contains("..")
 }
 
-impl Mazu {
+impl Lala {
     /// Pi's own folder: settings, sign-ins, skills and prompts.
     pub fn pi_dir(&self) -> PathBuf {
         self.settings().pi_dir.or_else(|| std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from)).unwrap_or_else(|| tools::user_home().join(".pi/agent"))
@@ -38,14 +38,14 @@ impl Mazu {
         let commands: Vec<Value> = steps.iter().map(|s| {
             let mut s = s.clone();
             s["cwd"] = files::plain(&cwd).into();
-            json!({"type": "prompt", "message": format!("/mazu {s}")})
+            json!({"type": "prompt", "message": format!("/lala {s}")})
         }).collect();
         let quick = minutes <= 2;
         let mut on = |r: &Value| -> Option<Value> {
             let told = || serde_json::from_str::<Value>(r["statusText"].as_str().unwrap_or_default()).unwrap_or_default();
             match (r["method"].as_str()?, r["statusKey"].as_str()) {
-                ("setStatus", Some("mazu:open")) => self.tell(Event::Desk { what: "open", id: String::new(), body: told() }),
-                ("setStatus", Some("mazu:progress")) => self.tell(Event::Desk { what: "progress", id: String::new(), body: told() }),
+                ("setStatus", Some("lala:open")) => self.tell(Event::Desk { what: "open", id: String::new(), body: told() }),
+                ("setStatus", Some("lala:progress")) => self.tell(Event::Desk { what: "progress", id: String::new(), body: told() }),
                 // Other plugins may ask something as they start. Nobody opened Setup for that.
                 ("select" | "input" | "confirm" | "editor", _) if !quick => {
                     let id = new_id();
@@ -134,11 +134,11 @@ impl Mazu {
 
     fn pi_mcp(&self, args: &[&str], seconds: u64) -> Result<String, String> {
         let dir = files::plain(&self.pi_dir());
-        let exe = std::env::var("MAZU_PI").ok();
+        let exe = std::env::var("LALA_PI").ok();
         let mut all: Vec<&str> = exe.iter().map(String::as_str).collect();
         all.push("mcp");
         all.extend(args);
-        // Tests point MAZU_PI at Pi's script, which node runs.
+        // Tests point LALA_PI at Pi's script, which node runs.
         tools::output_with(if exe.is_some() { "node" } else { "pi" }, &all, Some(&self.home), seconds, &[("PI_CODING_AGENT_DIR", &dir)])
     }
 
@@ -182,7 +182,7 @@ impl Mazu {
     /// Connect to every server and say how it went. Pi exits with an error when one of them fails, and still prints the list.
     pub fn try_mcp(&self) -> Result<Value, String> {
         let t = self.pi_mcp(&["list", "--json"], 90)?;
-        serde_json::from_str(&t).map_err(|_| "Pi sent something Mazu can't read.".into())
+        serde_json::from_str(&t).map_err(|_| "Pi sent something Lala can't read.".into())
     }
 
     pub fn sign_in_mcp(&self, name: &str) -> Result<(), String> {
@@ -202,7 +202,7 @@ impl Mazu {
     pub fn find_plugins(&self, words: &str) -> Result<Vec<Value>, String> {
         let words: String = words.chars().filter(|c| c.is_alphanumeric() || " -_@/.".contains(*c)).collect();
         let t = tools::output_within("npm", &["search", "--json", "--searchlimit=30", &format!("keywords:pi-package {}", words.trim())], None, 30)?;
-        let all: Vec<Value> = serde_json::from_str(&t).map_err(|_| "npm sent something Mazu can't read.")?;
+        let all: Vec<Value> = serde_json::from_str(&t).map_err(|_| "npm sent something Lala can't read.")?;
         Ok(all.iter().map(|p| json!({"name": p["name"], "version": p["version"], "about": p["description"], "by": p["publisher"]["username"], "date": p["date"]})).collect())
     }
 
@@ -283,12 +283,12 @@ impl Mazu {
     }
 }
 
-/// A package from Mazu's own list must still be the exact files that were picked. npm says so without installing it.
+/// A package from Lala's own list must still be the exact files that were picked. npm says so without installing it.
 fn check_pick(source: &str) -> Result<(), String> {
     let picks: Vec<BTreeMap<String, String>> = serde_json::from_str(PICKS).unwrap_or_default();
     let Some(p) = picks.iter().find(|p| source == format!("npm:{}@{}", p["name"], p["version"])) else { return Ok(()) };
     let got = tools::output_within("npm", &["view", &format!("{}@{}", p["name"], p["version"]), "dist.integrity"], None, 30)?;
-    if got.trim() == p["integrity"] { Ok(()) } else { Err("npm now has different files under this version than the ones that were picked, so Mazu won't install it.".into()) }
+    if got.trim() == p["integrity"] { Ok(()) } else { Err("npm now has different files under this version than the ones that were picked, so Lala won't install it.".into()) }
 }
 
 /// Split a command line into words. Quotes keep words together. There is no shell, so nothing else is special.

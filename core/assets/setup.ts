@@ -1,6 +1,6 @@
-// Loaded only into the short-lived Pi process behind Mazu's Setup and model picker. It reads and changes Pi with
+// Loaded only into the short-lived Pi process behind Lala's Setup and model picker. It reads and changes Pi with
 // Pi's own code, so a change made here is a change in Pi: the same files, the same locks, the same rules.
-// Mazu sends `/mazu {"do": ...}` and gets the answer back as a status.
+// Lala sends `/lala {"do": ...}` and gets the answer back as a status.
 import * as api from "@earendil-works/pi-coding-agent";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
@@ -80,7 +80,7 @@ export default function (pi: any) {
       }),
       mcp: mcp ? Object.entries(mcp.mcpServers ?? {}).map(([name, s]: any) => ({ name, target: s.url ?? [s.command, ...(s.args ?? [])].join(" "), web: !!s.url, on: s.enabled !== false })) : null,
       mcpOn: !!all.find((r) => r.path === "builtin:mcp")?.on,
-      commands: pi.getCommands().filter((c: any) => c.name !== "mazu").map((c: any) => ({ name: c.name, about: c.description ?? "", source: c.source })),
+      commands: pi.getCommands().filter((c: any) => c.name !== "lala").map((c: any) => ({ name: c.name, about: c.description ?? "", source: c.source })),
       settings: {
         compaction: sm.getCompactionEnabled(), retry: sm.getRetryEnabled(), images: !sm.getBlockImages(), warm: sm.getCacheWarmingMode?.() ?? "",
         steering: sm.getSteeringMode(), analytics: sm.getEnableAnalytics?.() ?? false,
@@ -88,7 +88,7 @@ export default function (pi: any) {
     };
   };
 
-  const tell = (ctx: any, key: string, v: unknown) => ctx.ui.setStatus("mazu:" + key, JSON.stringify(v));
+  const tell = (ctx: any, key: string, v: unknown) => ctx.ui.setStatus("lala:" + key, JSON.stringify(v));
 
   const change = async (a: any, ctx: any): Promise<any> => {
     const cwd = a.cwd ?? ctx.cwd ?? process.cwd();
@@ -184,8 +184,8 @@ export default function (pi: any) {
     }
   };
 
-  pi.registerCommand("mazu", {
-    description: "Used by Mazu's Setup",
+  pi.registerCommand("lala", {
+    description: "Used by Lala's Setup",
     handler: async (args: string, ctx: any) => {
       let out;
       try { out = { ok: (await change(JSON.parse(args), ctx)) ?? true }; } catch (e: any) { out = { error: String(e?.message ?? e) }; }

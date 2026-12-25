@@ -1,4 +1,4 @@
-# The Build ensemble. Edit this copy to change how it works. Mazu's code enforces the limits.
+# The Build ensemble. Edit this copy to change how it works. Lala's code enforces the limits.
 name = "Build"
 about = "Changes files: code, pages, documents. A second agent checks the work."
 steps = ["Build", "Check", "You decide"]

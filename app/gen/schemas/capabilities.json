@@ -1,1 +1,1 @@
-{"main":{"identifier":"main","description":"The window can only call Mazu's own commands, hear its events and zoom.","local":true,"windows":["main"],"permissions":["core:event:default","core:webview:allow-set-webview-zoom"]}}
+{"main":{"identifier":"main","description":"The window can only call Lala's own commands, hear its events and zoom.","local":true,"windows":["main"],"permissions":["core:event:default","core:webview:allow-set-webview-zoom"]}}

@@ -1,7 +1,7 @@
 //! What the user can do to a session besides talking in it: go back, branch off, tidy its memory, look at the
 //! changes and save or share them. Nothing here runs because an agent asked for it.
 use crate::store::{Ask, Kind, Mark, Message, Phase, Session, Used, new_id, now};
-use crate::{Active, Lane, Mazu, files, hold, pi, store, tools};
+use crate::{Active, Lane, Lala, files, hold, pi, store, tools};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -33,11 +33,11 @@ pub struct Change {
 
 /// Save everything in a working copy as a commit that no branch points to, without touching the copy or its index.
 fn snapshot(dir: &Path) -> Result<String, String> {
-    let index = tools::git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "mazu-index"])?;
+    let index = tools::git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "lala-index"])?;
     let real = tools::git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
     let _ = std::fs::copy(real, &index);
     let git = |args: &[&str]| tools::output_with("git", args, Some(dir), 120, &[("GIT_INDEX_FILE", &index)]).map(|s| s.trim().to_string());
-    let done = git(&["add", "-A"]).and_then(|_| git(&["write-tree"])).and_then(|tree| git(&["-c", "user.name=Mazu", "-c", "user.email=mazu@localhost", "commit-tree", &tree, "-p", "HEAD", "-m", "Mazu's copy of the files"]));
+    let done = git(&["add", "-A"]).and_then(|_| git(&["write-tree"])).and_then(|tree| git(&["-c", "user.name=Lala", "-c", "user.email=lala@localhost", "commit-tree", &tree, "-p", "HEAD", "-m", "Lala's copy of the files"]));
     let _ = std::fs::remove_file(&index);
     done
 }
@@ -47,7 +47,7 @@ fn last_entry(file: &Path) -> Option<String> {
     v.iter().rev().find_map(|v| Some(v["id"].as_str()?.to_string()))
 }
 
-impl Mazu {
+impl Lala {
     /// Remember where the session stands before the lead answers.
     pub(crate) fn mark(&self, s: &Session) {
         let dir = self.dir(&s.id);
@@ -61,7 +61,7 @@ impl Mazu {
         let files = own.is_dir().then(|| snapshot(&own).ok()).flatten();
         if let Some(f) = &files {
             // Git throws away commits that nothing points to.
-            let _ = tools::git(&own, &["update-ref", &format!("refs/mazu/{}/{at}", s.id), f]);
+            let _ = tools::git(&own, &["update-ref", &format!("refs/lala/{}/{at}", s.id), f]);
         }
         let memory = pi::memories(&dir.join("agents"), "lead").last().and_then(|f| last_entry(f));
         let notes = files::notes(&dir).into_iter().filter_map(|p| {
@@ -90,7 +90,7 @@ impl Mazu {
         }
         let (old, new) = (self.dir(id), format!("{}-{}", store::slug(&s.title, 32), &new_id()[4..]));
         let mark = match at {
-            Some(at) => Some(store::read_lines::<Mark>(&old.join("marks.jsonl")).into_iter().find(|m| m.chat == at).ok_or("Mazu didn't keep that point.")?),
+            Some(at) => Some(store::read_lines::<Mark>(&old.join("marks.jsonl")).into_iter().find(|m| m.chat == at).ok_or("Lala didn't keep that point.")?),
             None => None,
         };
         let dir = self.dir(&new);
@@ -140,7 +140,7 @@ impl Mazu {
             Some(sha) => {
                 let place = self.own(&new);
                 let to = files::plain(&place);
-                tools::git(&own, &["worktree", "add", "-q", "-b", &format!("mazu/{new}"), &to, &format!("{sha}^")])?;
+                tools::git(&own, &["worktree", "add", "-q", "-b", &format!("lala/{new}"), &to, &format!("{sha}^")])?;
                 tools::git(&place, &["read-tree", "-u", "--reset", &sha])?;
                 tools::git(&place, &["reset", "-q"])?;
             }
@@ -149,7 +149,7 @@ impl Mazu {
         // The points to go back to are its own now, so deleting the old session can't take their files away.
         for m in store::read_lines::<Mark>(&dir.join("marks.jsonl")) {
             if let Some(f) = &m.files {
-                tools::git(&own, &["update-ref", &format!("refs/mazu/{new}/{}", m.chat), f])?;
+                tools::git(&own, &["update-ref", &format!("refs/lala/{new}/{}", m.chat), f])?;
             }
         }
         store::write_json(&dir.join("session.json"), &n)?;
@@ -165,7 +165,7 @@ impl Mazu {
     pub fn only_here(&self, id: &str) -> Result<(usize, usize), String> {
         let s = self.session(id)?;
         let p = self.project(&s.project)?;
-        let (own, branch) = (self.own(id), format!("mazu/{id}"));
+        let (own, branch) = (self.own(id), format!("lala/{id}"));
         let commits = tools::git(Path::new(&p.path), &["rev-list", "--count", &branch, "--not", &format!("--exclude={branch}"), "--branches", "--remotes"]).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
         let loose = if own.is_dir() { tools::git(&own, &["status", "--porcelain"]).map_or(0, |t| t.lines().count()) } else { 0 };
         Ok((commits, loose))
@@ -195,8 +195,8 @@ impl Mazu {
                 if own.is_dir() {
                     tools::git(p, &["worktree", "remove", "--force", &files::plain(&own)]).map_err(|e| format!("Couldn't remove its copy of the project, so nothing was deleted: {e}"))?;
                 }
-                let _ = tools::git(p, &["branch", "-D", &format!("mazu/{id}")]);
-                for r in tools::git(p, &["for-each-ref", "--format=%(refname)", &format!("refs/mazu/{id}/")]).unwrap_or_default().lines() {
+                let _ = tools::git(p, &["branch", "-D", &format!("lala/{id}")]);
+                for r in tools::git(p, &["for-each-ref", "--format=%(refname)", &format!("refs/lala/{id}/")]).unwrap_or_default().lines() {
                     let _ = tools::git(p, &["update-ref", "-d", r]);
                 }
             }
@@ -220,7 +220,7 @@ impl Mazu {
         Ok(())
     }
 
-    /// Delete a project from Mazu with all its sessions and schedules. Its folder is never touched.
+    /// Delete a project from Lala with all its sessions and schedules. Its folder is never touched.
     pub fn delete_project(&self, id: &str) -> Result<(), String> {
         self.project(id)?;
         let sessions = || hold(&self.book).sessions.values().filter(|s| s.project == id).map(|s| s.id.clone()).collect::<Vec<_>>();
@@ -253,9 +253,9 @@ impl Mazu {
         {
             let mut b = hold(&self.book);
             if b.active.contains_key(&key) {
-                return Err("Mazu is still busy with your last message.".into());
+                return Err("Lala is still busy with your last message.".into());
             }
-            b.active.insert(key.clone(), Active { stop: stop.clone(), who: "Mazu".into(), doing: what.into(), ..Default::default() });
+            b.active.insert(key.clone(), Active { stop: stop.clone(), who: "Lala".into(), doing: what.into(), ..Default::default() });
         }
         self.changed(id);
         let got = self.lead_spec(&s).and_then(|spec| pi::ask(&pi::Spec { time: Duration::from_secs(minutes * 60), ..spec }, commands, &mut |r| { self.show(id, r); None }, &stop));
@@ -279,7 +279,7 @@ impl Mazu {
             let after = got[1]["contextUsage"]["tokens"].as_u64().or_else(|| got[0]["estimatedTokensAfter"].as_u64()).unwrap_or(0);
             let before = got[0]["tokensBefore"].as_u64().unwrap_or(0);
             self.edit(id, |s| s.context = after)?;
-            self.write_chat(id, "note", &format!("Mazu's memory of this session is now a summary. It held {before} tokens."));
+            self.write_chat(id, "note", &format!("Lala's memory of this session is now a summary. It held {before} tokens."));
             Ok(())
         })
     }
@@ -317,7 +317,7 @@ impl Mazu {
             let mut p = l.split('\t');
             Some(Change { added: p.next()?.parse().unwrap_or(0), removed: p.next()?.parse().unwrap_or(0), path: p.next()?.to_string() })
         }).collect();
-        let branch = format!("mazu/{id}");
+        let branch = format!("lala/{id}");
         let into = tools::git(Path::new(&project.path), &["branch", "--show-current"]).unwrap_or_default();
         Ok(Some(Changes {
             files,
@@ -345,7 +345,7 @@ impl Mazu {
         let words = if words.trim().is_empty() { s.title.as_str() } else { words.trim() };
         tools::git(&own, &["add", "-A"])?;
         let named = tools::git(&own, &["config", "user.email"]).is_ok();
-        let mut args = if named { vec![] } else { vec!["-c", "user.name=Mazu", "-c", "user.email=mazu@localhost"] };
+        let mut args = if named { vec![] } else { vec!["-c", "user.name=Lala", "-c", "user.email=lala@localhost"] };
         args.extend(["commit", "-q", "-m", words]);
         tools::git(&own, &args)?;
         self.write_chat(id, "note", &format!("You saved the changes as a commit: {words}"));
@@ -378,8 +378,8 @@ impl Mazu {
 
     pub fn push(&self, id: &str) -> Result<(), String> {
         let own = self.still(id)?;
-        tools::git(&own, &["push", "-u", "origin", &format!("mazu/{id}")])?;
-        self.write_chat(id, "note", &format!("You pushed the branch mazu/{id}."));
+        tools::git(&own, &["push", "-u", "origin", &format!("lala/{id}")])?;
+        self.write_chat(id, "note", &format!("You pushed the branch lala/{id}."));
         Ok(())
     }
 
@@ -389,7 +389,7 @@ impl Mazu {
         self.push(id)?;
         let title = if title.trim().is_empty() { &s.title } else { title.trim() };
         let body = s.run.map(|r| r.summary).unwrap_or_default();
-        let url = tools::output("gh", &["pr", "create", "--head", &format!("mazu/{id}"), "--title", title, "--body", &body], Some(&self.own(id)))?.trim().to_string();
+        let url = tools::output("gh", &["pr", "create", "--head", &format!("lala/{id}"), "--title", title, "--body", &body], Some(&self.own(id)))?.trim().to_string();
         self.write_chat(id, "note", &format!("You opened a pull request: {url}"));
         Ok(url)
     }
@@ -410,9 +410,9 @@ impl Mazu {
         if into.is_empty() {
             return Err("Your own folder isn't on a branch.".into());
         }
-        if let Err(e) = tools::git(dir, &["merge", "--no-edit", &format!("mazu/{id}")]) {
+        if let Err(e) = tools::git(dir, &["merge", "--no-edit", &format!("lala/{id}")]) {
             let _ = tools::git(dir, &["merge", "--abort"]);
-            return Err(format!("The two don't fit together, so nothing was changed. Ask Mazu to bring {into} into this session first. Git said: {e}"));
+            return Err(format!("The two don't fit together, so nothing was changed. Ask Lala to bring {into} into this session first. Git said: {e}"));
         }
         self.write_chat(id, "note", &format!("You brought this work into {into} in {}.", p.path));
         Ok(())
@@ -452,7 +452,7 @@ impl Mazu {
         if self.memory().lines().any(|l| l.trim_start_matches("- ") == fact) || self.get(id)?.asks.iter().any(same) {
             return Ok("That is kept already, or the user is looking at it.".into());
         }
-        self.ask(id, Ask { who: "Mazu".into(), q: "Remember this in every session?".into(), why: fact, yes: "Remember it".into(), no: "No".into(), ..crate::ask(Kind::Memory) })?;
+        self.ask(id, Ask { who: "Lala".into(), q: "Remember this in every session?".into(), why: fact, yes: "Remember it".into(), no: "No".into(), ..crate::ask(Kind::Memory) })?;
         Ok("The user will say yes or no to that. Don't wait for it.".into())
     }
 

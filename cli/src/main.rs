@@ -1,20 +1,20 @@
-//! Mazu in a terminal. It uses the same folder and the same rules as the window.
-use mazu_core::{Mazu, default_home, tools};
+//! Lala in a terminal. It uses the same folder and the same rules as the window.
+use lala_core::{Lala, default_home, tools};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 const HELP: &str = "\
-mazu check                              see whether Pi, git and gh are ready
-mazu new <folder> \"<what you want>\"     talk to the lead about a project
-mazu run <folder> <ensemble> \"<task>\"   send one ensemble, for example build
-mazu say <session> \"<message>\"          carry on with a session
-mazu open <session>                     come back to a session and answer what it asked
-mazu list                               show sessions
-mazu usage                              show how much of your plans is used, and what API keys cost
+lala check                              see whether Pi, git and gh are ready
+lala new <folder> \"<what you want>\"     talk to the lead about a project
+lala run <folder> <ensemble> \"<task>\"   send one ensemble, for example build
+lala say <session> \"<message>\"          carry on with a session
+lala open <session>                     come back to a session and answer what it asked
+lala list                               show sessions
+lala usage                              show how much of your plans is used, and what API keys cost
 
-Mazu keeps everything in ~/Mazu. Set MAZU_HOME to use another folder.";
+Lala keeps everything in ~/Lala. Set LALA_HOME to use another folder.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -39,7 +39,7 @@ fn go(a: &[&str]) -> Result<(), String> {
         println!("{HELP}");
         return if a.is_empty() || a == ["help"] || a == ["--help"] { Ok(()) } else { Err("\nI didn't understand that.".into()) };
     }
-    let m = Mazu::open(&default_home())?;
+    let m = Lala::open(&default_home())?;
     let id = match a {
         ["new", dir, text] => m.new_session(&m.add_project(Path::new(dir))?.id, text)?,
         ["run", dir, kind, task] => m.new_run(&m.add_project(Path::new(dir))?.id, kind, task)?,
@@ -81,7 +81,7 @@ fn go(a: &[&str]) -> Result<(), String> {
 }
 
 /// Print what happens and ask what needs asking, until nothing is running.
-fn follow(m: &Arc<Mazu>, id: &str) -> Result<(), String> {
+fn follow(m: &Arc<Lala>, id: &str) -> Result<(), String> {
     let (mut seen, mut last) = (0, String::new());
     let stdin = std::io::stdin();
     loop {
@@ -89,7 +89,7 @@ fn follow(m: &Arc<Mazu>, id: &str) -> Result<(), String> {
         let (from, all) = m.chat(id, None);
         for (i, t) in all.iter().enumerate() {
             if from + i >= seen && t.who != "you" {
-                println!("{}{}\n", if t.who == "mazu" { "Mazu: " } else { "" }, t.text);
+                println!("{}{}\n", if t.who == "lala" { "Lala: " } else { "" }, t.text);
             }
         }
         seen = from + all.len();

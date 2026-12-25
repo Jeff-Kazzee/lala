@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports and small fixes are welcome as they are. For anything bigger, open an issue first and say what it is for. Mazu stays small on purpose, so a good idea can still get a no.
+Bug reports and small fixes are welcome as they are. For anything bigger, open an issue first and say what it is for. Lala stays small on purpose, so a good idea can still get a no.
 
 Found a security problem? See [SECURITY.md](SECURITY.md).
 

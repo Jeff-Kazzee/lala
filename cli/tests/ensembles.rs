@@ -1,6 +1,6 @@
-//! Real Pi processes, a pretend model, and the promises Mazu makes: loops end, limits hold, pushes wait for a yes.
-use mazu_core::store::{Kind, Mode, Phase};
-use mazu_core::{Mazu, Settings, tools};
+//! Real Pi processes, a pretend model, and the promises Lala makes: loops end, limits hold, pushes wait for a yes.
+use lala_core::store::{Kind, Mode, Phase};
+use lala_core::{Lala, Settings, tools};
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -24,7 +24,7 @@ fn a_session_goes_from_a_message_to_accepted_work() {
     m.answer(&id, &q.id, true).unwrap();
     until(&m, &id, "the lead to report", |m| !m.busy() && m.chat(&id, None).1.last().unwrap().text == "All done.");
     assert_eq!(phase(&m, &id), Phase::Done);
-    let show = tools::git(&w.repo, &["show", &format!("mazu/{id}:hello.txt")]).unwrap();
+    let show = tools::git(&w.repo, &["show", &format!("lala/{id}:hello.txt")]).unwrap();
     assert_eq!(show, "hello 2");
     assert_eq!(tools::git(&w.repo, &["ls-remote", "origin"]).unwrap(), "", "nothing may be pushed");
     let u = m.usage(false);
@@ -197,7 +197,7 @@ fn a_plugin_can_ask_in_the_terminal_too() {
         const kind = await ctx.ui.select("Which tea?", ["Green", "Black"]), cups = await ctx.ui.input("How many cups?"), more = await ctx.ui.input("Anything else?");
         ctx.ui.notify(`[${cups}] cups of ${kind}, and ${more ?? "nothing"} else`);
     } })"#).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_mazu")).args(["new", w.repo.to_str().unwrap(), "/tea"]).env("MAZU_HOME", &w.home).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_lala")).args(["new", w.repo.to_str().unwrap(), "/tea"]).env("LALA_HOME", &w.home).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     c.stdin.take().unwrap().write_all(b"9\n2\n  four \n\n").unwrap();
     let out = String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap();
     assert!(out.contains("  2  Black") && out.contains("There is no 9 on the list.") && out.contains("[  four ] cups of Black, and nothing else"), "{out}");
@@ -234,7 +234,7 @@ fn members_go_by_the_names_the_lead_gives_them() {
         m.send_ensemble(&id, kind, "again", &names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap()
     };
     let again = |names: &[&str]| send("build", names);
-    assert!(again(&["Mazu", "Tern"]).contains("didn't fit"));
+    assert!(again(&["Lala", "Tern"]).contains("didn't fit"));
     assert_eq!(crew(&id), both("Petrel", "Tern"));
     assert!(again(&["Gannet", "Auk"]).starts_with("Build is out: Gannet works, Auk checks."));
     assert_eq!(crew(&id), both("Gannet", "Auk"));
@@ -358,9 +358,9 @@ fn stop_reaches_what_an_agent_started() {
 }
 
 #[test]
-fn a_killed_mazu_picks_up_where_it_was() {
+fn a_killed_lala_picks_up_where_it_was() {
     let w = world();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_mazu")).args(["run", w.repo.to_str().unwrap(), "build", "slow fail once case-kill"]).env("MAZU_HOME", &w.home).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_lala")).args(["run", w.repo.to_str().unwrap(), "build", "slow fail once case-kill"]).env("LALA_HOME", &w.home).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
     let t = Instant::now();
     let id = loop {
         assert!(t.elapsed() < Duration::from_secs(60));
@@ -371,7 +371,7 @@ fn a_killed_mazu_picks_up_where_it_was() {
             break d.file_name().into_string().unwrap();
         }
     };
-    assert!(Mazu::open(&w.home).is_err(), "two copies must not share one folder");
+    assert!(Lala::open(&w.home).is_err(), "two copies must not share one folder");
     std::thread::sleep(Duration::from_secs(1));
     c.kill().unwrap();
     c.wait().unwrap();

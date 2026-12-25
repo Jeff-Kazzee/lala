@@ -7,7 +7,7 @@ Only the newest version gets fixes.
 ## What we want to hear about
 
 - A risky step that ran without the question or the judge it should have gone through.
-- An agent, a plugin, a file or a page that changed Mazu's or Pi's settings, or answered a question in your place.
+- An agent, a plugin, a file or a page that changed Lala's or Pi's settings, or answered a question in your place.
 - Text from an agent, a file or GitHub that ran as code in the window.
 - Anything that showed a sign-in or a key where it doesn't belong.
 

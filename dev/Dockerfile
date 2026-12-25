@@ -1,4 +1,4 @@
-# Everything needed to build and test Mazu on a Linux server, so nothing is installed on the server itself.
+# Everything needed to build and test Lala on a Linux server, so nothing is installed on the server itself.
 FROM node:24-bookworm AS node
 FROM rust:1-bookworm
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

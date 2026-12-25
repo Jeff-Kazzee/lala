@@ -1,7 +1,7 @@
-//! Schedules: a message that starts a session at set times. They run while Mazu is open. One that came due while it
+//! Schedules: a message that starts a session at set times. They run while Lala is open. One that came due while it
 //! was closed runs once when it opens again.
 use crate::store::{self, new_id, now};
-use crate::{Mazu, Start, hold};
+use crate::{Lala, Start, hold};
 use chrono::{DateTime, Datelike, Days, Local, NaiveTime, TimeZone, Weekday};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
@@ -46,7 +46,7 @@ pub fn next(s: &Schedule, from: DateTime<Local>) -> Result<i64, String> {
             "day" => true,
             "weekday" => !matches!(d.weekday(), Weekday::Sat | Weekday::Sun),
             "week" => d.weekday().num_days_from_monday() == s.day,
-            _ => return Err("Mazu doesn't know that rhythm.".into()),
+            _ => return Err("Lala doesn't know that rhythm.".into()),
         };
         if let Some(at) = Local.from_local_datetime(&d.and_time(t)).earliest().filter(|a| fits && *a > from) {
             return Ok(at.timestamp());
@@ -55,7 +55,7 @@ pub fn next(s: &Schedule, from: DateTime<Local>) -> Result<i64, String> {
     Err("That time never comes.".into())
 }
 
-impl Mazu {
+impl Lala {
     fn schedule_file(&self) -> std::path::PathBuf {
         self.home.join("schedules.json")
     }
@@ -75,7 +75,7 @@ impl Mazu {
     pub fn save_schedule(&self, mut s: Schedule) -> Result<(), String> {
         self.project(&s.project)?;
         if s.text.trim().is_empty() {
-            return Err("Say what Mazu should do.".into());
+            return Err("Say what Lala should do.".into());
         }
         s.next = next(&s, Local::now())?;
         self.with_schedules(|all| {
