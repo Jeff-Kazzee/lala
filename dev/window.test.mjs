@@ -28,7 +28,7 @@ writeFileSync(at("mazu/sessions/tide-1/goal.md"), "# Moon phases\n\n- [x] Right 
 writeFileSync(at("mazu/plugins/tide-tables/index.ts"), "export default function () {}\n");
 json("mazu/plugins/tide-tables/package.json", { description: "Looks up tide times." });
 const pr = { number: 7, title: "Draw the second hand", body: "It **ticks** now.", url: "https://github.com/someone/tide-clock/pull/7", updatedAt: "", isDraft: false, mergeable: "MERGEABLE", statusCheckRollup: [{ conclusion: "FAILURE" }] };
-writeFileSync(at("bin/gh"), `#!/bin/sh\ncase "$1" in issue) echo '${JSON.stringify([{ number: 12, title: "Low tide is an hour late", body: "Since the clocks changed.\n\n- [ ] summer\n- [x] winter", url: "https://github.com/someone/tide-clock/issues/12", updatedAt: "" }])}';; pr) echo '${JSON.stringify([pr])}';; *) echo gh;; esac\n`, { mode: 0o755 });
+writeFileSync(at("bin/gh"), `#!/bin/sh\ncase "$1" in issue) printf %s '${JSON.stringify([{ number: 12, title: "Low tide is an hour late", body: "Since the clocks changed.\n\n- [ ] summer\n- [x] winter", url: "https://github.com/someone/tide-clock/issues/12", updatedAt: "" }])}';; pr) printf %s '${JSON.stringify([pr])}';; *) echo gh;; esac\n`, { mode: 0o755 });
 
 // ---- WebDriver, by hand
 const driver = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...process.env, MAZU_HOME: at("mazu"), PATH: at("bin") + ":" + process.env.PATH } });
@@ -49,12 +49,12 @@ const js = (script, ...args) => wd("POST", `/session/${id}/execute/sync`, { scri
 const until = async (what, script, ...args) => {
   for (const t = Date.now(); Date.now() - t < 60000; await sleep(80)) { const v = await js("return (() => {" + script + "})()", ...args); if (v) return v; }
   await shot("failed");
-  throw new Error("Waited too long for " + what + "\n" + (await js("return document.body.innerText")));
+  throw new Error("Waited too long for " + what + ". See .cache/shots/failed.png");
 };
 const find = (css) => wd("POST", `/session/${id}/element`, { using: "css selector", value: css }).then((e) => Object.values(e)[0]);
 const click = async (css) => wd("POST", `/session/${id}/element/${await find(css)}/click`, {});
 const type = async (css, text) => wd("POST", `/session/${id}/element/${await find(css)}/value`, { text });
-const has = (css, words) => until(`"${words}" in ${css}`, `return [...document.querySelectorAll(arguments_css)].some(e => e.offsetParent !== null && e.textContent.includes(arguments_words))`.replace("arguments_css", JSON.stringify(css)).replace("arguments_words", JSON.stringify(words)));
+const has = (css, words) => until(`"${words}" in ${css}`, `return [...document.querySelectorAll(arguments_css)].some(e => e.getClientRects().length && e.textContent.includes(arguments_words))`.replace("arguments_css", JSON.stringify(css)).replace("arguments_words", JSON.stringify(words)));
 const shot = async (name) => writeFileSync(`${shots}/${name}.png`, Buffer.from(await wd("GET", `/session/${id}/screenshot`), "base64"));
 const press = (css, words) => js("[...document.querySelectorAll(arguments[0])].find(e => e.textContent.includes(arguments[1])).click()", css, words);
 const done = (t) => console.log("ok  " + t);
@@ -93,19 +93,21 @@ await has(".wait", "Accept what Build did?");
 await sleep(3400);
 await shot("4-needs-you");
 await press("#files .row", "hello.txt");
-await has(".diff .add", "+hello");
-await shot("5-changes");
+await has(".doc pre", "hello 1");
 await click(".ask .go");
 await has(".aside", "Build finished in");
 await has(".msg", "All done.");
 assert.match(git("log", "--all", "--format=%s"), /Make hello\.txt/);
+await press(".sheet button", "Changes");
+await has(".diff .add", "+hello");
+await shot("5-changes");
 assert.ok(!existsSync(at("repo/hello.txt")));
 done("changes are shown, a yes saves them on the session's own branch");
 
 await click("#settle");
 await has("#toast", "Settled.");
 await click("#undo");
-await has("#title", "Make hello");
+await has("#title", "Make hello.txt");
 await until("Settle to come back", "return !document.querySelector('#settle').hidden");
 done("settling can be undone");
 
@@ -137,8 +139,7 @@ done("plugins load only while they are what you approved");
 
 await click("#t-inbox");
 await type("#hunt-chat", "moon");
-await has("#inbox .row", "Moon phases");
-assert.equal(await js("return document.querySelectorAll('#inbox .row').length"), 1);
+await until("one match", "const r = document.querySelectorAll('#inbox .row'); return r.length === 1 && r[0].textContent.includes('Moon phases')");
 await js("const h = document.querySelector('#hunt-chat'); h.value = ''; h.dispatchEvent(new Event('input'))");
 await has("#inbox h2", "Active");
 await click(".foot .link");
@@ -146,6 +147,7 @@ await js("document.querySelector('#m').value = ''");
 await type("#m", "push it case-gate\uE007");
 await has(".ask pre", "git push origin HEAD");
 await click(".ask .quiet");
+await has(".aside", "git push origin HEAD");
 await has(".ask h3", "Accept what Build did?");
 done("search finds sessions, and a push waits for a yes");
 
@@ -156,6 +158,7 @@ for (const w of [1000, 390]) {
   await until("the window to be " + w, `return Math.abs(innerWidth - ${w}) < 4`);
   await sleep(300);
   assert.ok(await js("return document.documentElement.scrollWidth <= innerWidth"), "nothing sticks out at " + w);
+  assert.ok(await js("const l = document.querySelector('#log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 2"), "the chat stays at its end at " + w);
   await shot(`10-${w}-chat`);
   if (w < 640) for (const p of ["inbox", "files"]) { await click(`.mob [data-go=${p}]`); await shot(`10-${w}-${p}`); }
 }

@@ -30,7 +30,7 @@ fn view(m: M) -> Res<View> {
 #[tauri::command(async)]
 fn ready() -> Vec<Value> {
     [("pi", "Pi runs the agents. Get it at pi.dev, then run pi and type /login."), ("git", "Git gives each session its own copy of the project."), ("gh", "GitHub CLI shows issues and pull requests.")]
-        .into_iter().filter(|(n, _)| tools::find(n).is_none()).map(|(name, why)| json!({"name": name, "why": why})).collect()
+        .into_iter().filter(|(n, _)| tools::find(n).is_none() && !(*n == "pi" && std::env::var_os("MAZU_PI").is_some())).map(|(name, why)| json!({"name": name, "why": why})).collect()
 }
 
 #[tauri::command(async)]

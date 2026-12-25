@@ -105,6 +105,9 @@ fn a_session_goes_from_a_message_to_accepted_work() {
     assert!(u["agents"].as_array().unwrap().iter().any(|a| a["name"] == "Builder" && a["output"].as_i64().unwrap() > 0), "{u}");
     m.settle(&id, true).unwrap();
     assert!(!m.own(&id).exists(), "a clean copy is removed when settled");
+    m.settle(&id, false).unwrap();
+    assert_eq!(m.files(&id).unwrap().changed, ["hello.txt"], "undo brings the copy back with its work");
+    m.settle(&id, true).unwrap();
     assert_eq!(m.search("hello"), std::slice::from_ref(&id));
     m.say(&id, "One more thing").unwrap();
     assert!(!m.session(&id).unwrap().settled, "a new message brings it back");

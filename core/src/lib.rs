@@ -249,7 +249,10 @@ impl Mazu {
 
     fn create(&self, project: &str, text: &str) -> Result<String, String> {
         self.project(project)?;
-        let first = text.trim().lines().next().unwrap_or_default().split(['.', '?', '!']).next().unwrap_or_default().trim();
+        // The first sentence. A dot inside a name like hello.txt doesn't end it.
+        let line = text.trim().lines().next().unwrap_or_default();
+        let end = line.char_indices().find(|&(i, c)| ".?!".contains(c) && line[i + 1..].chars().next().is_none_or(char::is_whitespace)).map_or(line.len(), |(i, _)| i);
+        let first = line[..end].trim();
         let mut title = String::new();
         for w in first.split_whitespace() {
             if title.chars().count() + w.chars().count() > 44 {
@@ -321,7 +324,18 @@ impl Mazu {
             let p = PathBuf::from(self.project(&self.get(id)?.project)?.path);
             let _ = tools::git(&p, &["worktree", "remove", &files::plain(&own)]);
         }
+        if !on {
+            self.bring_back(&self.get(id)?);
+        }
         self.edit(id, |s| s.settled = on)
+    }
+
+    /// Settling removes a session's clean copy. Make it again from the session's branch.
+    fn bring_back(&self, s: &Session) {
+        let own = self.own(&s.id);
+        if let Some(p) = s.base.as_ref().filter(|_| !own.is_dir()).and_then(|_| self.project(&s.project).ok()) {
+            let _ = tools::git(Path::new(&p.path), &["worktree", "add", &files::plain(&own), &format!("mazu/{}", s.id)]);
+        }
     }
 
     pub fn stop(&self, id: &str) {
@@ -431,6 +445,9 @@ impl Mazu {
     pub fn answer(self: &Arc<Self>, id: &str, ask: &str, yes: bool) -> Result<(), String> {
         let a = self.edit(id, |s| s.asks.iter().position(|a| a.id == ask).map(|i| s.asks.remove(i)))?.ok_or("That question was already answered.")?;
         let label = if yes { &a.yes } else { &a.no };
+        // Keep the question in the chat, so the answer still makes sense later.
+        let what = if a.kind == Kind::Gate { format!(" `{}`", a.why.lines().next().unwrap_or_default().chars().take(300).collect::<String>()) } else { String::new() };
+        self.write_chat(id, "note", &format!("{}{what}", a.q));
         self.write_chat(id, "you", label);
         match a.kind {
             Kind::Gate => {
@@ -569,6 +586,7 @@ impl Mazu {
             return Ok(());
         }
         self.doing(id, Lane::Lead, "Mazu", "thinking");
+        self.bring_back(&s);
         let dir = self.home.join("ensembles");
         let kinds: Vec<String> = ensemble::ids(&dir).iter().filter_map(|i| Some(format!("- {i}: {}", ensemble::load(&dir, i).ok()?.about))).collect();
         let system = format!("{}\nThe ensembles you can send:\n{}\n\nThe session folder is {}. The project is in the current folder.\n", include_str!("../assets/lead.md"), kinds.join("\n"), files::plain(&self.dir(id)));
@@ -745,7 +763,7 @@ impl Mazu {
             }
             return self.ask(id, Ask {
                 id: new_id(), kind: Kind::End, who: e.checker.name.clone(),
-                q: format!("Accept what {} did?", e.name), why: format!("{} All {} checks passed.", r.summary, checks.len()),
+                q: format!("Accept what {} did?", e.name), why: format!("{} {} passed.", r.summary, if checks.len() == 1 { "The one check".into() } else { format!("All {} checks", checks.len()) }),
                 yes: "Accept it".into(), no: "Not yet".into(), file: Some(file),
             });
         }

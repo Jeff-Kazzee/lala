@@ -51,6 +51,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .soft .glow{opacity:.55}:root[data-mode=night] .soft .glow{opacity:1}
 .boat:hover .hull,.boat:focus-visible .hull{fill:var(--jade)}
 .tag{font-size:calc(31px/var(--k));fill:var(--text);font-weight:700}
+.boat.home .tag{opacity:0}
 .boat.needs .tag{fill:var(--call)}
 
 /* three panes */
@@ -81,12 +82,13 @@ button.row:hover{background:var(--panel)}
 .wait small{font-size:15px;color:var(--soft)}
 .wait:hover{filter:brightness(1.03)}
 .note{padding:12px 10px 0;color:var(--soft);font-size:15px;overflow-wrap:anywhere}
+#empty{padding:8px 22px}
 .find{width:100%;min-height:34px;margin-top:6px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:none;color:inherit;font:inherit;font-size:16px}
 .find::placeholder{color:var(--soft);opacity:1}
 .left .foot{padding:4px 22px 16px;flex:none}
 
 /* middle: the chat */
-.chat{padding:0 34px 20px;border-inline:1px solid var(--line);position:relative}
+.chat{padding:0 max(34px,calc((100% - 760px)/2)) 20px;border-inline:1px solid var(--line);position:relative}
 .chat header{display:flex;gap:18px;align-items:baseline;padding:10px 0 9px;flex:none}
 .chat header div{flex:1;min-width:0}
 .chat h1{font-size:27px;line-height:1.15}
@@ -99,7 +101,7 @@ button.row:hover{background:var(--panel)}
 .msg.me{margin-left:auto;width:fit-content;max-width:500px;background:var(--field);border-radius:10px;padding:9px 15px;white-space:pre-wrap}
 .msg.me>b{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 .aside{max-width:620px;margin:0 0 18px;color:var(--soft);font-size:16px;overflow-wrap:anywhere}
-.ens{max-width:620px;margin:0 0 20px}
+.ens{margin:0 0 20px}
 .ens header{padding:0;justify-content:space-between}
 .ens h3{font-size:20px}
 .ens span{color:var(--soft);font-size:16px;overflow-wrap:anywhere}
@@ -108,7 +110,7 @@ button.row:hover{background:var(--panel)}
 .loop .was,.loop .now{border-color:var(--jade)}
 .loop .now{color:var(--text);font-weight:700;position:relative}
 .loop .now:after{content:"";position:absolute;right:-1px;top:-7px;width:11px;height:11px;border-radius:50%;background:var(--jade)}
-.ask{max-width:620px;background:var(--callbg);border-radius:10px;padding:15px 18px 17px;margin-bottom:16px;overflow-wrap:anywhere}
+.ask{background:var(--callbg);border-radius:10px;padding:15px 18px 17px;margin-bottom:16px;overflow-wrap:anywhere}
 .ask h3{font-size:22px;line-height:1.2;margin-bottom:5px}
 .ask p,.ask pre{margin:0 0 13px}
 .ask div{display:flex;gap:10px 14px;flex-wrap:wrap;align-items:center}
@@ -127,7 +129,7 @@ button.row:hover{background:var(--panel)}
 .pick [aria-pressed=true]{border-color:var(--jade);box-shadow:inset 0 0 0 1px var(--jade);font-weight:700}
 
 /* right: files, issues and plugins */
-.right header{display:flex;gap:18px;align-items:baseline;padding:10px 22px 4px;flex:none}
+.right header{display:flex;gap:18px;align-items:baseline;padding:10px 22px 8px;flex:none}
 .right header h2{font-size:22px;flex:1}
 .list{padding:0 12px 10px;flex:0 1 auto;max-height:38%;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .list h2{padding-top:8px}
@@ -165,6 +167,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 10px}
 .bad{color:var(--call);font-weight:700}
 .plug{padding:0 22px 22px}
 .plug article{border-top:1px solid var(--line);padding:11px 0;margin-top:11px;display:flex;gap:14px;align-items:center;justify-content:space-between}
+.plug .note{padding-inline:0}
 .plug h3{font-size:19px}
 .plug article p{color:var(--soft);font-size:16px}
 
@@ -180,7 +183,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 10px}
   .panes[data-swap] .msg.me{max-width:88%}
   .panes[data-nofiles]{grid-template-columns:292px minmax(0,1fr)}
   .panes[data-nofiles] .right{display:none}
-  .panes[data-nofiles] .chat{padding-inline:max(34px,calc((100% - 760px)/2));border-right:0}
+  .panes[data-nofiles] .chat{border-right:0}
 }
 @media(max-width:1079px){
   .west,.wide{display:none}

@@ -33,9 +33,10 @@ impl Mazu {
             {
                 return serde_json::from_str(body).unwrap_or_default();
             }
-            match tools::output("gh", &[kind, "list", "-R", repo, "--state", "open", "--limit", "100", "--json", fields], Some(path)) {
-                Ok(t) => {
-                    let mut items: Value = serde_json::from_str(&t).unwrap_or_else(|_| json!([]));
+            let list = tools::output("gh", &[kind, "list", "-R", repo, "--state", "open", "--limit", "100", "--json", fields], Some(path))
+                .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| "GitHub sent something Mazu can't read.".into()));
+            match list {
+                Ok(mut items) => {
                     for i in items.as_array_mut().into_iter().flatten() {
                         if kind == "pr" {
                             i["checks"] = checks(i).into();

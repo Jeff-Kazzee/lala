@@ -503,8 +503,12 @@ box.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (!$("#send").disabled) send();
 });
+let atEnd = true;
+new ResizeObserver(() => { if (atEnd) log.scrollTop = log.scrollHeight; }).observe(log);
 log.addEventListener("scroll", () => {
-  $("#now").hidden = log.scrollHeight - log.scrollTop - log.clientHeight < 420;
+  const left = log.scrollHeight - log.scrollTop - log.clientHeight;
+  atEnd = left < 90;
+  $("#now").hidden = left < 420;
   if (log.scrollTop < 80) olderMessages();
 });
 $("#hunt-chat").addEventListener("input", calm(async () => {
