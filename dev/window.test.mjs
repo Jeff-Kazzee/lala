@@ -81,8 +81,8 @@ const drag = async (css, x, y, then) => {
   await until("the drag to end", "return !('drag' in document.documentElement.dataset)");
 };
 const wideness = (css) => js("return Math.round(document.querySelector(arguments[0]).getBoundingClientRect().width)", css);
-/// The panes from left to right, once none of them is still sliding.
-const row = () => until("the panes to rest", "if (document.querySelector('.panes').getAnimations({ subtree: true }).some(a => a.playState === 'running')) return; return [...document.querySelectorAll('.panes>:not(.sep)')].filter(e => e.offsetWidth).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(e => e.className).join(' ')");
+/// The panes from left to right, once none of them is still sliding. A slide can end a frame before the picture does, so this asks the layout.
+const row = () => until("the panes to rest", "if (document.querySelector('.panes').getAnimations({ subtree: true }).some(a => a.playState === 'running')) return; return [...document.querySelectorAll('.panes>:not(.sep)')].filter(e => e.offsetWidth).sort((a, b) => a.offsetLeft - b.offsetLeft).map(e => e.className).join(' ')");
 
 const watch = () => js("window.wrong = []; addEventListener('error', e => wrong.push(e.message)); addEventListener('unhandledrejection', e => wrong.push(String(e.reason))); addEventListener('securitypolicyviolation', e => wrong.push('blocked ' + e.blockedURI + ' ' + e.violatedDirective))");
 await open();
