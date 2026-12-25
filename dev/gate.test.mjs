@@ -167,4 +167,9 @@ await start("full", list);
 const no = await hook({ toolName: "bash", input: { command: "ls" } }, { cwd, ui: {} });
 assert.ok(no.block && no.reason.includes("not today"), no.reason);
 assert.equal(await hook({ toolName: "write", input: { path: "a" } }, { cwd, ui: {} }), undefined);
+// A hook from when this app was called Mazu still hears everything, under the names it knows.
+writeFileSync(list, JSON.stringify([{ on: "before", run: `node -e "const e=process.env;console.error([e.LALA_EVENT,e.LALA_TOOL,e.LALA_INPUT,e.MAZU_EVENT,e.MAZU_TOOL,e.MAZU_INPUT].join(' '));process.exit(1)"` }]));
+await start("full", list);
+const heard = 'before bash {"command":"ls"}';
+assert.ok((await hook({ toolName: "bash", input: { command: "ls" } }, { cwd, ui: {} })).reason.includes(`${heard} ${heard}`));
 console.log("gate: all commands and paths behave");

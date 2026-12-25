@@ -99,3 +99,18 @@ fn a_message_saved_by_the_first_version_can_be_read() {
     let old: Vec<store::Said> = serde_json::from_value(json!(["hello", {"text": "look", "pictures": ["a.png"]}])).unwrap();
     assert_eq!((old[0].text.as_str(), old[1].pictures.len()), ("hello", 1));
 }
+
+#[test]
+fn only_a_folder_that_was_in_use_counts_as_an_old_home() {
+    let d = tempfile::tempdir().unwrap();
+    let (new, old) = (d.path().join("Lala"), d.path().join("Mazu"));
+    assert_eq!(lala_core::home_in(d.path()), new);
+    std::fs::create_dir_all(old.join("core")).unwrap();
+    assert_eq!(lala_core::home_in(d.path()), new, "a copy of the source is not a home");
+    std::fs::write(old.join("mazu.lock"), "").unwrap();
+    assert_eq!(lala_core::home_in(d.path()), old);
+    std::fs::create_dir(&new).unwrap();
+    assert_eq!(lala_core::home_in(d.path()), old, "an empty folder hides nothing");
+    drop(Lala::open(&new).unwrap());
+    assert_eq!(lala_core::home_in(d.path()), new, "once Lala has worked in its own folder, it stays there");
+}

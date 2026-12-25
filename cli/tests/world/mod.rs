@@ -1,4 +1,5 @@
 //! A throwaway project, a pretend model and Pi's own folder for the tests to share.
+#![allow(dead_code)] // no test file needs all of it
 use lala_core::store::{Kind, Phase};
 use lala_core::{Lala, tools};
 use std::io::{BufRead, BufReader};
@@ -61,7 +62,6 @@ impl World {
     pub fn run(&self, m: &Arc<Lala>, task: &str) -> String {
         m.new_run(&m.add_project(&self.repo).unwrap().id, "build", task).unwrap()
     }
-    #[allow(dead_code)] // one of the two test files doesn't need it
     pub fn limits(&self, m: &Arc<Lala>, from: &str, to: &str) {
         let f = m.home.join("ensembles/build.toml");
         let t = std::fs::read_to_string(&f).unwrap();

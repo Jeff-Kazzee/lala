@@ -196,10 +196,16 @@ pub struct Choice {
 pub struct Message {
     pub at: u64,
     /// "you", "lala", "note" for things Lala's code did, or "run" for a command the user ran.
+    #[serde(deserialize_with = "said_by")]
     pub who: String,
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<String>,
+}
+
+/// Chats from before this app had its name call the lead "mazu".
+fn said_by<'a, D: serde::Deserializer<'a>>(d: D) -> Result<String, D::Error> {
+    String::deserialize(d).map(|w| if w == "mazu" { "lala".into() } else { w })
 }
 
 /// Where a session stood when the lead began a turn, so the user can go back to it.
@@ -322,6 +328,13 @@ pub fn open_db(path: &Path) -> Result<(Connection, bool), String> {
         let _ = std::fs::rename(path, path.with_extension("damaged"));
         open()
     }).map_err(|e| format!("Couldn't open {}: {e}", path.display()))
+}
+
+/// Throw a database away. It only holds copies.
+pub fn drop_db(path: &Path) {
+    for end in ["db-wal", "db-shm", "db"] {
+        let _ = std::fs::remove_file(path.with_extension(end));
+    }
 }
 
 pub fn add_usage(c: &Connection, u: &Used) {

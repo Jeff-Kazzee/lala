@@ -31,6 +31,15 @@ pub struct Change {
     pub removed: u32,
 }
 
+/// The branch a session's work is on: `lala/<id>`. A session that got its branch when this app was called Mazu keeps
+/// `mazu/<id>`, because the user may have pushed or merged it. Git itself says which it is, so an old Mazu that
+/// opens the same folder in between can't confuse it. `dir` is the project or the session's copy of it.
+pub(crate) fn branch(dir: &Path, id: &str) -> String {
+    let both = [format!("refs/heads/lala/{id}"), format!("refs/heads/mazu/{id}")];
+    let is = tools::git(dir, &["for-each-ref", "--format=%(refname)", &both[0], &both[1]]).unwrap_or_default();
+    both.iter().find(|b| is.lines().any(|l| l == *b)).unwrap_or(&both[0])["refs/heads/".len()..].to_string()
+}
+
 /// Save everything in a working copy as a commit that no branch points to, without touching the copy or its index.
 fn snapshot(dir: &Path) -> Result<String, String> {
     let index = tools::git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "lala-index"])?;
@@ -61,7 +70,7 @@ impl Lala {
         let files = own.is_dir().then(|| snapshot(&own).ok()).flatten();
         if let Some(f) = &files {
             // Git throws away commits that nothing points to.
-            let _ = tools::git(&own, &["update-ref", &format!("refs/lala/{}/{at}", s.id), f]);
+            let _ = tools::git(&own, &["update-ref", &format!("refs/{}/{at}", branch(&own, &s.id)), f]);
         }
         let memory = pi::memories(&dir.join("agents"), "lead").last().and_then(|f| last_entry(f));
         let notes = files::notes(&dir).into_iter().filter_map(|p| {
@@ -165,7 +174,7 @@ impl Lala {
     pub fn only_here(&self, id: &str) -> Result<(usize, usize), String> {
         let s = self.session(id)?;
         let p = self.project(&s.project)?;
-        let (own, branch) = (self.own(id), format!("lala/{id}"));
+        let (own, branch) = (self.own(id), branch(Path::new(&p.path), id));
         let commits = tools::git(Path::new(&p.path), &["rev-list", "--count", &branch, "--not", &format!("--exclude={branch}"), "--branches", "--remotes"]).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
         let loose = if own.is_dir() { tools::git(&own, &["status", "--porcelain"]).map_or(0, |t| t.lines().count()) } else { 0 };
         Ok((commits, loose))
@@ -195,9 +204,11 @@ impl Lala {
                 if own.is_dir() {
                     tools::git(p, &["worktree", "remove", "--force", &files::plain(&own)]).map_err(|e| format!("Couldn't remove its copy of the project, so nothing was deleted: {e}"))?;
                 }
-                let _ = tools::git(p, &["branch", "-D", &format!("lala/{id}")]);
-                for r in tools::git(p, &["for-each-ref", "--format=%(refname)", &format!("refs/lala/{id}/")]).unwrap_or_default().lines() {
-                    let _ = tools::git(p, &["update-ref", "-d", r]);
+                for name in ["lala", "mazu"] {
+                    let _ = tools::git(p, &["branch", "-D", &format!("{name}/{id}")]);
+                    for r in tools::git(p, &["for-each-ref", "--format=%(refname)", &format!("refs/{name}/{id}/")]).unwrap_or_default().lines() {
+                        let _ = tools::git(p, &["update-ref", "-d", r]);
+                    }
                 }
             }
         }
@@ -317,7 +328,7 @@ impl Lala {
             let mut p = l.split('\t');
             Some(Change { added: p.next()?.parse().unwrap_or(0), removed: p.next()?.parse().unwrap_or(0), path: p.next()?.to_string() })
         }).collect();
-        let branch = format!("lala/{id}");
+        let branch = branch(&own, id);
         let into = tools::git(Path::new(&project.path), &["branch", "--show-current"]).unwrap_or_default();
         Ok(Some(Changes {
             files,
@@ -378,8 +389,9 @@ impl Lala {
 
     pub fn push(&self, id: &str) -> Result<(), String> {
         let own = self.still(id)?;
-        tools::git(&own, &["push", "-u", "origin", &format!("lala/{id}")])?;
-        self.write_chat(id, "note", &format!("You pushed the branch lala/{id}."));
+        let branch = branch(&own, id);
+        tools::git(&own, &["push", "-u", "origin", &branch])?;
+        self.write_chat(id, "note", &format!("You pushed the branch {branch}."));
         Ok(())
     }
 
@@ -389,7 +401,7 @@ impl Lala {
         self.push(id)?;
         let title = if title.trim().is_empty() { &s.title } else { title.trim() };
         let body = s.run.map(|r| r.summary).unwrap_or_default();
-        let url = tools::output("gh", &["pr", "create", "--head", &format!("lala/{id}"), "--title", title, "--body", &body], Some(&self.own(id)))?.trim().to_string();
+        let url = tools::output("gh", &["pr", "create", "--head", &branch(&self.own(id), id), "--title", title, "--body", &body], Some(&self.own(id)))?.trim().to_string();
         self.write_chat(id, "note", &format!("You opened a pull request: {url}"));
         Ok(url)
     }
@@ -410,7 +422,7 @@ impl Lala {
         if into.is_empty() {
             return Err("Your own folder isn't on a branch.".into());
         }
-        if let Err(e) = tools::git(dir, &["merge", "--no-edit", &format!("lala/{id}")]) {
+        if let Err(e) = tools::git(dir, &["merge", "--no-edit", &branch(dir, id)]) {
             let _ = tools::git(dir, &["merge", "--abort"]);
             return Err(format!("The two don't fit together, so nothing was changed. Ask Lala to bring {into} into this session first. Git said: {e}"));
         }

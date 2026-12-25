@@ -95,6 +95,8 @@ Deleting a session removes its chat, notes, copy and branch. Deleting a project 
 
 Everything Lala keeps is plain files in `~/Lala`. Set `LALA_HOME` to use another folder.
 
+This app was called Mazu until December 2026. If you used it then, Lala carries on in your `~/Mazu` and nothing moves. Old sessions keep their branches (`mazu/<session>`), and hooks still get `MAZU_EVENT`, `MAZU_TOOL` and `MAZU_INPUT`. The two apps can't be open in the same folder at once.
+
 Type `/` for commands and skills, `@` for files, and `!` to run a command yourself. `Ctrl+K` goes anywhere and `Ctrl+L` picks a model. Setup, Look and keys has the rest.
 
 Drag the lines between the panes, or the edge under the painting, to resize them. Drag the small handle on top of a pane to move it, or click the handle. Double-click a line to put it back. Lala remembers the layout.

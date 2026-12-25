@@ -200,8 +200,9 @@ export default function (pi: any) {
   // The user's own commands, from hooks.json. One before a tool can stop it by failing.
   let hooks: any[] = [];
   try { hooks = JSON.parse(readFileSync(process.env.LALA_HOOKS ?? "", "utf8")).filter((h: any) => !h.off); } catch { /* none written */ }
+  // Hooks written when this app was called Mazu read its names, so both are there.
   const run = (on: string, cwd: string, tool = "", input: unknown = {}) => Promise.all(hooks.filter((h) => h.on === on && (!h.match || new RegExp(`^(?:${h.match})$`).test(tool))).map((h) =>
-    new Promise<string>((done) => exec(h.run, { cwd, timeout: 60_000, windowsHide: true, env: { ...process.env, LALA_EVENT: on, LALA_TOOL: tool, LALA_INPUT: JSON.stringify(input).slice(0, 30_000) } }, (err, _out, bad) => done(err ? `${h.run} said no. ${bad.trim().slice(0, 600)}` : "")))));
+    new Promise<string>((done) => exec(h.run, { cwd, timeout: 60_000, windowsHide: true, env: { ...process.env, ...Object.fromEntries(Object.entries({ EVENT: on, TOOL: tool, INPUT: JSON.stringify(input).slice(0, 30_000) }).flatMap(([k, v]) => [["LALA_" + k, v], ["MAZU_" + k, v]])) } }, (err, _out, bad) => done(err ? `${h.run} said no. ${bad.trim().slice(0, 600)}` : "")))));
   if (hooks.length && role) {
     pi.on("agent_start", (_e: any, ctx: any) => void run("start", ctx.cwd));
     pi.on("agent_end", (_e: any, ctx: any) => run("end", ctx.cwd).then(() => undefined));

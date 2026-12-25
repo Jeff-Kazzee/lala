@@ -169,23 +169,49 @@ fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub fn default_home() -> PathBuf {
-    std::env::var_os("LALA_HOME").map_or_else(|| tools::user_home().join("Lala"), PathBuf::from)
+    // MAZU_HOME is from when this app was called Mazu. Whoever set it keeps their folder.
+    std::env::var_os("LALA_HOME").or_else(|| std::env::var_os("MAZU_HOME")).map_or_else(|| home_in(&tools::user_home()), PathBuf::from)
 }
+
+/// `Lala` in the user's folder. If only an old `Mazu` was ever in use there, that one stays where it is: git keeps the
+/// full path of every session's copy in it, so moving it would break them.
+pub fn home_in(user: &Path) -> PathBuf {
+    // On Windows and macOS ~/mazu, a copy of this app's source, would be the same folder. The app leaves these files in its own.
+    let used = |d: &Path| [LOCK, "projects.json"].iter().any(|f| d.join(f).is_file());
+    let (new, old) = (user.join("Lala"), user.join("Mazu"));
+    if !used(&new) && used(&old) { old } else { new }
+}
+
+/// An old Mazu takes this same file. Under another name the two could work in one folder at the same time.
+const LOCK: &str = "mazu.lock";
 
 impl Lala {
     pub fn open(home: &Path) -> Result<Arc<Lala>, String> {
         std::fs::create_dir_all(home).map_err(|e| format!("Couldn't create {}: {e}", home.display()))?;
-        let lock = std::fs::File::create(home.join("lala.lock")).map_err(|e| e.to_string())?;
-        lock.try_lock().map_err(|_| format!("Lala is already open with {}.", home.display()))?;
+        let lock = std::fs::File::create(home.join(LOCK)).map_err(|e| e.to_string())?;
+        lock.try_lock().map_err(|_| format!("{} is already open in another Lala, or in an old Mazu. Close that one first.", home.display()))?;
         store::write(&home.join("lala.ts"), include_str!("../assets/lala.ts"))?;
         store::write(&home.join("setup.ts"), include_str!("../assets/setup.ts"))?;
         ensemble::install(&home.join("ensembles"))?;
+        // An old Mazu has a database of its own. If there is one, Mazu was here after Lala, or before it. Lala's copy is then
+        // made again from the files, and Mazu's goes once that is done, so Mazu makes its own again too.
+        let old = home.join("mazu.db");
+        let was_old = old.exists();
+        if was_old {
+            store::drop_db(&home.join("lala.db"));
+        }
         let (db, fresh) = store::open_db(&home.join("lala.db"))?;
         let mut book = Book { projects: store::read_json(&home.join("projects.json")).unwrap_or_default(), ..Default::default() };
         for d in std::fs::read_dir(home.join("sessions")).into_iter().flatten().flatten() {
             let Some(mut s) = store::read_json::<Session>(&d.path().join("session.json")) else { continue };
             // A held tool call died with the last process. Its agent will ask again.
             s.asks.retain(|a| !matches!(a.kind, Kind::Gate | Kind::Plugin));
+            // A member could be called Lala while the lead was Mazu. There can only be one, so the member goes by its role.
+            for n in s.crews.values_mut().flatten().filter(|n| !ensemble::name_ok(&n.name)) {
+                s.asks.iter_mut().filter(|a| a.who == n.name).for_each(|a| a.who = n.role.clone());
+                n.name = n.role.clone();
+            }
+            s.asks.iter_mut().filter(|a| a.who == "Mazu").for_each(|a| a.who = "Lala".into());
             if let Some(r) = &mut s.run
                 && matches!(r.phase, Phase::Work | Phase::Check)
             {
@@ -199,6 +225,9 @@ impl Lala {
         }
         if fresh {
             store::read_lines::<Used>(&home.join("usage.jsonl")).iter().for_each(|u| store::add_usage(&db, u));
+        }
+        if was_old {
+            store::drop_db(&old);
         }
         Ok(Arc::new(Lala {
             settings: Mutex::new(store::read_json(&home.join("settings.json")).unwrap_or_default()),
@@ -485,7 +514,8 @@ impl Lala {
     fn bring_back(&self, s: &Session) {
         let own = self.own(&s.id);
         if let Some(p) = s.base.as_ref().filter(|_| !own.is_dir()).and_then(|_| self.project(&s.project).ok()) {
-            let _ = tools::git(Path::new(&p.path), &["worktree", "add", &files::plain(&own), &format!("lala/{}", s.id)]);
+            let p = Path::new(&p.path);
+            let _ = tools::git(p, &["worktree", "add", &files::plain(&own), &work::branch(p, &s.id)]);
         }
     }
 
@@ -960,7 +990,7 @@ impl Lala {
         } else {
             let at = tools::git(&project, &["rev-parse", "HEAD"])?;
             std::fs::create_dir_all(self.home.join("work")).map_err(|e| e.to_string())?;
-            let branch = format!("lala/{id}");
+            let branch = work::branch(&project, id);
             let (dir, old) = (files::plain(&own), tools::git(&project, &["rev-parse", "--verify", &format!("refs/heads/{branch}")]).is_ok());
             let args = if old { vec!["worktree", "add", &dir, &branch] } else { vec!["worktree", "add", "-b", &branch, &dir, &at] };
             tools::git(&project, &args).map_err(|e| format!("Couldn't make a working copy of the project: {e}"))?;
@@ -1171,7 +1201,7 @@ impl Lala {
             args.extend(["commit", "-q", "-m", &title, "-m", &r.summary]);
             tools::git(&own, &["add", "-A"])?;
             match tools::git(&own, &args) {
-                Ok(_) => line += &format!(" The work is saved on the branch lala/{id}. Nothing was pushed."),
+                Ok(_) => line += &format!(" The work is saved on the branch {}. Nothing was pushed.", work::branch(&own, id)),
                 Err(x) => line += &format!(" Git would not save it as a commit: {x}"),
             }
         }

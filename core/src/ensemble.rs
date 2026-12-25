@@ -67,7 +67,7 @@ impl Ensemble {
 
 /// A name has to fit under a boat, read as a name, and not be taken for someone else in Lala.
 /// Whether it is a kind one is up to the model that picked it: code can't tell.
-fn name_ok(n: &str) -> bool {
+pub(crate) fn name_ok(n: &str) -> bool {
     let letters = n.chars().all(|c| c.is_alphabetic() || " -'\u{2019}".contains(c));
     // One alphabet at a time, and no second way to draw a usual letter: "Lаla" with a Cyrillic а would pass for Lala.
     let latin = |c: char| c.is_ascii() || matches!(c, '\u{c0}'..='\u{24f}' | '\u{1e00}'..='\u{1eff}');
