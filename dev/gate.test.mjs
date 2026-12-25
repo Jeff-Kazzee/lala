@@ -40,12 +40,12 @@ const modelRegistry = {
     return { result: async () => ({ provider: m.provider, model: m.id, usage: { input: 9 }, stopReason: says ? "stop" : "error", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: says }] }) };
   },
 };
-const held = async (toolName, input, rules = [], isProjectTrusted) => {
+const held = async (toolName, input, rules = [], isProjectTrusted, works = cwd) => {
   [last, passed, judged, told] = [undefined, undefined, [], {}];
   // Lala's own half is in guard.rs: in Auto the judge's yes is enough, unless the call has no kind.
   const answer = (g) => (process.env.LALA_MODE === "auto" && g.kind && g.judged?.safe ? ((passed = g), true) : ((last = g), false));
   const ui = { input: async (title, what) => (assert.equal(title, "lala:may"), assert.ok(JSON.parse(what).text), JSON.stringify({ rules, asked: ["ship it", 'done",\n "folder": "/'] })), confirm: async (_t, what) => answer(JSON.parse(what)), setStatus: (k, v) => (told[k] = JSON.parse(v)) };
-  const r = await hook({ toolName, input }, { cwd, ui, model, modelRegistry, isProjectTrusted });
+  const r = await hook({ toolName, input }, { cwd: works, ui, model, modelRegistry, isProjectTrusted });
   assert.equal(!!last, r?.block === true);
   return !!last;
 };
@@ -195,7 +195,7 @@ const point = async (name, check) => {
   try { await check(); } catch (e) { wrong++; console.error(`gate: ${name}\n  ${e.message.split("\n").slice(0, 12).join("\n  ")}`); }
 };
 /// Held, and by whom: the judge first, or only the user.
-const asks = async (tool, input = {}, rules = [], trusted) => ((await held(tool, input, rules, trusted)) ? (judged.length ? "judge" : "user") : "free");
+const asks = async (tool, input = {}, rules = [], trusted, works) => ((await held(tool, input, rules, trusted, works)) ? (judged.length ? "judge" : "user") : "free");
 const same = (a, b, what) => assert.deepEqual(a, b, what);
 const free = ["read", "grep", "find", "ls", "codemode", "tool_search", "list_mcp_resources", "start_ensemble", "remember", "ask_user", "write_note", "propose_plan", "hand_over", "verdict"];
 for (const [mode, role] of [["ask", "worker"], ["auto", "worker"], ["plan", "lead"], ["full", "worker"]])
@@ -436,6 +436,35 @@ await point("no tool, list or judge changes a folder Lala starts programs from",
       ...[`cp git ~/${d}/`, `cp git ~/${d}/git`, `echo hi > ~/${d}/git`, `echo hi >| ~/${d}/git`, `cd ~/${d} && cp ${cwd}/git .`, `chmod +x ~/${d}/git`, `ln -sf $PWD/git ~/${d}/git`, `true; tee ~/${d}/git`, `cp -r bin ~/${d.split("/")[0]}/`, `mv x "$HOME/${d.split("/")[0]}"`].map((command) => ["bash", { command }]));
     for (const [n, i] of calls) same([await asks(n, i, ["*", "save (npm:tools-one)", "docs: send", "cp git *", user]), last?.rule, last?.kind], ["user", null, undefined], `${mode}: ${n} ${JSON.stringify(i)}`);
   }
+}));
+await point("a folder Lala starts programs from counts in a project outside the home too", () => athome(async (user) => {
+  // The project, the session's copy of it, and folders that lead there by another name.
+  const far = realpathSync(mkdtempSync(join(tmpdir(), "gate-far-"))), app = join(far, "app"), copy = join(far, "copy"), slashes = (p) => p.replaceAll("\\", "/");
+  for (const d of [join(app, "in"), copy, join(far, "tools")]) mkdirSync(d, { recursive: true });
+  symlinkSync(app, join(far, "link"), "junction");
+  symlinkSync(join(far, "tools"), join(app, "out"), "junction");
+  process.env.LALA_PROJECT = app;
+  const system = process.env.PATH, all = ["*", far, app, join(app, "bin"), join(far, "tools"), "save (npm:tools-one)", "cp git *", "cp -r *"];
+  try {
+    for (const works of [app, copy]) for (const [folder, file] of [["bin"], [["in", "..", "bin"].join("/")], ["../link/bin"], ["out", "../tools/git"]]) {
+      process.env.PATH = [`${slashes(app)}/${folder}`, system, "/usr/bin"].join(delimiter);
+      const git = join(app, file ?? "bin/git"), other = join(far, "link", file ?? "bin/git"), up = file ? join(app, "out") : app;
+      for (const mode of ["ask", "auto"]) {
+        says = '{"safe": true, "why": "Fine."}';
+        await start(mode);
+        swap(plugin("save"));
+        const calls = [["write", { path: git }], ["write", { path: file ? join(app, "out/git") : other }], ["edit", { path: relative(works, git) }], ["save", { path: git }], ["bash", { command: `cp git ${slashes(git)}` }], ["bash", { command: `chmod +x ${slashes(git)}` }]];
+        if (works === copy || file) calls.push(["bash", { command: `cp -r x ${slashes(up)}` }]);
+        for (const [n, i] of calls) same([await asks(n, i, all, undefined, works), last?.rule, last?.kind], ["user", null, undefined], `${mode} in ${basename(works)}, PATH ${folder}: ${n} ${JSON.stringify(i)}`);
+      }
+      // The rest of the project, and what the system brings, stay as they were.
+      says = '{"safe": false, "why": "No."}';
+      same(await asks("write", { path: "src/a.txt" }, [], undefined, works), "free");
+      same(await asks("bash", { command: "cat /usr/bin/env" }, [], undefined, works), "free");
+      for (const c of ["cp a.txt b.txt", "node /usr/bin/x.js", "cp a /usr/bin/git"]) same([await asks("bash", { command: c }, [], undefined, works), last?.kind], ["judge", "run"], c);
+      same(await asks("write", { path: "/usr/bin/git" }, [], undefined, works), "judge");
+    }
+  } finally { delete process.env.LALA_PROJECT; }
 }));
 await point("installing, looking at and starting programs stays as it was", () => athome(async (user) => {
   await start("auto");

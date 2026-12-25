@@ -82,13 +82,19 @@ const settings = (trusted: string) => {
 };
 
 // Lala starts pi, git, gh and node from the folders in PATH: search_path() in tools.rs is that list, and Pi gets it whole, with
-// the folders that aren't there yet. An agent that puts a "git" in one of those under the user's home would have Lala start it.
-// Of nvm's versions Lala takes the newest, so a new one counts too.
+// the folders that aren't there yet. An agent that puts a "git" in one of those under the user's home, the folder it works in or
+// the project would have Lala start it. Of nvm's versions Lala takes the newest, so a new one counts too.
 const starting = [...(process.env.PATH ?? "").split(delimiter).filter(isAbsolute), join(homedir(), ".nvm", "versions", "node")];
+const project = process.env.LALA_PROJECT ?? ""; // the user's own folder. An agent mostly works in a copy of it.
+const upwards = (p: string): string[] => (dirname(p) === p ? [] : [dirname(p), ...upwards(dirname(p))]);
 /// `inside`: a path in such a folder. `above`: a folder on the way to one, where a copy can bring the rest along.
 const programs = (cwd: string) => {
-  const home = spots(homedir()), here = spelt(real(cwd)), up = (h: string): string[] => (home.some((r) => h !== r && within(r, h)) ? [h, ...up(dirname(h))] : []);
-  const ways = starting.flatMap(spots).map(up).filter((w) => w.length), folders = [...new Set(ways.map((w) => w[0]))], over = new Set(ways.flatMap((w) => w.slice(1)).filter((h) => !within(h, here)));
+  const here = spelt(real(cwd)), home = spots(homedir()), work = [cwd, project].filter(Boolean).flatMap(spots);
+  const theirs = (h: string) => work.some((r) => within(r, h)) || home.some((r) => h !== r && within(r, h));
+  // A link on the way counts under its own name and under the one it leads to.
+  const ways = starting.map((p) => ({ at: spots(p), over: [...new Set([p, ...spots(p)].flatMap(upwards))].map(spots).filter((s) => s.some(theirs)).flat() }));
+  const counts = (w: (typeof ways)[0]) => w.over.length > 0 || w.at.some(theirs), system = new Set(ways.filter((w) => !counts(w)).flatMap((w) => w.at));
+  const mine = ways.filter(counts), folders = [...new Set(mine.flatMap((w) => w.at))].filter((h) => !system.has(h)), over = new Set(mine.flatMap((w) => w.over).filter((h) => !within(h, here)));
   return { inside: (p: string) => spots(p).some((at) => folders.some((h) => within(h, at))), above: (p: string) => spots(p).some((at) => over.has(at)) };
 };
 // Starting a program that lives there is no change to it, and neither is looking. A copy into a folder above can be one.

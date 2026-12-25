@@ -141,6 +141,30 @@ fn no_agent_puts_a_program_where_lala_looks_for_one() {
     }
 }
 
+#[cfg(unix)] // a link needs admin rights on Windows
+#[test]
+fn a_program_folder_in_the_project_counts_from_the_sessions_copy_too() {
+    let w = world();
+    plugin(&w, "one.ts", &["send_out"], "");
+    let (link, git) = (w.home.with_file_name("link"), w.repo.join("bin/git"));
+    std::os::unix::fs::symlink(&w.repo, &link).unwrap();
+    assert!(!w.repo.starts_with(lala_core::tools::user_home()));
+    let m = w.open();
+    let id = w.run(&m, "case-folder");
+    let q = asked(&m, &id, Kind::End);
+    m.answer(&id, &q.id, true).unwrap();
+    done(&m, &id);
+    assert_eq!(m.place(&m.session(&id).unwrap()).unwrap(), m.own(&id), "the agents work in a copy");
+    drop(m);
+    // Lala is opened again with a folder of the project in its PATH, by another name.
+    let path = std::env::var_os("PATH").unwrap();
+    let path = [link.join("bin")].into_iter().chain(std::env::split_paths(&path));
+    let out = Command::new(env!("CARGO_BIN_EXE_lala")).args(["say", &id, &format!("call {}", json!(["send_out", {"path": git}]))])
+        .env("PATH", std::env::join_paths(path).unwrap()).env("LALA_HOME", &w.home).stdin(Stdio::null()).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("touches the folders Lala starts programs from") && ran(&w).is_empty(), "{said} {out:?}");
+}
+
 #[test]
 fn no_program_is_started_from_the_folder_lala_is_in() {
     let w = world();

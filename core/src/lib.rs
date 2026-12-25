@@ -869,6 +869,7 @@ impl Lala {
             memory: Some(self.dir(&s.id).join("agents")),
             extension: self.home.join("lala.ts"),
             trusted: self.project(&s.project)?.trusted,
+            project: PathBuf::from(self.project(&s.project)?.path),
             mode: s.mode.word(),
             hooks: self.home.join("hooks.json"),
             drafts: self.dir(&s.id).join("evidence"),
