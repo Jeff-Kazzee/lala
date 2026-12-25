@@ -271,7 +271,7 @@ function suggest() {
   list($("#say"), { label: slash ? "Commands" : "Files", wide: 460, up: true, follow: box, items: slash ? commands : mention, words: (slash ?? file)[1] });
 }
 box.addEventListener("input", suggest);
-box.addEventListener("blur", () => setTimeout(unfollow, 150));
+box.addEventListener("blur", () => setTimeout(() => document.activeElement !== box && unfollow(), 150)); // unless the user is already back in it
 /// True when a list above the box used the key.
 export const boxKey = (e) => following() && popKey(e);
 
