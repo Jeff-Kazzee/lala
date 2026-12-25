@@ -23,13 +23,13 @@ const old = "Jeff-Kazzee/" + "mazu", links = spawnSync("grep", ["-rIl", ...[".gi
 assert.equal(links.status, 1, `${old} is still in ${links.stdout}`);
 
 // The recorder has to notice somebody who does call out, or its silence means nothing. Both of these lead nowhere.
-const recorded = (log, ...cmd) => ["strace", ["-f", "-s", "200", "-e", "trace=connect,sendto,sendmmsg,execve,clone,clone3,fork,vfork", "-e", "signal=none", "-o", at(log), ...cmd]];
-execFileSync(...recorded("control.log", "node", "-e", "require('dns').lookup('caught.invalid', () => {}); require('net').connect(9, '192.0.2.1').on('error', () => {}); setTimeout(process.exit, 1500)"));
+const recorded = (log, ...cmd) => ["strace", ["-f", "-s", "200", "-e", "trace=connect,sendto,sendmsg,sendmmsg,execve,clone,clone3,fork,vfork", "-e", "signal=none", "-o", at(log), ...cmd]];
+execFileSync(...recorded("control.log", "node", "-e", "require('dns').lookup('caught.invalid', () => {}); require('net').connect(9, '192.0.2.1').on('error', () => {}); require('dgram').createSocket('udp4').send('x', 9, '192.0.2.2'); setTimeout(process.exit, 1500)"));
 
 // With a key for a real provider Pi would fetch its model list, if Lala ever forgot to start it offline.
 const PI = "/work/.cache/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js";
 const app = spawn(...recorded("lala.log", process.argv[2]), { stdio: "ignore", env: { ...process.env, LALA_PI: PI, OPENROUTER_API_KEY: "none", ANTHROPIC_API_KEY: "none", LALA_HOME: at("lala"), XDG_DATA_HOME: at("data") } });
-const x = (...a) => execFileSync("xdotool", a.map(String));
+const x = (...a) => execFileSync("xdotool", a.map(String), { timeout: 120000 });
 x("search", "--sync", "--onlyvisible", "--name", "^Lala$");
 const session = () => { const s = at("lala/sessions"), id = existsSync(s) && readdirSync(s)[0]; try { return JSON.parse(readFileSync(join(s, id, "session.json"))); } catch { return null; } };
 // The first key ends the opening. On a busy computer the box may not be there yet, so try until a session starts.
@@ -61,13 +61,14 @@ function read(log) {
     if (run && !/ = -1 /.test(l)) programs.add(ran[p] = run[1].split("/").pop() + (/pi-coding-agent/.test(run[2]) ? " (Pi)" : ""));
     const to = l.match(/sin6?_port=htons\((\d+)\).*?(?:inet_addr\("|inet_pton\(AF_INET6, ")([^"]+)/);
     if (to) add(`${to[2]} port ${to[1]}`, p);
+    if (/ sendmsg\(/.test(l)) continue; // the window talks to the screen this way, and that is no question
     // A question to a name server: twelve bytes, then the name with a length before each part.
     for (const [, q] of l.matchAll(/\\1(?:\\0){6}((?:\\[0-7]{1,3}|\\[tnvfr]|[^\\"])+?)\\0/g)) add("looked up " + q.replace(/\\([0-7]{1,3}|[tnvfr])/g, ".").slice(1), p);
   }
-  return { seen, programs: [...programs], out: Object.keys(seen).filter((to) => !/^(127\.|::1 )/.test(to)) };
+  return { seen, programs: [...programs], out: Object.keys(seen).filter((to) => to !== `127.0.0.1 port ${port}`) };
 }
 const control = read("control.log"), { seen, programs, out } = read("lala.log");
-assert.ok(control.out.includes("192.0.2.1 port 9") && control.out.some((o) => /caught.invalid/.test(o)), "the recorder misses things: " + control.out);
+assert.ok(["192.0.2.1 port 9", "192.0.2.2 port 9"].every((o) => control.out.includes(o)) && control.out.some((o) => /caught.invalid/.test(o)), "the recorder misses things: " + control.out);
 console.log("programs started: " + programs.join(", "));
 for (const [to, by] of Object.entries(seen)) console.log(`${to}: ${[...by].join(", ")}`);
 assert.ok(programs.includes("node (Pi)") && programs.includes("WebKitNetworkProcess"), "Pi and the window were both watched");
