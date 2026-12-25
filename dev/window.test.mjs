@@ -136,7 +136,7 @@ await sleep(400);
 assert.equal(await row(), "left chat right");
 assert.deepEqual([await wideness(".left"), await wideness(".right"), await js("return localStorage.getItem('panes')")], [inbox, side, null]);
 await click("#swap");
-await sleep(400);
+await until("the swap", "return document.querySelector('#swap').textContent === 'Swap back'");
 assert.equal(await row(), "left right chat");
 assert.ok(await wideness(".right") > await wideness(".chat"), "swapping gives the files the room");
 await click(".chat .grip");
@@ -461,7 +461,7 @@ for (const w of [1000, 390]) {
   await until("the window to be " + w, `return Math.abs(innerWidth - ${w}) < 4`);
   await sleep(300);
   assert.ok(await js("return document.documentElement.scrollWidth <= innerWidth"), "nothing sticks out at " + w);
-  assert.ok(await js("const l = document.querySelector('#log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 2"), "the chat stays at its end at " + w);
+  await until("the chat to be at its end again at " + w, "const l = document.querySelector('#log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 2");
   await shot(`10-${w}-chat`);
   if (w < 640) for (const p of ["inbox", "files"]) { await click(`.mob [data-go=${p}]`); await shot(`10-${w}-${p}`); }
   await click("#open-setup");
