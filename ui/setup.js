@@ -3,6 +3,7 @@
 import { E } from "./text.js";
 import { $, ago, ask, busy, call, clock, day, did, invoke, list, put, refill, sw, toast } from "./kit.js";
 import { V, act, addProject, inProject, light, look, pick, refreshNow } from "./app.js";
+import { back, changed } from "./panes.js";
 import { at as here, changePi, models, modes, nameOf, pi, readPi } from "./compose.js";
 
 const page = $("#setup"), nav = $("#setup-nav"), main = $("#setup-main");
@@ -142,6 +143,7 @@ const draws = {
     const s = V.settings, mac = navigator.platform.startsWith("Mac"), key = (t) => t.split(" ").map((x) => `<kbd>${E(mac ? x.replace("Ctrl", "⌘").replace("Alt", "⌥") : x)}</kbd>`).join("");
     return head("Look and keys", "") +
       item("Light", "", `<select data-do="light" aria-label="Light" data-k="light">${[["", "Like the computer"], ["day", "Day"], ["night", "Night"]].map(([v, l]) => `<option value="${v}"${v === look() ? " selected" : ""}>${l}</option>`).join("")}</select>`) +
+      item("Panes", "Drag the lines between them to resize. Drag the small handle on top of one to move it, or click it.", changed() ? btn("Put them back", 'data-do="panes"') : "") +
       item("Tell me when something needs me", "A notice from your computer, only while Mazu is in the background.", sw(s.notify, 'data-do="notify"', "Tell me when something needs me")) +
       item("New sessions start with", E(modes[s.mode][1]), `<select data-do="mode" aria-label="New sessions start with" data-k="mode">${["auto", "ask", "plan"].map((m) => `<option value="${m}"${m === s.mode ? " selected" : ""}>${modes[m][0]}</option>`).join("")}</select>`) +
       `<h2>Keys</h2><dl class="keys">${[["Go anywhere", "Ctrl K"], ["New session", "Ctrl N"], ["Pick a model", "Ctrl L"], ["Next thinking level", "Alt T"], ["Next mode", "Alt M"], ["Next or previous session", "Alt ↓ ↑"], ["Files, changes, terminal", "Alt 1 2 3"], ["Terminal", "Ctrl `"], ["Hide the right side", "Ctrl B"], ["Settle", "Ctrl E"], ["Setup", "Ctrl ,"], ["Bigger or smaller", "Ctrl + −"], ["New line", "Shift Enter"]].map(([t, x]) => `<dt>${t}</dt><dd>${key(x)}</dd>`).join("")}</dl>
@@ -308,6 +310,7 @@ const does = {
   "s-delete": async (d) => { if (await act.remove(d.id)) refreshOwn(); },
   "copy-off": async (d) => { if (await ask({ title: "Remove this copy?", text: "The files nobody committed are gone for good. Commits stay on the session's branch.", yes: "Remove", bad: true })) { await did("drop_copy", { id: d.id }); refreshOwn(); } },
   light: (_, el) => light(el.value),
+  panes: () => { back(); draw(); },
   notify: async (_, el) => { await did("set", { mode: V.settings.mode, notify: el.checked }); refreshNow().then(draw); },
   mode: async (_, el) => { await did("set", { mode: el.value, notify: V.settings.notify }); refreshNow().then(draw); },
 };

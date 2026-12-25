@@ -67,9 +67,24 @@ const key = (k, o = {}) => js("(document.activeElement ?? document.body).dispatc
 const clear = () => js("const m = document.querySelector('#m'); m.value = ''; m.dispatchEvent(new Event('input'))");
 const gone = (css) => until(css + " to go away", `return ![...document.querySelectorAll(${JSON.stringify(css)})].some(e => e.getClientRects().length)`);
 const done = (t) => console.log("ok  " + t);
+/// Drag the middle of something by x and y with a real pointer. Give `then` to look while the button is still down.
+const drag = async (css, x, y, then) => {
+  const [a, b] = await js("const r = document.querySelector(arguments[0]).getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]", css);
+  const mouse = async (...l) => { execFileSync("xdotool", l.map(String)); await sleep(60); }, to = (f) => mouse("mousemove", Math.round(a + x * f), Math.round(b + y * f));
+  await to(0);
+  await mouse("mousedown", 1);
+  for (const f of [0.3, 0.7, 1]) await to(f);
+  await until("the drag to start", "return 'drag' in document.documentElement.dataset");
+  await then?.();
+  await mouse("mouseup", 1);
+  await until("the drag to end", "return !('drag' in document.documentElement.dataset)");
+};
+const wideness = (css) => js("return Math.round(document.querySelector(arguments[0]).getBoundingClientRect().width)", css);
+const row = () => js("return [...document.querySelectorAll('.panes>:not(.sep)')].filter(e => e.offsetWidth).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(e => e.className).join(' ')");
 
+const watch = () => js("window.wrong = []; addEventListener('error', e => wrong.push(e.message)); addEventListener('unhandledrejection', e => wrong.push(String(e.reason))); addEventListener('securitypolicyviolation', e => wrong.push('blocked ' + e.blockedURI + ' ' + e.violatedDirective))");
 await open();
-await js("window.wrong = []; addEventListener('error', e => wrong.push(e.message)); addEventListener('unhandledrejection', e => wrong.push(String(e.reason))); addEventListener('securitypolicyviolation', e => wrong.push('blocked ' + e.blockedURI + ' ' + e.violatedDirective))");
+await watch();
 
 await has(".msg", "Answer 129");
 assert.equal(await js("return document.querySelectorAll('.msg').length"), 40);
@@ -79,6 +94,53 @@ assert.equal(await js("return document.fonts.check('500 20px Alegreya') && docum
 await has(".doc table", "Full");
 assert.deepEqual(await js("return [...document.querySelectorAll('.doc [data-url]')].map(e => e.textContent + ' ' + e.dataset.url)"), ["the almanac https://example.com/almanac?a=1&b=\"2\""], "only web links become links");
 await shot("1-session");
+
+// ---- panes that resize and move
+const [inbox, side] = [await wideness(".left"), await wideness(".right")], end = "const l = document.querySelector('#log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 2";
+await drag(".left+.sep", 70, 0);
+assert.equal(await wideness(".left"), inbox + 70);
+await drag(".chat+.sep", -90, 0);
+assert.equal(await wideness(".right"), side + 90);
+await drag(".left+.sep", -300, 0);
+assert.equal(await wideness(".left"), 200, "a pane keeps a size you can read");
+await js("document.querySelector('.left+.sep').focus()");
+await key("ArrowRight");
+assert.equal(await wideness(".left"), 224);
+await js("document.querySelector('.left+.sep').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
+assert.equal(await wideness(".left"), inbox);
+const lake = await js("return document.querySelector('.paint').offsetHeight");
+await drag("#sep-paint", 0, 60);
+assert.equal(await js("return document.querySelector('.paint').offsetHeight"), lake + 60);
+await drag(".left .grip", 1150, 0, () => shot("13-moving"));
+await until("the inbox on the right", "return document.querySelector('.panes').lastElementChild.className === 'left'");
+await sleep(400);
+assert.equal(await row(), "chat right left");
+assert.ok(await js(end), "the chat is still at its end");
+await has("#toast", "The inbox is now on the right.");
+await shot("13-moved");
+await drag(".right .grip", -500, 0, () => key("Escape"));
+await sleep(400);
+assert.equal(await row(), "chat right left", "Escape leaves the pane where it was");
+await wd("POST", `/session/${id}/refresh`, {});
+await watch();
+await has(".msg", "Answer 129");
+assert.equal(await row(), "chat right left", "the layout is remembered");
+assert.equal(await js("return document.querySelector('.paint').offsetHeight"), lake + 60);
+await click(".chat .grip");
+await has(".opt", "Move right");
+await shot("13-grip");
+await press(".opt", "Put the panes back");
+await sleep(400);
+assert.equal(await row(), "left chat right");
+assert.deepEqual([await wideness(".left"), await wideness(".right"), await js("return localStorage.getItem('panes')")], [inbox, side, null]);
+await click("#swap");
+await sleep(400);
+assert.equal(await row(), "left right chat");
+assert.ok(await wideness(".right") > await wideness(".chat"), "swapping gives the files the room");
+await click("#swap");
+await sleep(400);
+assert.equal(await row(), "left chat right");
+done("panes resize, move, come back, and are remembered");
 for (const n of [80, 120, 130]) { await js("document.querySelector('#log').scrollTop = 0"); await until("older messages", `return document.querySelectorAll('.msg').length === ${n}`); }
 assert.equal(await js("return window.hacked ?? document.querySelectorAll('.msg img').length"), 0);
 done("a long chat opens at the end, loads older messages, and shows markup as text");

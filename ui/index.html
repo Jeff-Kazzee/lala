@@ -20,8 +20,10 @@
     <button class="link" id="mode">Night</button>
   </div>
 </div>
+<div class="sep flat" id="sep-paint" role="separator" aria-orientation="horizontal" aria-label="Height of the painting" tabindex="0"></div>
 <div class="panes" data-pane="chat">
   <nav class="left" aria-label="Inbox and projects">
+    <button class="grip" data-move="left" aria-label="Move the inbox" title="Drag to move" aria-haspopup="menu"></button>
     <div class="tabs" role="tablist" aria-label="Lists">
       <button role="tab" id="t-inbox" aria-controls="p-inbox" aria-selected="true">Inbox</button>
       <button role="tab" id="t-issue" aria-controls="p-issue" aria-selected="false" tabindex="-1">Issues</button>
@@ -39,7 +41,9 @@
     </div>
     <div class="foot"><button class="link" data-new="">New session</button></div>
   </nav>
+  <div class="sep" role="separator" aria-orientation="vertical" tabindex="0"></div>
   <main class="chat">
+    <button class="grip" data-move="chat" aria-label="Move the chat" title="Drag to move" aria-haspopup="menu"></button>
     <header>
       <div><h1 id="title"></h1><p id="line"></p></div>
       <button class="link" id="stop" hidden>Stop</button>
@@ -64,7 +68,9 @@
     </form>
     <p class="box" id="box"></p>
   </main>
+  <div class="sep" role="separator" aria-orientation="vertical" tabindex="0"></div>
   <aside class="right" aria-label="Files, changes and terminal">
+    <button class="grip" data-move="right" aria-label="Move the files" title="Drag to move" aria-haspopup="menu"></button>
     <header>
       <div class="tabs" role="tablist" aria-label="Right side">
         <button role="tab" id="r-files" data-side="files" aria-selected="true">Files</button>
@@ -76,6 +82,7 @@
     </header>
     <div class="hunt"><input class="find" id="hunt-file" type="search" placeholder="Find a file" aria-label="Find a file"></div>
     <div class="list" id="files"></div>
+    <div class="sep flat" id="sep-list" role="separator" aria-orientation="horizontal" aria-label="Height of the file list" tabindex="0"></div>
     <div class="scroll" id="body" tabindex="0"></div>
     <div class="term" id="term" hidden>
       <div id="term-screen" aria-hidden="true"></div>

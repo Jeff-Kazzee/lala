@@ -30,7 +30,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .btn:disabled{opacity:.5;cursor:default;filter:none}
 
 /* the painting */
-.paint{position:relative;flex:none;height:max(136px,12.5vw);overflow:hidden}
+.paint{position:relative;flex:none;height:var(--paint,max(136px,12.5vw));overflow:hidden}
 .paint>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 .paint:after{content:"";position:absolute;inset:auto 0 0;height:14px;background:linear-gradient(transparent,var(--ground));pointer-events:none}
 .bar{position:absolute;inset:0;z-index:2;padding:14px 22px;display:flex;gap:22px;align-items:flex-start;pointer-events:none}
@@ -55,9 +55,25 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .boat.home .tag{opacity:0}
 .boat.needs .tag{fill:var(--call)}
 
-/* three panes */
-.panes{flex:1;min-height:0;display:grid;grid-template-columns:292px minmax(0,1fr) clamp(330px,30vw,460px)}
-.panes>*{min-height:0;min-width:0;display:flex;flex-direction:column}
+/* three panes; panes.js sets their order and widths */
+.panes{flex:1;min-height:0;display:grid;grid-template-columns:292px 1px minmax(0,1fr) 1px clamp(330px,30vw,460px)}
+.panes>*{min-height:0;min-width:0;display:flex;flex-direction:column;position:relative}
+.panes[data-drop]:before{content:"";position:fixed;left:var(--drop);top:var(--top);bottom:0;width:4px;translate:-50% 0;border-radius:2px;background:var(--jade);z-index:4}
+.panes>[data-up]{z-index:3;background:var(--ground);box-shadow:0 8px 34px #0005;opacity:.94;pointer-events:none}
+.sep{background:var(--line);z-index:2;cursor:col-resize;touch-action:none;user-select:none;-webkit-user-select:none}
+.sep:after{content:"";position:absolute;inset:0 -5px}
+.sep.flat{position:relative;flex:none;height:1px;background:none;cursor:row-resize}
+.sep.flat:after{inset:-5px 0}
+.sep:before{content:"";position:absolute;inset:0 -1px;border-radius:2px;background:var(--jade);opacity:0;transition:opacity .15s}
+.sep.flat:before{inset:-1px 0}
+.sep:hover:before,.sep:focus-visible:before,.sep:active:before{opacity:1}
+.sep:focus-visible{outline:0}
+#files[hidden]+.sep{display:none}
+.grip{position:absolute;top:0;left:50%;translate:-50% 0;width:64px;height:13px;z-index:2;cursor:grab;touch-action:none}
+.grip:before{content:"";position:absolute;left:18px;right:18px;top:4px;height:3px;border-radius:2px;background:var(--line);transition:background .15s}
+.grip:hover:before,.grip:focus-visible:before,.grip[aria-expanded=true]:before{background:var(--soft)}
+:root[data-drag] *{user-select:none!important;-webkit-user-select:none!important}
+:root[data-drag=move] *{cursor:grabbing!important}:root[data-drag=col] *{cursor:col-resize!important}:root[data-drag=row] *{cursor:row-resize!important}
 .scroll{overflow-y:auto;min-height:0;flex:1;scrollbar-width:thin;scrollbar-color:var(--line) transparent;overscroll-behavior:contain}
 
 /* left: inbox, issues, pull requests, usage */
@@ -102,7 +118,7 @@ button.row:hover{background:var(--panel)}
 }
 
 /* middle: the chat */
-.chat{padding:0 max(34px,calc((100% - 760px)/2)) 20px;border-inline:1px solid var(--line);position:relative}
+.chat{padding:0 max(34px,calc((100% - 760px)/2)) 20px}
 .chat header{display:flex;gap:18px;align-items:baseline;padding:10px 0 9px;flex:none}
 .chat header div{flex:1;min-width:0}
 .chat h1{font-size:27px;line-height:1.15}
@@ -197,7 +213,7 @@ button.row:hover{background:var(--panel)}
 .s-b{font-weight:700}.s-d{opacity:.65}.s-i{font-style:italic}.s-u{text-decoration:underline}.s-v{background:var(--text);color:var(--field)}
 .f0{color:var(--soft)}.f1,.f9{color:var(--call)}.f2,.f10{color:var(--jade)}.f3,.f11{color:var(--t3)}.f4,.f12{color:var(--t4)}.f5,.f13{color:var(--t5)}.f6,.f14{color:var(--t6)}.f7,.f15{color:var(--text)}.f8{color:var(--soft)}
 .b0,.b8{background:var(--line)}.b1,.b9{background:var(--call);color:var(--on-call)}.b2,.b10{background:var(--jade);color:var(--field)}.b3,.b11{background:var(--t3);color:var(--field)}.b4,.b12{background:var(--t4);color:var(--field)}.b5,.b13{background:var(--t5);color:var(--field)}.b6,.b14{background:var(--t6);color:var(--field)}.b7,.b15{background:var(--panel)}
-.list{padding:0 12px 10px;flex:0 1 auto;max-height:38%;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.list{padding:0 12px 10px;flex:0 1 auto;max-height:var(--list,38%);overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .list h2{padding-top:8px}
 .list .row{min-height:30px;padding-block:3px}
 .list .row span{direction:rtl;unicode-bidi:plaintext}
@@ -319,26 +335,22 @@ select{appearance:none;font:inherit;color:inherit;background:var(--field) url("d
 .toast .link{text-decoration-color:currentColor}
 .mob,.link.mid{display:none}
 
-/* Swap: the file takes the wide middle and the chat moves to the side. */
+/* The files have the wide middle, so the chat is at the side. */
 @media(min-width:1080px){
-  .panes[data-swap]{grid-template-columns:292px minmax(0,1fr) clamp(330px,30vw,460px)}
-  .panes[data-swap] .chat{order:3;padding-inline:22px;border-right:0}
-  .panes[data-swap] .log{margin-inline:-22px;padding-inline:22px}
-  .panes[data-swap] .msg.me{max-width:88%}
-  .panes[data-nofiles]{grid-template-columns:292px minmax(0,1fr)}
+  .panes[data-big=right] .chat{padding-inline:22px}
+  .panes[data-big=right] .log{margin-inline:-22px;padding-inline:22px}
+  .panes[data-big=right] .msg.me{max-width:88%}
   .panes[data-nofiles] .right{display:none}
-  .panes[data-nofiles] .chat{border-right:0}
 }
 @media(max-width:1079px){
   .toast{inset:76px 16px auto auto} /* over the lake, where it hides nothing you need */
   .west,.wide{display:none}
   .link.mid{display:inline}
-  .panes{grid-template-columns:262px minmax(0,1fr)}
+  .panes{grid-template-columns:262px 1px minmax(0,1fr)}.grip{display:none}
   .tabs{padding-inline:16px;gap:8px}.tabs button{font-size:15px}
   .left .scroll{padding-inline:6px}.left .foot{padding-inline:16px}
-  .chat{padding-inline:20px;border-right:0}.log{margin-inline:-20px;padding-inline:20px}
+  .chat{padding-inline:20px}.log{margin-inline:-20px;padding-inline:20px}
   .panes:not([data-pane=files]) .right,.panes[data-pane=files] .chat{display:none}
-  .right{border-left:1px solid var(--line)}
   .msg{font-size:17.5px}.msg.me{max-width:86%}
   .bar{padding-inline:16px}.tag{font-size:calc(40px/var(--k))}
   .right header,.hunt{padding-inline:20px}.sheet,.term{margin-inline:20px}.work{padding-inline:20px}
@@ -348,16 +360,15 @@ select{appearance:none;font:inherit;color:inherit;background:var(--field) url("d
   .paint{height:124px}.paint .mid,.tag,#sum span{display:none}
   .wm{font-size:26px}
   .panes{grid-template-columns:minmax(0,1fr)}
-  .panes>*{display:none}
+  .panes>*,.sep{display:none}
   .panes[data-pane=inbox] .left,.panes[data-pane=chat] .chat,.panes[data-pane=files] .right{display:flex}
-  .right{border:0}
   .mob{display:grid;grid-template-columns:repeat(3,1fr);flex:none;border-top:1px solid var(--line)}
   .mob button{min-height:50px;text-align:center;color:var(--soft)}
   .mob [aria-pressed=true]{color:var(--text);font-weight:700;box-shadow:inset 0 3px 0 var(--text)}
   .link.nomob{display:none}
   .row{min-height:44px;align-items:center}.list .row{min-height:40px}.btn{min-height:44px}
   .boat{transform:translate(var(--x),var(--y)) scale(calc(var(--k)*.76))}
-  .chat{padding-bottom:12px;border:0}
+  .chat{padding-bottom:12px}
   .tabs{gap:14px;justify-content:flex-start}.tabs button{min-height:44px;font-size:17px}
   .now-btn{bottom:150px}
   .panes[hidden]{display:none!important}

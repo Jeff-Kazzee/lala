@@ -50,6 +50,8 @@ Everything Mazu keeps is plain files in `~/Mazu`. Set `MAZU_HOME` to use another
 
 Type `/` for commands and skills, `@` for files, and `!` to run a command yourself. `Ctrl+K` goes anywhere and `Ctrl+L` picks a model. Setup, Look and keys has the rest.
 
+Drag the lines between the panes, or the edge under the painting, to resize them. Drag the small handle on top of a pane to move it, or click the handle. Double-click a line to put it back. Mazu remembers the layout.
+
 The same thing in a terminal: `mazu new <folder> "<what you want>"`. Run `mazu` to see the rest.
 
 ## Work on it

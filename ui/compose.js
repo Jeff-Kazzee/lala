@@ -3,6 +3,7 @@ import { E } from "./text.js";
 import { $, ask, big, call, did, follow, following, list, menu, popKey, put, refill, toast, unfollow } from "./kit.js";
 import { V, act, cur, inProject, pick, project, refreshNow, session, side, start } from "./app.js";
 import { openSetup } from "./setup.js";
+import { back, changed, swap, swapped, wide } from "./panes.js";
 
 const box = $("#m");
 
@@ -279,6 +280,8 @@ export function centre() {
     ...own().map((c) => ({ label: c.about, hint: "/" + c.name, group: "Do", run: c.run })),
     { label: "Usage of your plans and API keys", group: "Do", run: () => $("#t-usage").click() },
     { label: "Day or night", group: "Do", run: () => $("#mode").click() },
+    ...(wide() ? [{ label: swapped() ? "Put the chat back in the middle" : "Swap the chat and the files", group: "Do", run: swap }] : []),
+    ...(changed() ? [{ label: "Put the panes back in their usual places", group: "Do", run: back }] : []),
   ];
   list($("#centre-at"), {
     label: "Go to", search: "Go to a session, a file or a command", wide: 560,

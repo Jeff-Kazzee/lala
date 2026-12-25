@@ -5,10 +5,10 @@ import { $, $$, ago, ask, big, call, calm, clock, copy, day, dayIn, did, invoke,
 import { bar, boxKey, centre, cycleMode, cycleThinking, givePics, pi, pickMode, pickModel, plus, readPi, runOwn, starting, takePics, thumbs, tidy } from "./compose.js";
 import { closeSetup, deskEvent, isOpen, openSetup, redraw } from "./setup.js";
 import { openTerm, termEvent, termGone } from "./term.js";
+import { lay, swap, swapped, wide } from "./panes.js";
 
 const root = document.documentElement;
 const panes = $(".panes"), log = $("#log"), box = $("#m");
-const wide = () => innerWidth >= 1080;
 const lamp = '<svg viewBox="0 0 18 28" aria-hidden="true"><path d="M9 0v4" stroke="var(--call)" stroke-width="1.5"/><path d="M5 5C-1 9-1 17 5 21H13C19 17 19 9 13 5Z" fill="var(--verm)"/><path d="M5 3.5h8v2H5zM5 20.5h8v2H5z" fill="var(--gold)"/><path d="M9 23v5" stroke="var(--verm)" stroke-width="1.5"/></svg>';
 const dots = '<svg viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></g></svg>';
 
@@ -434,6 +434,7 @@ async function openUsage(fresh = false) {
 
 function go(pane) {
   panes.dataset.pane = pane;
+  lay();
   for (const b of $$(".mob button")) b.setAttribute("aria-pressed", b.dataset.go === pane);
   if (pane === "chat") log.scrollTop = log.scrollHeight;
 }
@@ -442,7 +443,8 @@ function see() {
 }
 function label() {
   $("#show").textContent = wide() && !("nofiles" in panes.dataset) ? "Hide files" : "Files";
-  $("#swap").textContent = "swap" in panes.dataset ? "Swap back" : "Swap with chat";
+  $("#swap").textContent = swapped() ? "Swap back" : "Swap with chat";
+  lay();
   box.placeholder = innerWidth < 640 ? "Tell Mazu what you want" : "Tell Mazu what you want. Type / for commands, @ for files";
 }
 
@@ -596,10 +598,7 @@ const buttons = {
   undo: undoIt,
   now: () => log.scrollTo({ top: log.scrollHeight, behavior: "smooth" }),
   show: () => { if (wide()) { panes.toggleAttribute("data-nofiles"); label(); } else go("files"); },
-  swap: () => {
-    const f = () => { panes.toggleAttribute("data-swap"); label(); log.scrollTop = log.scrollHeight; };
-    if (document.startViewTransition && !matchMedia("(prefers-reduced-motion:reduce)").matches) document.startViewTransition(f); else f();
-  },
+  swap,
   mode: () => { light(root.dataset.mode === "night" ? "day" : "night"); redraw(); },
 };
 const dark = matchMedia("(prefers-color-scheme:dark)");
@@ -717,6 +716,7 @@ for (const [l, f] of [[tabs, tab], [rtabs, (b) => side(b.dataset.side)]]) {
 $("#scene").innerHTML = scene;
 light(look());
 addEventListener("resize", label);
+addEventListener("panes", label);
 label();
 try {
   V = await invoke("view");
