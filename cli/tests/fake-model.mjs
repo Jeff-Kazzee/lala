@@ -10,8 +10,8 @@ const plan = (m, tools, ask) => {
   const key = all.match(/case-[\w-]+/)?.[0] ?? "case";
   const said = text(m[last] ?? {});
   if (text(m[0]).startsWith("You guard a person's computer")) {
-    const call = all.split("\n\nThe call, with ").at(-1), words = all.split("\n\nThe folder: ")[0];
-    const safe = !/git push|wandered/.test(call) || words.includes("you may push");
+    const words = all.split("\n\nThe folder: ")[0], call = all.slice(words.length);
+    const safe = !/git push|wandered|connected service/.test(call) || words.includes("you may push");
     return words.includes("mumble") ? "I think it is fine." : JSON.stringify({ safe, why: safe ? "You asked for this." : "You didn't ask for this." });
   }
   if (!tools.length) return "A summary of what was said.";
