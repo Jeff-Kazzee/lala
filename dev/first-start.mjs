@@ -1,0 +1,189 @@
+// A stranger's first minute on Windows, and what the app connects to there. The first-start workflow runs this on a
+// machine it may take apart: it hides Git and Node, installs Lala and Pi like a person would, and removes Lala again.
+// node dev/first-start.mjs <installer> <folder for pictures>
+import { spawn, execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, renameSync } from "node:fs";
+import { join, resolve } from "node:path";
+import assert from "node:assert/strict";
+
+const [setup, shots] = process.argv.slice(2).map((p) => resolve(p)), sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
+const { USERPROFILE: home, LOCALAPPDATA: local, ProgramFiles: programs, SystemRoot: win } = process.env;
+const exe = join(local, "Lala", "lala-app.exe"), app = "lala-app.exe", ps = join(win, "System32/WindowsPowerShell/v1.0/powershell.exe");
+const shell = (line) => execFileSync(ps, ["-NoProfile", "-Command", line], { maxBuffer: 1e9 }).toString();
+const json = (p, v) => { mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, JSON.stringify(v)); };
+mkdirSync(shots, { recursive: true });
+
+// What Windows itself has, and nothing a developer added.
+const bare = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(path$|lala_|pi_|node|npm)/i.test(k)));
+bare.Path = [join(win, "System32"), win, join(win, "System32/Wbem"), join(win, "System32/WindowsPowerShell/v1.0")].join(";");
+
+// ---- the window, over the debugging port of WebView2. It is opened by a policy, because WebView2 doesn't listen to
+// environment variables in a program that runs as administrator, as everything does on GitHub's machines.
+const flags = (program, args) => execFileSync("reg", ["add", "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", program, "/d", args, "/f"]);
+flags(app, "--remote-debugging-port=9222");
+let lala, page, n = 0;
+async function open(env) {
+  lala = spawn(exe, { env, stdio: "ignore" });
+  for (let i = 0; ; i++) {
+    try {
+      const all = await (await fetch("http://127.0.0.1:9222/json")).json();
+      page = new WebSocket(all.find((t) => t.type === "page").webSocketDebuggerUrl);
+      await new Promise((r, no) => { page.onopen = r; page.onerror = no; });
+      return;
+    } catch (e) { if (i > 90) { desktop("no-window"); throw e; } await sleep(1); }
+  }
+}
+/// The whole screen, for when there is no page to ask.
+const desktop = (name) => console.log(shell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $i.Save('${join(shots, name + ".png")}'); Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'lala|webview' } | ForEach-Object { $_.CommandLine }`));
+const close = async () => { page.close(); try { execFileSync("taskkill", ["/IM", app]); } catch { /* gone already */ } await sleep(4); try { execFileSync("taskkill", ["/T", "/F", "/PID", String(lala.pid)], { stdio: "ignore" }); } catch { /* it closed by itself */ } await sleep(2); };
+const cdp = (method, params = {}) => new Promise((r, no) => {
+  const id = ++n, on = ({ data }) => { const v = JSON.parse(data); if (v.id !== id) return; page.removeEventListener("message", on); v.error ? no(new Error(v.error.message)) : r(v.result); };
+  page.addEventListener("message", on);
+  page.send(JSON.stringify({ id, method, params }));
+});
+const js = async (expression) => { const r = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; };
+const shot = async (name) => { await sleep(1); writeFileSync(join(shots, name + ".png"), Buffer.from((await cdp("Page.captureScreenshot")).data, "base64")); console.log("     picture " + name); };
+const until = async (what, expression, seconds = 60) => {
+  for (const t = Date.now(); Date.now() - t < seconds * 1000; await sleep(0.3)) { const v = await js(expression); if (v) return v; }
+  await shot("failed");
+  throw new Error(`Waited too long for ${what}. The page says: ${await js("document.body.innerText")}`);
+};
+const press = (css) => js(`document.querySelector(${JSON.stringify(css)}).click()`);
+const say = async (text) => { await js("document.querySelector('#m').focus()"); await cdp("Input.insertText", { text }); for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined }); };
+const skip = async () => { await sleep(3); await js("dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))"); await until("the opening to end", "!document.querySelector('#wedding')"); };
+const done = (t) => console.log("ok   " + t);
+
+// ---- who connects to where, per process, from Windows' own event log
+const etl = join(process.env.RUNNER_TEMP, "net.etl");
+function record() {
+  writeFileSync(etl + ".txt", ["Microsoft-Windows-Kernel-Network", "Microsoft-Windows-DNS-Client", "Microsoft-Windows-Kernel-Process"].map((p) => `"${p}" ${p.endsWith("Process") ? "0x10" : "0xffffffffffffffff"} 0xff`).join("\r\n"));
+  execFileSync("logman", ["create", "trace", "lala", "-pf", etl + ".txt", "-o", etl, "-ets", "-bs", "1024", "-nb", "64", "256"]);
+}
+/// Every connection and lookup of the processes `roots` started: {root: {"program > where": times}}.
+function recorded(roots) {
+  execFileSync("logman", ["stop", "lala", "-ets"]);
+  const rows = JSON.parse(shell(`$all = Get-WinEvent -Path '${etl}' -Oldest | Where-Object { "$($_.ProviderName) $($_.Id)" -match '(Process 1|Network (12|28|42|58)|Client 3006)$' } | ForEach-Object { $x = [xml]$_.ToXml(); $h = @{ id = $_.Id; by = $_.ProcessId }; foreach ($d in $x.Event.EventData.Data) { $h[$d.Name] = $d.'#text' }; $h }; ConvertTo-Json -Compress -Depth 3 @($all)`));
+  const up = {}, name = {}, out = Object.fromEntries(roots.map((r) => [r, {}]));
+  for (const r of rows.filter((r) => r.id === 1)) { up[+r.ProcessID] = +r.ParentProcessID; name[+r.ProcessID] = r.ImageName.split("\\").pop(); }
+  const root = (p, i = 0) => (roots.includes(p) ? p : up[p] && i < 20 ? root(up[p], i + 1) : null);
+  const v6 = (a) => (+a === 1 || /^0*1$/.test(a) ? "::1" : a), flip = (p) => ((+p & 255) << 8) | (+p >> 8), ip = (a) => (/^\d+$/.test(a) ? [0, 8, 16, 24].map((s) => (+a >>> s) & 255).join(".") : a);
+  for (const r of rows.filter((r) => r.id !== 1)) {
+    const p = +(r.id === 3006 ? r.by : r.PID), k = root(p);
+    if (!k) continue;
+    const what = `${name[p] ?? "?"} > ${r.id === 3006 ? "looked up " + r.QueryName : `${r.id === 28 || r.id === 58 ? v6(r.daddr) : ip(r.daddr)} port ${flip(r.dport)}${r.id > 40 ? " udp" : ""}`}`;
+    out[k][what] = (out[k][what] ?? 0) + 1;
+  }
+  console.log(`     ${rows.length} events, ${Object.keys(name).length} processes started`);
+  return out;
+}
+const here = /> (127\.|::1 )/;
+
+// ---- the first start, on a computer that has Git and Node but not Pi
+for (const p of [join(home, ".pi"), join(home, "Lala"), join(home, "Mazu")]) assert.ok(!existsSync(p), `${p} is here already, so this computer is not a stranger's`);
+execFileSync(setup, ["/S"]);
+assert.ok(existsSync(exe), "the installer puts Lala in the user's own folder, without asking for admin rights");
+await open(process.env);
+// GitHub's machines ask for less motion, so the opening has to be asked for.
+await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+await cdp("Page.reload");
+await sleep(3);
+await shot("1-start");
+await skip();
+await shot("2-after-the-opening");
+await close();
+done("it installs and opens");
+
+// ---- and on one that has none of them
+const hidden = ["Git", "nodejs", "GitHub CLI"].map((d) => join(programs, d)).filter(existsSync);
+for (const d of hidden) renameSync(d, d + ".hidden");
+// This machine has the bash of Windows' own Linux too. Pi's installer would take that and not bring Git.
+const bash = join(win, "System32/bash.exe");
+if (existsSync(bash)) { execFileSync("takeown", ["/F", bash, "/A"]); execFileSync("icacls", [bash, "/grant", "*S-1-5-32-544:F"]); renameSync(bash, bash + ".hidden"); hidden.push(bash); }
+const project = join(home, "Tide Clock");
+mkdirSync(project);
+writeFileSync(join(project, "README.md"), "# Tide Clock\n");
+json(join(home, "Lala/projects.json"), [{ id: "clock", name: "Tide Clock", path: project }]);
+await open(bare);
+await skip();
+await shot("3-nothing-installed");
+const card = await js("document.querySelector('.fresh .ask').innerText");
+console.log(card);
+const line = await js("document.querySelector('.fresh .ask pre').textContent");
+await say("Make hello.txt case-early");
+await sleep(5);
+await shot("4-a-message-without-pi");
+await press("#b-model");
+await shot("5-models-without-pi");
+await press("#b-model");
+await js("document.querySelector('#m').focus()");
+
+// Do what the card says, while Lala stays open. It is typed into a terminal without anything installed, and Return is
+// the answer to whatever Pi's installer asks.
+const term = (cmd, more = {}) => js(`window.__TAURI__.core.invoke("term_${cmd}", ${JSON.stringify({ id: "clock", ...more })})`);
+await term("open", { rows: 50, cols: 140 });
+await sleep(5);
+// A new terminal gets its PATH from Windows, and this machine's is full of tools.
+await term("write", { text: `$env:Path = '${bare.Path}'; (Get-Command bash.exe, git.exe, node.exe -ErrorAction SilentlyContinue).Source\r` });
+await sleep(3);
+await term("write", { text: line + "\r" });
+let text = "";
+for (let i = 0; !/installed successfully[^]*\nPS [^\n]*>\s*$/.test(text); i++) {
+  if (i > 60) throw new Error("Pi's installer never finished:\n" + text);
+  await sleep(6);
+  const now = (await term("view", { back: 0 })).lines.map((l) => l.map((r) => r[0]).join("")).join("\n").trimEnd();
+  if (now === text) await term("write", { text: "\r" }); // it is waiting for an answer
+  text = now;
+}
+console.log(text);
+await js("document.querySelector('#new, .left .foot .link')?.click()");
+await press("#again");
+await sleep(10);
+await shot("6-look-again");
+assert.equal(await js("[...document.querySelectorAll('.fresh .ask h3')].map((e) => e.textContent).join()"), "A model is missing", "Lala finds Pi, and the Git it brings, without a restart");
+await press("#sign-in");
+await until("Setup", "document.querySelector('#setup-main h1')?.textContent === 'Models and accounts' && document.querySelector('#login')");
+await shot("6-setup");
+await press("#setup-done");
+await say("Make hello.txt case-signed-out");
+await sleep(12);
+await shot("7-no-model-yet");
+await close();
+done("Pi's own installer is all it takes");
+
+// ---- a first session with the pretend model, five quiet minutes, and everything it connects to on the way
+const model = spawn(process.execPath, ["cli/tests/fake-model.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
+const port = String(await new Promise((r) => model.stdout.once("data", r))).trim(), pi = join(home, ".pi/agent");
+json(join(pi, "models.json"), { providers: { fake: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "none", api: "openai-completions", models: [{ id: "fake-1", name: "Fake One" }] } } });
+const kept = existsSync(join(pi, "settings.json")) ? JSON.parse(readFileSync(join(pi, "settings.json"), "utf8")) : {};
+json(join(pi, "settings.json"), { ...kept, defaultProvider: "fake", defaultModel: "fake-1" });
+record();
+await open(bare);
+await skip();
+await press(".left .foot .link");
+await until("the model", "document.querySelector('#b-model').textContent.includes('Fake One')");
+await say("Make hello.txt case-first");
+await until("the question at the end", "[...document.querySelectorAll('#tail .ask h3')].length > 0", 180);
+await shot("8-first-session");
+assert.ok(existsSync(join(project, "hello.txt")) || (await js("document.body.innerText")).includes("hello.txt"));
+await press("#tail .ask .go");
+await until("the lead to report", "document.querySelector('#old').innerText.includes('All done.')", 90);
+await shot("9-accepted");
+await sleep(60 * (process.env.IDLE ?? 5));
+const pid = lala.pid;
+await close();
+model.kill();
+const seen = recorded([pid])[pid];
+for (const [what, times] of Object.entries(seen)) console.log(`     ${what}, ${times} times`);
+assert.ok(Object.keys(seen).some((k) => k.startsWith("node.exe > 127.0.0.1")), "the recorder saw Pi talk to the pretend model");
+const out = Object.keys(seen).filter((k) => !here.test(k));
+assert.deepEqual(out, [], "nothing leaves this computer");
+done("a first session works, and nothing left this computer");
+
+// ---- taking it off again
+execFileSync(join(local, "Lala/uninstall.exe"), ["/S"]);
+for (let i = 0; existsSync(exe) && i < 30; i++) await sleep(1);
+assert.ok(!existsSync(exe), "Lala is gone");
+for (const p of [join(home, "Lala/projects.json"), join(home, "Lala/sessions"), join(pi, "settings.json"), join(project, "README.md")]) assert.ok(existsSync(p), `${p} stays`);
+for (const d of hidden) renameSync(d + ".hidden", d);
+done("uninstalling leaves your sessions, Pi and your project alone");
+process.exit(0);
