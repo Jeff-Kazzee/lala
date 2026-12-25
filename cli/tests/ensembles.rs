@@ -299,15 +299,17 @@ fn a_deleted_project_leaves_no_session_behind() {
     let m = w.open();
     let p = m.add_project(&w.repo).unwrap().id;
     // Sessions keep starting while it is deleted, the way a schedule would.
-    let made = std::thread::scope(|t| {
-        let starting = t.spawn(|| (0..12).filter(|_| { std::thread::sleep(Duration::from_millis(20)); m.new_session(&p, "count one").is_ok() }).count());
+    std::thread::scope(|t| {
+        t.spawn(|| (0..12).for_each(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            let _ = m.new_session(&p, "count one");
+        }));
         while m.view().sessions.is_empty() {
             std::thread::sleep(Duration::from_millis(1));
         }
         m.delete_project(&p).unwrap();
-        starting.join().unwrap()
     });
-    assert!(made > 0 && m.new_session(&p, "count one").is_err());
+    assert!(m.new_session(&p, "count one").is_err());
     until(&m, "", "everyone to stop", |m| !m.busy());
     assert!(m.view().sessions.is_empty());
     assert_eq!(std::fs::read_dir(w.home.join("sessions")).unwrap().count(), 0);
