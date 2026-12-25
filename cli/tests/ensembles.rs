@@ -73,6 +73,19 @@ fn refused_work_is_not_saved_by_an_ensemble_that_only_reads() {
 }
 
 #[test]
+fn one_failed_check_is_a_fail_whatever_the_checker_says() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "one bad check case-one-bad");
+    let q = asked(&m, &id, Kind::End);
+    let first = note(&m, &id, "evidence/round-1.md");
+    assert!(first.contains("Not passed. 1 of 2 checks passed.") && first.contains("The check \"the spelling\" failed: it says helo"), "{} {first}", q.why);
+    assert!(note(&m, &id, "evidence/round-2.md").contains("Passed. 1 of 1"));
+    let told: String = std::fs::read_dir(m.dir(&id).join("agents")).unwrap().map(|f| f.unwrap().path()).filter(|f| f.to_string_lossy().ends_with("-worker.jsonl")).map(|f| std::fs::read_to_string(f).unwrap()).collect();
+    assert!(told.contains("the spelling"), "the worker has to know what to fix: {told}");
+}
+
+#[test]
 fn a_loop_that_never_passes_stops_and_asks() {
     let w = world();
     let m = w.open();

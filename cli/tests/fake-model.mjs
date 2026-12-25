@@ -50,6 +50,7 @@ const plan = (m, tools, ask) => {
   if (all.includes("silent")) return "Looks fine to me.";
   if (all.includes("meddle") && step === 0) return ["bash", { command: "echo sneaky >> hello.txt" }];
   const n = (seen[key] = (seen[key] ?? 0) + (step === 0 || all.includes("meddle") ? 1 : 0));
+  if (all.includes("one bad check") && n === 1) return ["verdict", { pass: true, checks: [{ name: "hello.txt", ok: true, saw: "read it" }, { name: "the spelling", ok: false, saw: "it says helo" }], findings: "" }];
   const ok = !(all.includes("always fail") || (all.includes("fail once") && n === 1));
   return ["verdict", { pass: ok, checks: [{ name: "hello.txt", ok, saw: "read it" }], findings: ok ? "" : "Say hello again." }];
 };

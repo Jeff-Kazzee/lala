@@ -237,7 +237,7 @@ export default function (pi: any) {
   }
   if (role === "checker") {
     tool("verdict", "Give your verdict. Call this once, at the end.", Type.Object({
-      pass: Type.Boolean({ description: "true only if every check that matters passed" }),
+      pass: Type.Boolean({ description: "true only if every check passed. One failed check fails the work, so list only what matters" }),
       checks: Type.Array(Type.Object({
         name: Type.String({ description: "What was checked" }),
         ok: Type.Boolean(),

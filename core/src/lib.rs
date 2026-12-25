@@ -1095,8 +1095,12 @@ impl Lala {
             let touched = before.is_some_and(|b| b != files::fingerprint(&place));
             let checks = v["checks"].as_array().cloned().unwrap_or_default();
             let good = checks.iter().filter(|c| c["ok"] == true).count();
-            let pass = v["pass"] == true && !checks.is_empty() && !touched;
+            let pass = v["pass"] == true && !checks.is_empty() && good == checks.len() && !touched;
             let mut findings = v["findings"].as_str().unwrap_or_default().trim().to_string();
+            for c in checks.iter().filter(|c| c["ok"] != true) {
+                findings += &format!("\n\nThe check \"{}\" failed: {}", c["name"].as_str().unwrap_or_default(), c["saw"].as_str().unwrap_or_default());
+            }
+            findings = findings.trim().to_string();
             if touched {
                 findings = format!("{} changed the project while checking it, so this check can't be trusted. Look at the changes and undo any that don't belong.\n\n{findings}", e.checker.name);
             }
