@@ -15,5 +15,5 @@ Only the newest version gets fixes.
 
 - There is no sandbox. Agents run as you and can read what you can.
 - The judge is a model and can be wrong, and a script can hide what it does.
-- In YOLO nothing asks.
+- In YOLO agents need no permission for any step.
 - A plugin you add to Pi can do anything you can. Lala asks about the tools it gives to agents, not about what its own code does.

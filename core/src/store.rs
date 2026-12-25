@@ -48,7 +48,7 @@ pub enum Mode {
     Auto,
     /// Nobody changes anything. The lead writes a plan first.
     Plan,
-    /// Nothing waits.
+    /// Agents need no permission for any step.
     Full,
 }
 
