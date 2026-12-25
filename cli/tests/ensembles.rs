@@ -58,12 +58,18 @@ fn refused_work_is_not_saved_by_an_ensemble_that_only_reads() {
     assert!(m.chat(&id, None).1.iter().any(|c| c.text == "Research finished in 1 round. The session's own copy has changes that are not saved."));
     let told: String = std::fs::read_dir(m.dir(&id).join("agents")).unwrap().map(|f| f.unwrap().path()).filter(|f| f.to_string_lossy().ends_with("_lead.jsonl")).map(|f| std::fs::read_to_string(f).unwrap()).collect();
     assert!(told.contains("changes that are not saved") && !told.contains("accepted"), "{told}");
-    // A yes later saves it as always.
-    m.send_ensemble(&id, "build", "Again. case-refused-again", &[]).unwrap();
-    let q = asked(&m, &id, Kind::End);
-    m.answer(&id, &q.id, true).unwrap();
-    until(&m, &id, "everyone to rest", |m| !m.busy());
-    assert_eq!((phase(&m, &id), git(&["log", "--name-only", "--format=", "main..HEAD"]).as_str(), git(&["status", "--porcelain"]).as_str()), (Phase::Done, "hello.txt", ""));
+    // A yes later always saves it, also when the worker has only `bash` to write with.
+    let research = m.home.join("ensembles/research.toml");
+    std::fs::write(&research, std::fs::read_to_string(&research).unwrap().replace("ask_at_end = false", "ask_at_end = true")).unwrap();
+    for kind in ["research", "build"] {
+        std::fs::write(m.own(&id).join(kind), "by bash").unwrap();
+        m.send_ensemble(&id, kind, &format!("Again. case-yes-{kind}"), &[]).unwrap();
+        let q = asked(&m, &id, Kind::End);
+        m.answer(&id, &q.id, true).unwrap();
+        until(&m, &id, "everyone to rest", |m| !m.busy());
+        assert_eq!((phase(&m, &id), git(&["status", "--porcelain"]).as_str()), (Phase::Done, ""), "{kind}");
+    }
+    assert!(git(&["log", "--name-only", "--format=", "main..HEAD"]).contains("hello.txt"));
 }
 
 #[test]

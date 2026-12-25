@@ -1197,8 +1197,8 @@ impl Lala {
         let own = self.own(id);
         let mut line = format!("{} finished in {} {}.", e.name, r.round, if r.round == 1 { "round" } else { "rounds" });
         let loose = own.is_dir() && !tools::git(&own, &["status", "--porcelain"])?.is_empty();
-        // What lies there is not the work of one that only reads. The user may have said no to it.
-        if loose && !e.worker.tools.iter().any(|t| t == "edit" || t == "write") {
+        // Nobody was asked, and one without these tools didn't write what lies there. The user may have said no to it.
+        if loose && !e.ask_at_end && !e.worker.tools.iter().any(|t| t == "edit" || t == "write") {
             line += " The session's own copy has changes that are not saved.";
         } else if loose {
             let title: String = s.title.chars().take(68).collect();
