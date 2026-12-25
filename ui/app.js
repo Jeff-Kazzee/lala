@@ -154,7 +154,7 @@ function fleet() {
       const slot = slots.findIndex((_, i) => ![...boats.values()].some((o) => o.slot === i));
       if (slot < 0) continue; // the lake is full; the inbox still lists everyone
       const el = document.createElementNS("http://www.w3.org/2000/svg", "g");
-      el.innerHTML = boat + `<text class="tag" x="4" y="50" text-anchor="middle">${E(a.name)}</text>`;
+      el.innerHTML = boat + `<text class="tag" x="4" y="50" text-anchor="middle">${E(a.name)}</text>`; // the role is in the label and beside the steps
       el.setAttribute("tabindex", "0");
       el.setAttribute("role", "button");
       el.dataset.s = a.session;
@@ -167,7 +167,7 @@ function fleet() {
       boats.set(key, (b = { el, slot }));
     }
     b.el.classList.toggle("needs", a.state === "needs");
-    b.el.setAttribute("aria-label", `${a.name}, on ${session(a.session)?.title ?? "a session"}${a.state === "needs" ? ", needs you" : ""}`);
+    b.el.setAttribute("aria-label", `${a.name}${a.name === a.role ? "" : `, ${a.role}`}, on ${session(a.session)?.title ?? "a session"}${a.state === "needs" ? ", needs you" : ""}`);
   }
   for (const [key, { el }] of boats) {
     if (here.has(key)) continue;
@@ -219,7 +219,7 @@ function tail() {
   const busy = crew.find((a) => a.state === "working"), lead = V.agents.find((a) => a.session === cur && a.name === "Mazu");
   let html = text ? `<div class="msg"><b>Mazu</b><div class="md">${md(text, notes())}</div></div>` : "";
   if (e && crew.length) {
-    html += `<section class="ens"><header><h3>${E(e.name)}</h3><span>${E(e.line)}</span></header><ol class="loop">${e.steps.map((t, i) => `<li class="${i < e.at ? "was" : i === e.at ? "now" : ""}"${i === e.at ? ' aria-current="step"' : ""}>${E(t)}</li>`).join("")}</ol><span>${busy ? `${E(busy.name)} is ${E(doing(busy.doing))}` : s.asks.length ? "Waiting for you" : ""}</span></section>`;
+    html += `<section class="ens"><header><h3>${E(e.name)}</h3><span>${E(e.line)}</span></header><ol class="loop">${e.steps.map((t, i) => `<li class="${i < e.at ? "was" : i === e.at ? "now" : ""}"${i === e.at ? ' aria-current="step"' : ""}>${E(t)}${crew[i] && crew[i].name !== crew[i].role ? `<small>${E(crew[i].name)}</small>` : ""}</li>`).join("")}</ol><span>${busy ? `${E(busy.name)} is ${E(doing(busy.doing))}` : s.asks.length ? "Waiting for you" : ""}</span></section>`;
   }
   for (const l of s.lines) html += `<p class="aside plug-line">${E(l)}</p>`;
   for (const a of s.asks) {

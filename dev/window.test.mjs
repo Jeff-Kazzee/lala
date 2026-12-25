@@ -53,7 +53,7 @@ const open = async () => {
 };
 const js = (script, ...args) => wd("POST", `/session/${id}/execute/sync`, { script, args }).catch((e) => { throw new Error(`${e.message} in: ${script}`); });
 const until = async (what, script, ...args) => {
-  for (const t = Date.now(); Date.now() - t < 60000; await sleep(80)) { const v = await js("return (() => {" + script + "})()", ...args); if (v) return v; }
+  for (const t = Date.now(); Date.now() - t < 60000; await sleep(80)) { const v = await js("return (function () {" + script + "}).apply(null, arguments)", ...args); if (v) return v; }
   await shot("failed");
   throw new Error(`Waited too long for ${what}. See .cache/shots/failed.png. Errors on the page: ${JSON.stringify(await js("return window.wrong ?? []"))}`);
 };
@@ -62,7 +62,7 @@ const click = async (css) => wd("POST", `/session/${id}/element/${await find(css
 const type = async (css, text) => wd("POST", `/session/${id}/element/${await find(css)}/value`, { text });
 const has = (css, words) => until(`"${words}" in ${css}`, `return [...document.querySelectorAll(arguments_css)].some(e => e.getClientRects().length && e.textContent.includes(arguments_words))`.replace("arguments_css", JSON.stringify(css)).replace("arguments_words", JSON.stringify(words)));
 const shot = async (name) => { await sleep(250); writeFileSync(`${shots}/${name}.png`, Buffer.from(await wd("GET", `/session/${id}/screenshot`), "base64")); };
-const press = (css, words) => js("[...document.querySelectorAll(arguments[0])].find(e => e.getClientRects().length && e.textContent.includes(arguments[1])).click()", css, words);
+const press = (css, words) => until(`"${words}" to press in ${css}`, "const e = [...document.querySelectorAll(arguments[0])].find(e => e.getClientRects().length && e.textContent.includes(arguments[1])); e?.click(); return !!e", css, words);
 const pickIn = (css, value) => js("const s = document.querySelector(arguments[0]); s.value = arguments[1]; s.dispatchEvent(new Event('change', { bubbles: true }))", css, value);
 const key = (k, o = {}) => js("(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: arguments[0], code: arguments[1].code, ctrlKey: !!arguments[1].ctrl, altKey: !!arguments[1].alt, bubbles: true, cancelable: true }))", k, o);
 const clear = () => js("const m = document.querySelector('#m'); m.value = ''; m.dispatchEvent(new Event('input'))");
@@ -210,7 +210,8 @@ await clear();
 done("the model picker, commands, skills and files are Pi's and the project's own");
 
 await type("#m", "Make hello.txt. It should fail once. slow case-ui\uE007");
-await has(".ens", "Builder is running sleep 47");
+await has(".ens", "Petrel is running sleep 47");
+assert.deepEqual(await js("return [[...document.querySelectorAll('.loop li')].map(e => e.textContent), [...document.querySelectorAll('.boat .tag')].map(e => e.textContent).sort()]"), [["BuildPetrel", "CheckTern", "You decide"], ["Petrel", "Tern"]]);
 await until("two boats at sea", "return document.querySelectorAll('.boat:not(.home)').length === 2");
 await sleep(3400);
 await shot("3-working");
@@ -339,6 +340,12 @@ await has("#setup-main .note", "Nothing yet.");
 assert.deepEqual(JSON.parse(readFileSync(at("mazu/allowed.json"))), []);
 await press("#setup-nav .row", "Ensembles");
 await has("#setup-main .crew", "Builder works with the session's model");
+await pickIn("[data-do=names]", "*");
+await type("#fld-v", "kinds of tea\uE007");
+await until("the theme to be kept", "return document.querySelector('[data-do=names]').selectedOptions[0].textContent === 'kinds of tea'");
+assert.equal(kept().names, "kinds of tea");
+await pickIn("[data-do=names]", "sea birds");
+await until("the usual theme", "return document.querySelector('[data-do=names]').value === 'sea birds'");
 await click("#mem-build-1");
 await press(".opt", "Fake Two");
 await has("#setup-main .crew", "checks with Fake Two");

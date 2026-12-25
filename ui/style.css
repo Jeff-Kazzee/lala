@@ -147,6 +147,7 @@ button.row:hover{background:var(--panel)}
 .ens span{color:var(--soft);font-size:16px;overflow-wrap:anywhere}
 .loop{list-style:none;display:flex;gap:6px;padding:0;margin:6px 0 7px}
 .loop li{flex:1;font-size:16px;color:var(--soft);border-top:3px solid var(--line);padding-top:4px}
+.loop small{display:block;font-size:15px;font-weight:400;color:var(--soft);overflow-wrap:anywhere}
 .loop .was,.loop .now{border-color:var(--jade)}
 .loop .now{color:var(--text);font-weight:700;position:relative}
 .loop .now:after{content:"";position:absolute;right:-1px;top:-7px;width:11px;height:11px;border-radius:50%;background:var(--jade)}

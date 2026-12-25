@@ -129,6 +129,7 @@ const draws = {
       `<div class="act"><button class="btn quiet" data-do="allow">Allow a command</button></div><p class="note">Mazu's and Pi's own settings always ask, whatever is on this list. YOLO is the one mode where they don't.</p>`;
   },
   ensembles: () => head("Ensembles", "A worker, a checker and their limits. The checker starts fresh each round, and only a pass ends the loop.") +
+    item("Names", "Mazu names the members after a theme you like, and is told to keep it friendly. Ask for other names in the chat at any time.", `<select data-do="names" aria-label="What the names are about" data-k="names">${[...themes, ...(themes.some(([v]) => v === V.settings.names) ? [] : [[V.settings.names, V.settings.names]]), ["*", "Your own theme"]].map(([v, l]) => `<option value="${E(v)}"${v === V.settings.names ? " selected" : ""}>${E(l)}</option>`).join("")}</select>`) +
     (own?.ensembles.map((e) => e.problem ? item(e.id, `<span class="bad">${E(e.problem)}</span>`, btn("Edit", `data-do="edit" data-kind="ensemble" data-id="${E(e.id)}"`)) : item(e.name, E(e.about), btn("Edit", `data-do="edit" data-kind="ensemble" data-id="${E(e.id)}"`),
       `<p class="crew">${[["", e.worker, "works"], ["1", e.checker, "checks"]].map(([c, m, does]) => `<span>${E(m.name)} ${does} with <button class="link" id="mem-${E(e.id)}-${c || 0}" data-do="member" data-id="${E(e.id)}" data-checker="${c}" data-k="mem-${E(e.id)}-${c || 0}">${m.model ? E(nameOf(m.model) + (m.thinking ? `, ${m.thinking}` : "")) : "the session's model"}</button></span>`).join("")}</p><small>Up to ${e.rounds} rounds, ${e.minutes} minutes and ${(e.tokens / 1e6).toFixed(1).replace(".0", "")}M tokens. ${e.asks ? "Asks you at the end." : "Finishes by itself."}</small>`)).join("") ?? "") +
     `<div class="act"><button class="btn quiet" data-do="new" data-kind="ensemble">Make an ensemble</button></div>`,
@@ -235,6 +236,7 @@ async function move(el, step) {
   draw();
 }
 
+const themes = [["sea birds", "Sea birds"], ["stars and constellations", "Stars"], ["sailors and explorers of long ago", "Old sailors"], ["rivers", "Rivers"], ["", "No names, just roles"]];
 /// Save one of Mazu's own settings.
 const keepSet = async (x) => { await did("set", { settings: { ...V.settings, ...x } }); await refreshNow(); draw(); };
 
@@ -330,6 +332,12 @@ const does = {
     const mode = el.value;
     el.value = V.settings.mode;
     if (mode !== "full" || (await sure("new sessions"))) keepSet({ mode });
+  },
+  names: async (_, el) => {
+    let names = el.value;
+    el.value = V.settings.names;
+    if (names === "*") names = (await ask({ title: "What should the names be about?", yes: "Use it", fields: [{ name: "v", label: "Theme", place: "kinds of tea", need: true, hint: "One line, up to 60 letters. A model picks the names, so tell Mazu if one is off." }] }))?.v;
+    if (names !== undefined) keepSet({ names });
   },
   judge: (_, el) => models(el, { p: where, on: V.settings.judge, first: V.settings.judge ? [{ label: "The session's model", run: () => keepSet({ judge: null }) }] : [], done: (judge) => keepSet({ judge }) }),
   allow: async () => {
