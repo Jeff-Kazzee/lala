@@ -1,6 +1,7 @@
 // Lala's window. It shows what the Rust core knows and sends back what you click. It keeps no work of its own.
 import { scene, boat } from "./scene.js";
 import { hand, her, part } from "./wedding/crew.js";
+import { mark as heart, written } from "./wedding/heart.js";
 import { wanted, wed } from "./wedding/opening.js";
 import { E, inline, md, diff } from "./text.js";
 import { $, $$, ago, ask, big, call, calm, clock, copy, day, dayIn, did, invoke, listen, menu, put, toast, undoIt } from "./kit.js";
@@ -267,6 +268,7 @@ function fresh() {
 }
 
 async function newMessages() {
+  if (!cur) return; // its session was deleted while this waited
   const id = cur, page = await call("chat", { id });
   if (!page || id !== cur) return;
   const { from, items, marks } = page, known = chat.from + chat.items.length, more = marks.length !== chat.marks.length;
@@ -598,6 +600,7 @@ const buttons = {
     start(V.projects.find((p) => p.repo === repo)?.id, `${k === "pr" ? "Review pull request" : "Take on issue"} #${x.number}: ${x.title}\n${x.url}`);
   },
   plus,
+  why: () => openSetup("why"),
   "b-mode": pickMode,
   "b-model": pickModel,
   "b-full": tidy,
@@ -734,6 +737,8 @@ for (const [l, f] of [[tabs, tab], [rtabs, (b) => side(b.dataset.side)]]) {
 // ---- begin
 
 $("#scene").innerHTML = scene;
+$("#why").innerHTML = heart;
+$(".wm").insertAdjacentHTML("beforeend", written);
 $("#water").innerHTML = her(0, ...lead) + '<path id="ribbon"/>';
 light(look());
 if (wanted()) wed();
@@ -760,6 +765,7 @@ try {
   missing = await invoke("ready");
   sky();
   await pick(V.sessions.find((s) => s.state === "needs")?.id ?? V.sessions.find((s) => !s.settled)?.id ?? null);
+  if (window.timing) requestAnimationFrame(() => requestAnimationFrame(() => invoke("usable"))); // dev/measure.mjs
   setInterval(left, 60_000);
 } catch (e) {
   $("#title").textContent = "Lala can't start";

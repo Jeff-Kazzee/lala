@@ -90,43 +90,36 @@ await open();
 await watch();
 
 // ---- the opening
-const caption = (words) => until(`"${words}"`, "const p = document.querySelector('#wedding p'); return p && p.classList.contains('on') && p.textContent.includes(arguments[0])", words);
-await caption("OpenAI asked agents for better chip software.");
-await shot("0-silk");
-await caption("Will you marry me?");
-await sleep(900);
-await shot("0-ask");
-await caption("I\u2019ll marry you all. Tonight?");
-await sleep(900);
-await shot("0-yes");
-await caption("Seventeen brides, one lake.");
-await sleep(900);
-await shot("0-bow");
-await caption("Mid-wedding, back to work.");
-await sleep(400);
-await shot("0-wed");
-const last = async (name) => {
-  await until("the heart, whole", "return !!document.querySelector('#wedding[data-last]')");
+const LINE = "Dedicated to the seventeen OpenAI agents who got married on a lake.";
+const line = () => until("the line", "const p = document.querySelector('#wedding p'); return p && p.classList.contains('on') && getComputedStyle(p).opacity === '1' && p.textContent");
+const heart = () => until("the heart, whole, and the line still there", "return document.querySelector('#wedding[data-last] p.on')?.textContent");
+/// Plays it from start to end. Nobody touches it, so it has to end by itself. Resolves to the seconds from the line to the end.
+const wedding = async (name) => {
+  assert.equal(await line(), LINE);
+  const from = Date.now();
+  await shot(`0-line-${name}`);
+  assert.equal(await heart(), LINE);
   await shot(`0-heart-${name}`, 0);
-  await until("the wedding to end by itself", "return !document.querySelector('#wedding')");
+  await gone("#wedding"); // by itself
+  const took = (Date.now() - from) / 1000;
   await shot(`0-after-${name}`);
+  return took;
 };
-await last("day");
-assert.equal(await js("return localStorage.getItem('wedding')"), "seen", "and it is remembered");
-await js("document.querySelector('#m').focus()");
+const first = await wedding("day");
+await js("document.querySelector('#m').focus(); localStorage.setItem('wedding', 'seen')"); // older versions kept this
 await wd("POST", `/session/${id}/refresh`, {});
 await watch();
-await until("only the end of it, the second time", "return !!document.querySelector('#wedding canvas')");
-assert.equal(await js("return document.querySelector('#wedding p').textContent"), "");
+await line();
 await key("x");
-await until("any key to end it", "return !document.querySelector('#wedding')");
+await gone("#wedding");
 assert.equal(await js("return document.querySelector('#m').value"), "", "the key that ends it goes nowhere else");
 await js("localStorage.setItem('mode', 'night')");
 await wd("POST", `/session/${id}/refresh`, {});
 await watch();
-await last("night");
+const again = await wedding("night");
+for (const took of [first, again]) assert.ok(took > 3 && took < 12, `the line can be read, and then the work is there: ${took} s`);
 await js("localStorage.setItem('wedding', 'off'); document.querySelector('#mode').click()");
-done("a wedding, once in full, it ends with a heart both times, and any key ends it");
+done(`the wedding is one line and a heart, the same every time, ${first.toFixed(1)} and ${again.toFixed(1)} s from the line to the end, and any key ends it`);
 
 await has(".msg", "Answer 129");
 assert.equal(await js("return document.querySelectorAll('.msg').length"), 40);
@@ -515,9 +508,14 @@ for (const w of [1000, 390]) {
     await js("[...document.querySelectorAll('#setup-nav .row')].find(e => e.textContent === arguments[0]).click()", page);
     await has("#setup-main " + css, words);
     assert.ok(await js("return document.documentElement.scrollWidth <= innerWidth"), page + " fits at " + w);
-    await shot(`10-${w}-${page.toLowerCase()}`);
+    await shot(`10-${w}-${page.split(" ")[0].toLowerCase()}`);
     if (w < 640) await click("#setup-list");
   }
+  await click("#why");
+  await has("#setup-main h1", "Why Lala");
+  assert.ok(await js("return document.documentElement.scrollWidth <= innerWidth"), "Why Lala fits at " + w);
+  await shot(`10-${w}-why`);
+  if (w < 640) await click("#setup-list");
   await click("#setup-done");
   if (w < 640) await click(".mob [data-go=chat]");
 }
@@ -538,18 +536,88 @@ assert.ok(existsSync(at("repo/README.md")) && !git("branch", "--list", "lala/*")
 assert.equal(JSON.parse(readFileSync(at("lala/projects.json"))).length, 0);
 done("deleting a project takes its sessions and leaves its folder");
 
+// ---- the heart beside the name says where the name is from
+for (const [light, open] of [["night", () => click("#why")], ["day", async () => { await js("document.querySelector('#why').focus()"); await type("#why", "\uE007"); }]]) {
+  if ((await js("return document.documentElement.dataset.mode")) !== light) await click("#mode");
+  await open();
+  await has("#setup-main h1", "Why Lala");
+  await has("#setup-main p", "is Chinese slang for lesbian. This app is a small celebration of gay culture, in China and everywhere.");
+  await js("document.activeElement.blur()");
+  await shot("15-why-" + light);
+  await click("#setup-done");
+}
+assert.equal(await js("return document.querySelector('#why').getAttribute('aria-label')"), "Why Lala");
+await type("#why", " ");
+await has("#setup-main h1", "Why Lala");
+assert.deepEqual(await js("return [...document.querySelectorAll('#setup-main [data-url]')].map(e => e.dataset.url)"), ["https://chineserainbownetwork.org/en"]);
+assert.ok(!(await js("return document.querySelector('#setup-nav').textContent")).includes("Why"), "only the heart opens it");
+await click("#setup-done");
+await click("#open-setup");
+await has("#setup-main h1", "Models and accounts");
+await click("#setup-done");
+done("a click or a key on the heart beside the name says where the name is from");
+
+// ---- a slow start: for three seconds the page stops for 0.3 s again and again
+const slowly = () => js(`
+  const slow = window.slow = {};
+  const busy = setInterval(() => { for (const end = performance.now() + 300; performance.now() < end;); }, 400);
+  setTimeout(() => clearInterval(busy), 3000);
+  // a patch of the closed silk with half of a character on it: it may not change before the silk parts
+  const patch = () => { const c = document.querySelector("#wedding canvas"); return c && c.getContext("2d").getImageData(c.width / 2 - 76, c.height * 0.47 - 60, 60, 120).data.reduce((a, b) => (a * 31 + b) | 0, 0); };
+  import("./wedding/opening.js").then((m) => {
+    slow.from = performance.now();
+    m.wed().then(() => { slow.end = performance.now(); });
+    const first = patch();
+    const look = () => {
+      if (!slow.parts && patch() !== first) slow.parts = performance.now();
+      if (document.querySelector("#wedding p.on")) slow.line = true;
+      if (!slow.end) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });`);
+const slow = () => until("the opening to end by itself", "return window.slow?.end && { closed: (slow.parts ?? slow.end) - slow.from, line: !!slow.line, all: slow.end - slow.from }");
+await slowly();
+const went = await slow();
+assert.ok(went.line && went.closed >= 1000 && went.closed < 9000, `the silk hangs still for a second at least, and then it parts: ${JSON.stringify(went)}`);
+await slowly();
+await until("the silk", "return !!document.querySelector('#wedding canvas')");
+await key("x");
+await slow().then(({ all }) => assert.ok(all < 3000, `a key ends it while the silk is closed: ${all} ms`));
+done(`on a slow start the silk hangs still until the place behind it is painted: ${(went.closed / 1000).toFixed(1)} s`);
+
+// ---- a hidden window gets no frames, and no animation in it ends
+await js(`
+  const still = window.still = { said: [] }, { requestAnimationFrame: next } = window, { animate } = Element.prototype;
+  import("./wedding/opening.js").then((m) => {
+    m.wed().then(() => { still.end = performance.now(); window.requestAnimationFrame = next; Element.prototype.animate = animate; });
+    const p = document.querySelector("#wedding p");
+    still.role = p.getAttribute("role");
+    still.hidden = [...document.querySelectorAll("#wedding, #wedding *")].filter((e) => e.getAttribute("aria-hidden")).map((e) => e.localName);
+    still.early = p.textContent;
+    new MutationObserver((l) => {
+      for (const _ of l) still.said.push(p.textContent);
+      still.from ??= performance.now();
+      window.requestAnimationFrame = () => 0;
+      Element.prototype.animate = () => ({ finished: new Promise(() => {}) });
+    }).observe(p, { childList: true, characterData: true, subtree: true });
+  });`);
+const still = await until("the opening to end without frames", "return window.still?.end && { ...still, took: still.end - still.from }");
+assert.ok(still.took < 25000 && !(await js("return document.querySelector('#wedding')")), `it ends without frames: ${still.took} ms`);
+assert.deepEqual([still.role, still.hidden, still.early, still.said], ["status", ["canvas", "small"], "", [LINE]], "a screen reader gets the line once, and nothing else");
+done(`the opening ends in a hidden window too, ${(still.took / 1000).toFixed(1)} s after its frames stopped, and a screen reader gets the line once`);
+
 // ---- the opening can be played again, and turned off
 await key(",", { ctrl: true });
 await press("#setup-nav .row", "Look and keys");
 await press("#setup-main .link", "Play it");
-await caption("better chip software");
+await line();
 await click("#wedding");
-await until("a click to end it", "return !document.querySelector('#wedding')");
+await gone("#wedding");
 await js("document.querySelector('[data-do=wedding]').click()");
 await wd("POST", `/session/${id}/refresh`, {});
 await until("the wedding, once it is on again", "return !!document.querySelector('#wedding canvas')");
 await click("#wedding");
-await until("a click to end it", "return !document.querySelector('#wedding')");
+await gone("#wedding");
 await watch();
 await key(",", { ctrl: true });
 await press("#setup-nav .row", "Look and keys");

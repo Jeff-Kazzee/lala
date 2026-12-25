@@ -356,9 +356,22 @@ fn open_link(app: AppHandle, url: String) -> Res<()> {
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// dev/measure.mjs sets LALA_TIMING to a file. Then the opening is skipped, and the time at which the window can be used
+/// is written there.
+#[tauri::command]
+fn usable() {
+    if let (Some(to), Ok(now)) = (std::env::var_os("LALA_TIMING"), std::time::UNIX_EPOCH.elapsed()) {
+        let _ = std::fs::write(to, now.as_millis().to_string());
+    }
+}
+
 fn main() {
     let core = Lala::open(&default_home());
-    let app = tauri::Builder::default()
+    let mut app = tauri::Builder::default();
+    if std::env::var_os("LALA_TIMING").is_some() {
+        app = app.append_invoke_initialization_script("window.timing = true;");
+    }
+    let app = app
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -368,7 +381,7 @@ fn main() {
             rename, pin, fork, only_here, delete_session, compact, export, settle, stop, search, list_files, find_files, read_file,
             save_file, changes, git, github, usage, look, change, desk_answer, desk_stop, add_mcp, remove_mcp, try_mcp, sign_in_mcp,
             find_plugins, text, save_text, delete_text, own, choose_member, save_schedule, delete_schedule, drop_copy, term_open,
-            term_view, term_write, term_size, term_close, open_link
+            term_view, term_write, term_size, term_close, open_link, usable
         ])
         .setup(|app| {
             if let Ok(m) = &app.state::<Core>().0 {

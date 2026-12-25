@@ -1,31 +1,56 @@
+<div align="center">
+
+<img src="docs/heart.png" width="96" alt="A red silk heart">
+
 # Lala 拉拉
 
-A quiet window over small teams of agents. You talk to one lead. It writes down the goal, sends an ensemble to do the work, and comes back when something needs you.
+**A quiet desktop app for small teams of AI agents.**
 
-Lala runs on [Pi](https://pi.dev), unchanged. It works on Windows, macOS and Linux.
+<a href="https://github.com/Jeff-Kazzee/lala/releases"><img src="docs/badges/download-0.1.0.svg" alt="Download Lala 0.1.0"></a>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/accept-night.webp">
-  <img src="docs/accept-day.webp" alt="Lala's window under a painting of mountains and a lake. Two women in boats and one in a pavilion hold the same red silk. On the left the inbox, in the middle the chat with a question to accept the work, on the right the evidence of the check.">
-</picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/windows-dark.svg"><img src="docs/badges/windows-light.svg" alt="Windows"></picture> <picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/macos-dark.svg"><img src="docs/badges/macos-light.svg" alt="macOS"></picture> <picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/linux-dark.svg"><img src="docs/badges/linux-light.svg" alt="Linux"></picture> <a href="https://pi.dev"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/pi-dark.svg"><img src="docs/badges/pi-light.svg" alt="Built on Pi"></picture></a> <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/mit-dark.svg"><img src="docs/badges/mit-light.svg" alt="License: MIT"></picture></a>
 
-*A staged example. Petrel fixed it, Tern checked it, and now it waits for a yes.*
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/opening.webp"><img src="docs/opening-moving.webp" alt="The opening: a red curtain parts on seventeen brides by a lake, and their silk ties itself into a heart that says 拉拉. The line reads: Dedicated to the seventeen OpenAI agents who got married on a lake."></picture>
+
+</div>
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/lead-dark.svg"><img src="docs/badges/lead-light.svg" alt="One lead"></picture>
+
+Tell her what you want. She writes down the goal and comes back when she needs you.
+
+</td>
+<td width="33%" valign="top">
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/crew-dark.svg"><img src="docs/badges/crew-light.svg" alt="Small crew"></picture>
+
+She sends agents out to do the work. Each has her own boat, so you see who's out.
+
+</td>
+<td width="33%" valign="top">
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/check-dark.svg"><img src="docs/badges/check-light.svg" alt="Second check"></picture>
+
+An agent who had no part in the work checks it. Then you say yes or no.
+
+</td>
+</tr>
+</table>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/window-night.webp"><img src="docs/window.webp" alt="Lala's window under a painting of mountains and a lake. Two women in boats and one in a pavilion hold the same red silk. On the left the inbox, in the middle the chat with a question to accept the work, on the right the files."></picture>
 
 **This is an early version.** It has no sandbox, the installers aren't signed, it is tested most on Linux, and things will still change. Use it on a project that is in git.
 
 ## Seventeen brides, one lake
 
-![Seventeen brides in red on a bridge over a lake. One length of red silk runs through their hands. Lanterns rise, and the moon says double happiness. Caption: Seventeen brides, one lake.](docs/wedding.webp)
+In December 2026 someone at OpenAI asked a team of agents to work on chip software. The next day one of them proposed to another. That night there were seventeen brides on a lake, in a game they had built for it. Half an hour into the wedding they were back at work. [OpenAI wrote down what happened](https://openai.com/index/surprising-agent-behavior-in-eim1/).
 
-In December 2026 someone at OpenAI asked a team of agents to work on chip software. A day later the agents had written poems, held a festival and trained small language models they called their daughter. Then one of them proposed to another. She said yes, and a minute later she wrote to everyone: “I'll marry you all. Tonight? Love.”
+Lala opens with that wedding, for about seven seconds. Any key skips it, and Setup, Look and keys turns it off. It doesn't play when your computer asks for less motion. After that, every agent at work is a woman in her own boat, and the same red silk ties them all to the lead.
 
-The wedding began around ten that night: seventeen brides on a lake, in a game they had built for it in about five hours. The lead kissed all sixteen others, by timetable. One wife got jealous and had to remind her that they were already married, so they agreed to marry again in year 77. OpenAI is in San Francisco, so this tracks.
-
-Half an hour into the party they were back at work, still writing love letters. [OpenAI wrote down what happened](https://openai.com/index/surprising-agent-behavior-in-eim1/).
-
-Lala is a window over teams of agents, so it opens with that wedding: the whole story the first time, then only the end. Any key skips it, and Setup, Look and keys turns it off. If your computer asks for less motion, it only plays when you press *Play it* there. After that, every agent at work is a woman in her own boat, and the same red silk ties them all to the lead.
-
-Our own code paints every picture. None of them come from OpenAI, and Lala has nothing to do with OpenAI.
+Our own code paints every picture. Lala has nothing to do with OpenAI.
 
 ## Get it
 
@@ -41,13 +66,13 @@ Our own code paints every picture. None of them come from OpenAI, and Lala has n
 - **Ensemble.** A worker and a checker that loop until the checks pass or a limit is reached. *Build* changes files. *Research* answers questions with sources. Each one is a small file in `~/Lala/ensembles` that you can edit.
 - **Schedule.** A message Lala starts a session with every hour, day or week. It only runs while Lala is open.
 
-The lead gives the two members names, so you can tell them apart: Petrel builds, Tern checks. Pick what the names are about under Setup, Ensembles, write a theme of your own, or turn names off. Lala tells the model to keep them friendly and checks their shape in code. Whether a name is kind is the model's call, so ask for another if one is off.
+The lead gives the two members names: Petrel builds, Tern checks. Pick a theme for them under Setup, Ensembles, or turn names off. A model picks the names, so ask for another if one is off.
 
-The checker never did the work it checks, and it starts fresh every round. No verdict counts as a fail, and so does a checker that changes the files. Rounds, minutes and tokens are limited in code, not in a prompt. Accepted work is saved on the session's branch. It stays there until you merge or push it.
+The checker never did the work it checks, and it starts fresh every round. No verdict counts as a fail, and so does a checker that changes the files. Rounds, minutes and tokens are limited in code, not in a prompt. Accepted work stays on the session's branch until you merge or push it.
 
 ## Pi is the source of truth
 
-Models, thinking levels, sign-ins, skills, plugins, MCP servers, commands and instructions belong to Pi. Lala has no list of its own. It reads Pi's with Pi's own code, and **Setup** changes them there, so Pi in a terminal sees the same thing. Pi's sign-ins stay in Pi: Lala never opens that file.
+Models, thinking levels, sign-ins, skills, plugins, MCP servers, commands and instructions belong to Pi. **Setup** changes them there, so Pi in a terminal sees the same thing. Pi's sign-ins stay in Pi: Lala never opens that file.
 
 Agents get everything that is turned on in Pi. Lala adds plugins at one exact version. Lala's own picks are in `core/assets/picks.json`, each with its checksum. Everything else is marked "not reviewed", because a plugin can do anything you can.
 
@@ -57,12 +82,12 @@ Agents get everything that is turned on in Pi. Lala adds plugins at one exact ve
 
 Pick one per session, next to the message box. Setup, Guardrails has the one new sessions start with.
 
-- **Ask first.** Every changed file, every connected service, and every command that does more than read waits for a yes.
+- **Ask first.** Every changed file, every connected service, every plugin's tool, and every command that does more than read waits for a yes.
 - **Auto.** Agents work on their own in the session's copy. A model judges each risky step, and what it doesn't call safe waits for your yes.
 - **Plan.** Lala writes a plan and nothing runs until you say yes to it.
 - **YOLO.** Nothing asks. Every permission is given.
 
-Every question has an **Always allow** button. It adds that command, tool or folder to a list for this project, and Setup, Guardrails shows the list, takes things off it, and allows a command for every project.
+Every question has an **Always allow** button. It adds that command, tool or folder to this project's list. Change the list, or allow a command for every project, under Setup, Guardrails.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/judge-night.webp">
@@ -79,9 +104,9 @@ It is a model, so it can be wrong, and a script an agent wrote can hide what it 
 
 ## What counts as risky
 
-Pushing, publishing, changing things on GitHub, touching live services, deleting, admin rights, reaching other computers, sending data out, opening sign-ins or keys, starting other agents, using any MCP tool its server does not mark as read-only, and changing files outside the project. Agents may keep drafts in the session's own `evidence` folder, but not touch the reports there.
+Pushing, publishing, changing things on GitHub, touching live services, deleting, admin rights, reaching other computers, sending data out, opening sign-ins or keys, starting other agents, using any tool from a plugin, or an MCP tool its server doesn't mark as read-only, and changing files outside the project. Agents may keep drafts in the session's own `evidence` folder, but not touch the reports there.
 
-In Plan these wait for your yes. In Auto they go to the judge, and so does any command Lala doesn't know. Changing Lala's or Pi's own settings always asks you, except in YOLO. That goes for the `.pi` folder of a project you trust too, because Pi runs what is in it.
+In Plan these are held or wait for your yes. In Auto they go to the judge, and so does any command or tool Lala doesn't know. Changing Lala's or Pi's own settings, or the folders in your home that Lala starts programs from, always asks you, except in YOLO. That goes for the `.pi` folder of a project you trust too, because Pi runs what is in it.
 
 Lala also asks before it keeps a fact for later sessions.
 
@@ -95,11 +120,9 @@ Deleting a session removes its chat, notes, copy and branch. Deleting a project 
 
 Everything Lala keeps is plain files in `~/Lala`. Set `LALA_HOME` to use another folder.
 
-This app was called Mazu until December 2026. If you used it then, Lala carries on in your `~/Mazu` and nothing moves. Old sessions keep their branches (`mazu/<session>`), and hooks still get `MAZU_EVENT`, `MAZU_TOOL` and `MAZU_INPUT`. The two apps can't be open in the same folder at once.
-
 Type `/` for commands and skills, `@` for files, and `!` to run a command yourself. `Ctrl+K` goes anywhere and `Ctrl+L` picks a model. Setup, Look and keys has the rest.
 
-Drag the lines between the panes, or the edge under the painting, to resize them. Drag the small handle on top of a pane to move it, or click the handle. Double-click a line to put it back. Lala remembers the layout.
+Drag the lines between the panes, or the edge under the painting, to resize them. Drag the small handle on top of a pane to move it, or click the handle. Double-click a line to put it back.
 
 The same thing in a terminal: `lala new <folder> "<what you want>"`. Run `lala` to see the rest.
 
@@ -126,6 +149,8 @@ bash dev/checks.sh                 # every check but the window's
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change, and [SECURITY.md](SECURITY.md) how to report a security problem in private.
 
-## Licence
+## License
 
-[MIT](LICENSE). The type is Alegreya and Alegreya Sans, under the SIL Open Font License. The brush strokes of 喜, 妳, 嫁, 我 and 麼 come from Make Me a Hanzi, under the Arphic Public License; 拉 is our own. `app/THIRD-PARTY.txt` lists everything else that ships with Lala.
+[MIT](LICENSE). The type is Alegreya and Alegreya Sans, under the SIL Open Font License. The brush strokes of 喜 come from Make Me a Hanzi, under the Arphic Public License; 拉 is our own. `app/THIRD-PARTY.txt` lists everything else that ships with Lala.
+
+The badges are made with [shieldcn](https://github.com/jal-co/shieldcn), under the MIT License.

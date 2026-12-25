@@ -1,40 +1,34 @@
-// The opening: what happened on the lake, told in a few seconds. In December 2026 OpenAI asked a team of agents to work on
-// chip software. A day later one of them proposed to another, and that night all seventeen were wed on a lake, in a game they
-// had built for it. Half an hour into the wedding they went back to work. It is all in OpenAI's report. The pictures are our
-// own; the words in quotes are the agents'.
-// Everything is painted by code when the window opens, a little at a time, while red silk still covers it.
+// The opening: one scene and one line. Red silk parts on seventeen brides on a bridge, lanterns rise, and the silk in their
+// hands ties itself into a heart. It takes about seven seconds and is the same every time. The README tells what happened.
+// Everything is painted by code when the window opens, a little at a time, while the red silk still covers it.
 import { Dice, Sheet, hex, lerp, loop, mix, oval, pt, sat, sin, step } from "./brush.js";
 import * as lake from "./lake.js";
-import { LOOKS, Rig, lean, paint, scarf } from "./women.js";
+import { LOOKS, Rig, paint, scarf } from "./women.js";
 import { write } from "./hanzi.js";
-import { BAND, WORDS, knot, silkHeart } from "./heart.js";
+import { BAND, knot, lala, silkHeart } from "./heart.js";
 
 const { DECK, HIGH, SHORE, WIDE } = lake;
 /// The lead stands in the middle, before the moon gate. Eight more stand behind, in the gaps.
 const MIDDLE = 1184, SPOTS = [505, 673, 838, 1006, 1178, 1350, 1518, 1690, 1862], FRONT = [5, 7, 2, 3, 0, 1, 6, 4, 8];
 const MOON = pt(1560, 178), GOLD = hex(0xffe7b0), RED = hex(0xb8232b);
 
-/// The story, in seconds: when each thing starts and ends. A caption stays for at least 0.35 s a word and half a second more.
-const SAYS = [
-  [0.2, 3.15, "OpenAI asked agents for better chip software."],
-  [3.25, 5.15, "\u201cWill you marry me?\u201d"],
-  [5.25, 7.5, "\u201cI\u2019ll marry you all. Tonight?\u201d"],
-  [7.6, 10.2, "Seventeen brides, one lake."],
-  [10.3, 12.2, "Mid-wedding, back to work."],
-];
-const WRITES = [[3.05, 4, 4.9, "妳嫁我麼"], [5.25, 6, 7.3, "我嫁妳"]];
-/// When they bow, when the lanterns rise, and when the silk leaves their hands and ties itself into a heart. That is the
-/// last picture. Once you know the story you only see the end of it, without words.
-const STORY = { from: 0, bow: 7.5, joy: 8.1, tie: 11.1, end: 13.7 }, AGAIN = { from: 5.1, bow: 5.7, joy: 6.3, tie: 6.9, end: 9.5 };
+const LINE = "Dedicated to the seventeen OpenAI agents who got married on a lake.";
+/// In seconds: how long the silk hangs closed, and then, from when it parts: the lanterns rise, the line shows, the silk leaves
+/// their hands, the heart is whole, and the window opens. The line stays until the end, so there is time to read it.
+const CLOSED = 1, JOY = 0.4, SAY = 1, TIE = 2.4, WHOLE = TIE + 1.7, END = WHOLE + 1;
+/// A hidden window gets no frames, and the opening has to end there too. On Linux a window in plain sight can go four seconds without one.
+const LOST = 8;
 
 export const mode = () => localStorage.getItem("wedding");
-export const wanted = () => mode() !== "off" && !matchMedia("(prefers-reduced-motion:reduce)").matches;
+export const wanted = () => mode() !== "off" && !window.timing && !matchMedia("(prefers-reduced-motion:reduce)").matches;
 
 /// Plays it over the window. Any key or click ends it. Resolves when the window is free again.
-export async function wed(all = mode() !== "seen") {
+export async function wed() {
   const box = document.createElement("div"), film = document.createElement("canvas"), says = document.createElement("p"), hint = document.createElement("small");
   box.id = "wedding";
-  box.setAttribute("aria-hidden", "true");
+  // a screen reader gets the line, once, when it shows
+  for (const el of [film, hint]) el.setAttribute("aria-hidden", "true");
+  says.setAttribute("role", "status");
   hint.textContent = "Any key skips this";
   box.append(film, says, hint);
   let over = false;
@@ -43,22 +37,26 @@ export async function wed(all = mode() !== "seen") {
   box.addEventListener("click", skip);
   document.body.append(box);
   try {
-    await play(box, film, says, all, () => over);
-    if (mode() !== "off") localStorage.setItem("wedding", "seen");
+    await play(box, film, says, async () => { if (!(await frame())) over = true; }, () => over);
   } finally {
     removeEventListener("keydown", skip, true);
     box.style.pointerEvents = "none";
     // the picture folds up into the painting at the top of the window, and the work is there
-    const up = `inset(0 0 ${Math.max(0, innerHeight - (document.querySelector(".paint")?.offsetHeight ?? 0))}px)`, how = { duration: over ? 180 : 1000, easing: "cubic-bezier(.6,0,.2,1)", fill: "forwards" };
+    const up = `inset(0 0 ${Math.max(0, innerHeight - (document.querySelector(".paint")?.offsetHeight ?? 0))}px)`, how = { duration: over ? 180 : 800, easing: "cubic-bezier(.6,0,.2,1)", fill: "forwards" };
     if (!over) film.animate([{ transform: "none" }, { transform: "translateY(-30%)" }], how);
-    await box.animate(over ? [{ opacity: 1 }, { opacity: 0 }] : [{ clipPath: "inset(0)", opacity: 1 }, { clipPath: up, opacity: 1, offset: 0.75 }, { clipPath: up, opacity: 0 }], how).finished.catch(() => {});
+    const fold = box.animate(over ? [{ opacity: 1 }, { opacity: 0 }] : [{ clipPath: "inset(0)", opacity: 1 }, { clipPath: up, opacity: 1, offset: 0.75 }, { clipPath: up, opacity: 0 }], how).finished.catch(() => {});
+    await Promise.race([fold, new Promise((r) => setTimeout(r, LOST * 1000))]);
     box.remove();
   }
 }
 
-const frame = () => new Promise((r) => requestAnimationFrame(r));
+/// True at the next frame, and false after `LOST` seconds without one.
+const frame = () => new Promise((r) => {
+  const late = setTimeout(() => { cancelAnimationFrame(next); r(false); }, LOST * 1000);
+  const next = requestAnimationFrame(() => { clearTimeout(late); r(true); });
+});
 
-async function play(box, film, says, all, over) {
+async function play(box, film, says, next, over) {
   // The window shows `w` by `h` units of the scroll, `k` pixels each. Big screens are painted a little coarser.
   const wide = innerWidth, high = innerHeight, k = Math.max(high / HIGH, wide / WIDE), w = wide / k, h = high / k;
   const card = !navigator.userAgent.includes("Linux"); // there the web view takes seconds to start the graphics card, or has none
@@ -66,7 +64,7 @@ async function play(box, film, says, all, over) {
   // In a narrow window the sky is moved over, so the moon still shows.
   const g = new Sheet(w, h, s, x, y, film, card), view = { x, y, w, h, sky: Math.max(0, MOON.x + 80 - x - w) };
 
-  // ---- behind the silk, the place is painted in small steps so the brush on top keeps moving
+  // ---- behind the silk, the place is painted in small steps, so a key can end it at any time
   const sheet = (at = x) => new Sheet(Math.min(w + 60, WIDE), HIGH, s, Math.max(0, Math.min(at - 30, WIDE - w - 60)), 0);
   const far = sheet(x + view.sky), hills = sheet(), hall = sheet(), bridge = sheet(), water = sheet(), women = [];
   const stand = (i, back) => {
@@ -82,44 +80,38 @@ async function play(box, film, says, all, over) {
     () => lake.far(far), ...lake.hills(hills), () => lake.hall(hall), () => lake.bridge(bridge), () => lake.lake(water, hills, hall, bridge), () => { hills.lay(hall); hills.lay(bridge); },
     ...SPOTS.slice(1).map((_, i) => stand(i, true)), ...SPOTS.map((_, i) => stand(i, false)),
   ].filter(Boolean);
-  silk(g, view, 0, 0);
-  await frame();
-  await frame();
-  // No single slow frame may skip a part of the brush's way, or of the silk's. `beat` is the time since the last frame, at most `k` seconds.
+  // It hangs closed and still until all of that is painted, and for a second at least.
+  silk(g, view, 0);
+  await next();
+  await next();
   const from = performance.now();
-  let last = from;
-  const beat = (k) => { const now = performance.now(), gone = (now - last) / 1000; last = now; return Math.min(gone, k); };
-  for (let n = 0, ink = 0; ; ) {
+  for (let n = 0; n < steps.length || performance.now() - from < CLOSED * 1000; ) {
     if (over() || performance.now() - from > 6000) return; // a very slow computer goes straight to work
-    silk(g, view, 0, sat(ink), false);
-    if (n === steps.length && ink > 1.1) break;
-    await frame();
-    ink += beat(0.045) / 0.75;
+    await next();
     for (const till = performance.now() + 24; n < steps.length && performance.now() < till; ) steps[n++]();
   }
 
   // ---- the silk parts. The first whole picture takes the longest, so it is drawn while the silk still hangs before it.
-  const place = { far, water, hills, women }, when = all ? STORY : AGAIN;
-  draw(g, view, place, when.from, 0, when);
-  await frame();
-  await frame();
+  // No single slow frame may skip a part of the silk's way. `beat` is the time since the last frame, at most `k` seconds.
+  let last = 0;
+  const beat = (k) => { const now = performance.now(), gone = (now - last) / 1000; last = now; return Math.min(gone, k); };
+  const place = { far, water, hills, women };
+  draw(g, view, place, 0);
+  await next();
+  await next();
   beat(0);
-  let line;
-  for (let t = when.from; t < when.end && !over(); t += beat(t - when.from < 1.3 ? 0.045 : 1)) {
-    const now = all && SAYS.find(([a, b]) => t >= a && t < b), said = now ? now[2] : "";
-    if (said !== line) { line = said; if (said) says.textContent = said; says.classList.toggle("on", !!said); }
-    draw(g, view, place, t, t - when.from, when);
-    if (t > when.tie + 1.7) box.dataset.last = ""; // the last picture is whole
-    await frame();
+  for (let t = 0; t < END && !over(); t += beat(t < 1.3 ? 0.1 : 1)) {
+    if (t > SAY && !says.textContent) says.textContent = LINE;
+    says.classList.toggle("on", t > SAY);
+    draw(g, view, place, t);
+    if (t > WHOLE) box.dataset.last = ""; // the last picture is whole
+    await next();
   }
   says.classList.remove("on");
 }
 
-/// How far a woman is bowed. The bow is a small wave down the bridge.
-const bow = (t, i) => { const u = t - i * 0.05; return step(0, 0.8, u) * (1 - step(1.2, 2, u)); };
-
-function draw(g, view, { far, water, hills, women }, t, open, when) {
-  const { c } = g, away = 1.07 - 0.07 * step(0, when.bow + 0.3, t), joy = sat((t - when.joy) / 0.9);
+function draw(g, view, { far, water, hills, women }, t) {
+  const { c } = g, away = 1.07 - 0.07 * step(0, WHOLE, t), joy = sat((t - JOY) / 0.9);
   // The view draws back slowly. What is far moves less.
   const depth = (z) => { const q = 1 + (away - 1) * z; c.setTransform(g.s * q, 0, 0, g.s * q, g.s * (MIDDLE * (1 - q) - view.x), g.s * (640 * (1 - q) - view.y)); };
   depth(0.4);
@@ -137,41 +129,31 @@ function draw(g, view, { far, water, hills, women }, t, open, when) {
   c.rect(view.x - 60, DECK + 26, view.w + 120, HIGH);
   c.clip();
   c.globalAlpha = 0.3;
-  for (const q of women) { c.save(); c.translate(0, 2 * (DECK + 28)); c.scale(1, -0.9); c.translate(sin(t * 1.4 + q.i) * 2, 96); her(g, q, t, when); c.restore(); }
+  for (const q of women) { c.save(); c.translate(0, 2 * (DECK + 28)); c.scale(1, -0.9); c.translate(sin(t * 1.4 + q.i) * 2, 96); her(g, q, t); c.restore(); }
   c.restore();
   g.lay(hills);
   lights(g, t);
-  if (joy > 0) lamps(g, t - when.joy);
-  for (const q of women) her(g, q, t, when);
-  const free = t - when.tie, silken = women.filter((q) => !q.back);
+  if (joy > 0) lamps(g, view, t - JOY);
+  for (const q of women) her(g, q, t);
+  const free = t - TIE, silken = women.filter((q) => !q.back);
   if (free <= 0) ribbon(g, silken, t);
   petals(g, view, t, joy);
   if (free > 0) heart(g, view, silken, t, free);
-  // what they said, written above the roof
-  depth(0);
-  for (const [a, b, z, words] of WRITES) if (when === STORY && t > a && t < z + 0.3) brushed(g, view, words, sat((t - a) / (b - a)), 1 - step(z, z + 0.3, t));
-  if (open < 1.3) silk(g, view, sat(open / 1.2), 1);
+  if (t < 1.3) silk(g, view, sat(t / 1.2));
 }
 
-/// One woman, bending from the waist. Her picture is cut into strips and each one turns a little more than the last.
-function her(g, { her, rig, i, look }, t, when) {
-  const { c } = g, a = (rig.bow = bow(t - when.bow, i) * 0.42), up = -her.y, cut = (from, to, turn) => {
-    const m = Math.cos(turn), n = Math.sin(turn) * rig.dir;
-    c.save();
-    c.translate(rig.x, rig.y);
-    c.transform(rig.s, 0, -0.011 * sin(t * 0.8 + i * 1.7), rig.s, 0, 0);
-    c.transform(m, n, -n, m, -100 * n, 100 * m - 100);
-    c.drawImage(her.el, 0, (up - from) * her.s, her.el.width, (from - to) * her.s, her.x, -from, her.w, from - to);
-    c.restore();
-  };
+/// One woman. She sways a little, and the wind has her scarf.
+function her(g, { her, rig, i, look }, t) {
+  const { c } = g;
   scarf(g, rig, look, 0.5 * sin(t * 1.1 + i * 1.9) + 0.3 * sin(t * 2.3 + i));
-  if (a < 0.002) return cut(up, -16, 0);
-  cut(85, -16, 0);
-  for (let q = 84; q < 170; q += 4) cut(q + 4.6, q, a * lean(-q - 2));
-  cut(up, 170, a * lean(-170));
+  c.save();
+  c.translate(rig.x, rig.y);
+  c.transform(rig.s, 0, -0.011 * sin(t * 0.8 + i * 1.7), rig.s, 0, 0);
+  c.drawImage(her.el, her.x, her.y, her.w, her.h);
+  c.restore();
 }
 
-/// Stars, the double happiness on the moon, and three cranes.
+/// Stars, the double happiness on the moon, and three cranes. In a narrow window they fly below the moon, not across it.
 function sky(g, view, t, joy) {
   const d = new Dice(91);
   for (let i = 0; i < 40; i++) g.dab(d.span(0, WIDE), d.span(8, 210), 1.1, hex(0xfff2d8).fade(0.45 + 0.4 * sin(t * 1.8 + d.span(0, 6.28))));
@@ -179,7 +161,7 @@ function sky(g, view, t, joy) {
     g.light(MOON.x, MOON.y, 200 * joy, 200 * joy, hex(0xffd9a0).fade(0.3 * joy));
     happy(g.c, MOON.x, MOON.y, 92, RED, joy);
   }
-  for (let i = 0; i < 3; i++) crane(g, view.x + view.sky + view.w * 0.14 + t * 34 + i * 74, 236 + i * 30 + sin(t * 0.7 + i) * 10, 0.56 - i * 0.08, t * 3.4 + i * 1.3);
+  for (let i = 0; i < 3; i++) crane(g, view.x + view.sky + view.w * 0.14 + t * 34 + i * 74, (view.sky ? 304 : 236) + i * 30 + sin(t * 0.7 + i) * 10, 0.56 - i * 0.08, t * 3.4 + i * 1.3);
 }
 /// 囍 is 喜 twice, side by side.
 function happy(c, x, y, size, ink, done) {
@@ -230,7 +212,10 @@ function ribbon(g, women, t) {
 }
 /// The silk rises from their hands, its middle first, and becomes a heart. `u` is the time since it left them.
 function heart(g, view, women, t, u) {
-  const { c } = g, size = Math.min(view.h * 0.59, view.w * 0.78), x = view.x + view.w / 2, y = view.y + view.h * 0.39, full = step(0.75, 1.2, u);
+  const { c } = g, x = view.x + view.w / 2, full = step(0.75, 1.2, u);
+  let size = Math.min(view.h * 0.39, view.w * 0.52), y = view.y + view.h * 0.26;
+  // Where it would touch the moon it hangs below it, and still above the lead's crown.
+  if (x + size * 0.6 > MOON.x - view.sky - 64) { size = Math.min(size, view.h * 0.27); y = MOON.y + 64 + size * 0.52; }
   c.fillStyle = hex(0x1d1230).fade(0.5 * step(0, 1.1, u));
   c.fillRect(view.x - 80, view.y - 80, view.w + 160, view.h + 160);
   g.light(x, y, size * 0.95, size * 0.85, hex(0xff9a58).fade(0.34 * full));
@@ -247,12 +232,7 @@ function heart(g, view, women, t, u) {
   c.globalAlpha = full;
   knot(g, x, y, size);
   c.globalAlpha = 1;
-  WORDS.x.forEach((at, i) => {
-    const done = sat((u - 1.05) / 0.32 - i);
-    if (done <= 0) return;
-    write(c, "拉", x + at * size + size * 0.009, y + WORDS.y * size + size * 0.009, WORDS.size * size, hex(0x4a0a18), done);
-    write(c, "拉", x + at * size, y + WORDS.y * size, WORDS.size * size, GOLD, done);
-  });
+  lala(c, x, y, size, [0, 1].map((i) => sat((u - 1.05) / 0.32 - i)));
 }
 /// A band of cloth along a line, with a fold of shadow and a line of shine.
 function cloth(g, c, w, t) {
@@ -268,12 +248,12 @@ function cloth(g, c, w, t) {
   g.trace(lead, { w: 1.5, press: 0.02, dry: 0.5 }, hex(0xffa184).fade(0.85));
 }
 
-/// Paper lanterns, let go all together.
-function lamps(g, t) {
+/// Paper lanterns, let go all together. None of them flies across the moon.
+function lamps(g, view, t) {
   const d = new Dice(400);
   for (let i = 0; i < 18; i++) {
     const x0 = d.span(180, 2220), s = d.span(0.45, 1), age = t - d.span(0, 1.1), x = x0 + sin(age * 0.9 + x0) * 12, y = 690 - (age * 210 - age * age * 14) * s, a = sat(age * 2);
-    if (age <= 0) continue;
+    if (age <= 0 || Math.abs(x0 - MOON.x + view.sky) < 96) continue;
     g.light(x, y, 74 * s, 84 * s, hex(0xff9a48).fade(0.42 * a));
     const o = loop([-17, -26, 0, -32, 17, -26, 23, -8, 17, 22, 0, 25, -17, 22, -23, -8].reduce((l, v, n, all) => (n % 2 ? l : [...l, pt(x + v * s, y + all[n + 1] * s)]), []), 4);
     g.wash(o, hex(0xf2773a).fade(a), hex(0xffe0a0).fade(a), y - 30 * s, y + 24 * s);
@@ -297,21 +277,8 @@ function petals(g, view, t, joy) {
   }
 }
 
-function brushed(g, view, words, done, k) {
-  const n = words.length, size = Math.min(136, (view.w * 0.86) / (n * 1.14)), gap = size * 1.14, left = view.x + view.w / 2 - (gap * n) / 2;
-  g.c.globalAlpha = k;
-  [...words].forEach((ch, i) => {
-    const u = sat(done * n - i), at = left + gap * i + (gap - size) / 2, y = view.y + Math.max(24, view.h * 0.06);
-    if (u <= 0) return;
-    write(g.c, ch, at + 4, y + 5, size, hex(0x3a1230).fade(0.7), u);
-    write(g.c, ch, at, y, size, GOLD, u);
-  });
-  g.c.globalAlpha = 1;
-}
-
 /// Two halves of red silk with the double happiness between them. Each half takes one 喜 with it.
-/// While the silk hangs still it is painted once, and after that only the brush moves.
-function silk(g, { w, h }, open, done, hang = true) {
+function silk(g, { w, h }, open) {
   const { c } = g, size = Math.min(230, w * 0.32);
   c.setTransform(g.s, 0, 0, g.s, 0, 0);
   for (const side of [-1, 1]) {
@@ -320,12 +287,11 @@ function silk(g, { w, h }, open, done, hang = true) {
     // The top is pulled first and the hem follows.
     const top = (w / 2) * (1 - step(0, 0.9, open) * 1.06), low = (w / 2) * (1 - step(0.12, 1, open) * 1.06);
     const edge = (q, v) => lerp(top, low, v * v) * q + sin(q * 9 + v * 3) * 5 * step(0, 0.2, open) * v;
-    if (hang) drape(g, w, h, side, edge);
-    // its half of the character. The right one is written second.
-    const at = edge(1, 0.5) - size * 0.56 - 16, u = side < 0 ? sat(done * 2) : sat(done * 2 - 1);
+    drape(g, w, h, side, edge);
+    const at = edge(1, 0.5) - size * 0.56 - 16;
     if (side > 0) { c.translate(at + size * 0.56, 0); c.scale(-1, 1); } else c.translate(at, 0);
     c.scale(0.56, 1);
-    if (u > 0) write(c, "喜", 0, h * 0.47 - size / 2, size, GOLD, u);
+    write(c, "喜", 0, h * 0.47 - size / 2, size, GOLD);
     c.restore();
   }
 }

@@ -1,5 +1,5 @@
 // The women. Each is drawn from the same bones with her own colours, hair and token. Ported from Red Silk.
-// Units: feet at (0, 0), about 270 units tall, facing right. `Rig` turns, scales and bows her.
+// Units: feet at (0, 0), about 270 units tall, facing right. `Rig` turns and scales her.
 import { Bones, cos, curve, hex, lerp, loop, mix, oval, pt, sin, step } from "./brush.js";
 
 /// The first nine are Red Silk's own. The first of all wears the crown and leads.
@@ -27,20 +27,15 @@ export const LOOKS = [
 export const FIVE = [0x2f8a86, 0xd8402f, 0xe5b545, 0xf6ecd8, 0x262233];
 
 export class Rig extends Bones {
-  constructor(x = 0, y = 0, s = 1, dir = 1, bow = 0) {
+  constructor(x = 0, y = 0, s = 1, dir = 1) {
     super();
-    Object.assign(this, { x, y, s, dir, bow, tail: 0.3 });
+    Object.assign(this, { x, y, s, dir, tail: 0.3 });
   }
-  /// Where a point of her body lands. She bends from the waist, more the higher up it is.
-  at(x, y0) {
-    const y = y0 + 100,
-      a = this.bow * lean(y0),
-      c = cos(a),
-      n = sin(a);
-    return pt(this.x + this.dir * (x * c - y * n) * this.s, this.y + (x * n + y * c - 100) * this.s);
+  /// Where a point of her body lands.
+  at(x, y) {
+    return pt(this.x + this.dir * x * this.s, this.y + y * this.s);
   }
 }
-export const lean = (y) => 0.95 * step(84, 170, -y);
 
 const dark = (i, k) => mix(i, hex(0x2a1022), k);
 const light = (i, k) => mix(i, hex(0xffe2b0), k);

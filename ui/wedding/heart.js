@@ -1,6 +1,7 @@
-// The heart: red silk, gathered where its two halves meet. The end of the opening, the painting and the icon all use this
-// one. It sits around (0, 0), about 1.12 wide and 1 high, with y going down.
-import { curve, hex, loop, pt } from "./brush.js";
+// The heart: red silk, gathered where its two halves meet. The end of the opening, the icon and the mark beside the name
+// all use this one. It sits around (0, 0), about 1.12 wide and 1 high, with y going down.
+import { Sheet, curve, hex, loop, pt } from "./brush.js";
+import { STROKES, write } from "./hanzi.js";
 
 /// One half of the edge, from the dip at the top to the point at the bottom, as two curves.
 const HALF = [[0, -0.31], [0.04, -0.43, 0.15, -0.5, 0.28, -0.5], [0.45, -0.5, 0.56, -0.37, 0.56, -0.2], [0.56, 0.08, 0.16, 0.27, 0, 0.48]];
@@ -86,3 +87,25 @@ export function silkHeart(g, x, y, size) {
 }
 /// Where 拉拉 stands on it: two squares side by side, as parts of its size.
 export const WORDS = { x: [-0.385, 0.005], y: -0.245, size: 0.38 };
+/// Writes them. `done` is how far the brush is, for each of the two.
+export function lala(c, x, y, size, done = [1, 1]) {
+  WORDS.x.forEach((at, i) => {
+    if (done[i] <= 0) return;
+    write(c, "拉", x + at * size + size * 0.009, y + WORDS.y * size + size * 0.009, WORDS.size * size, hex(0x4a0a18), done[i]);
+    write(c, "拉", x + at * size, y + WORDS.y * size, WORDS.size * size, hex(0xffe7b0), done[i]);
+  });
+}
+/// The heart beside the name: the small icon.
+export const mark = (() => {
+  const d = (l) => `M${l.filter((_, i) => i % 2 === 0).map((p) => `${(p.x * 100).toFixed(1)} ${(p.y * 100).toFixed(1)}`).join("L")}Z`, [light, ink] = FOLDS[7];
+  return `<svg viewBox="-57 -52 114 102" aria-hidden="true"><linearGradient id="mark" x1=".2" y1="0" x2=".6" y2="1">${SILK.map(([o, i]) => `<stop offset="${o}" stop-color="rgb(${[i.r, i.g, i.b].map(Math.round)})"/>`).join("")}</linearGradient><path d="${d(EDGE)}" fill="url(#mark)"/><path d="${d(light)}" fill="rgb(${[ink.r, ink.g, ink.b].map(Math.round)})" fill-opacity="${ink.a}"/></svg>`;
+})();
+/// 拉拉 in a line of text, for computers without a Chinese font.
+export const written = `<svg class="han" role="img" aria-label="拉拉" viewBox="0 0 2000 1024">${[0, 980].map((x) => `<g transform="translate(${x} 900) scale(1 -1)">${STROKES["拉"].map(([d]) => `<path d="${d}"/>`).join("")}</g>`).join("")}</svg>`;
+/// The whole heart as a picture of its own.
+export function big(el) {
+  const g = new Sheet(236, 208, Math.max(2, devicePixelRatio), 0, 0, el);
+  silkHeart(g, 118, 104, 204);
+  knot(g, 118, 104, 204);
+  lala(g.c, 118, 104, 204);
+}

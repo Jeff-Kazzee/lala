@@ -3,6 +3,7 @@
 import { E } from "./text.js";
 import { $, ago, ask, busy, call, clock, day, did, invoke, list, put, refill, sw, toast } from "./kit.js";
 import { mode as wedding, wed } from "./wedding/opening.js";
+import { big, written } from "./wedding/heart.js";
 import { V, act, addProject, allowed, inProject, light, look, pick, refreshNow } from "./app.js";
 import { back, changed, lay, places } from "./panes.js";
 import { at as here, changePi, models, modes, nameOf, pi, readPi, sure } from "./compose.js";
@@ -29,6 +30,7 @@ export function openSetup(section = on) {
 }
 export function closeSetup() {
   page.hidden = true;
+  if (on === "why") on = "models"; // only the heart opens that one
   $(".panes").hidden = false;
   delete document.body.dataset.setup;
   lay();
@@ -44,6 +46,7 @@ async function go(section) {
   draw();
   main.parentElement.scrollTop = 0;
   if (["rules", "memory"].includes(on)) return openText(on, "");
+  if (on === "why") return;
   if (on === "hooks") await readHooks();
   if (sections.findIndex((s) => s[0] === on) > 8) return refreshOwn();
   if (!k()) await readPi(where);
@@ -157,19 +160,23 @@ const draws = {
     const s = V.settings, mac = navigator.platform.startsWith("Mac"), key = (t) => t.split(" ").map((x) => `<kbd>${E(mac ? x.replace("Ctrl", "⌘").replace("Alt", "⌥") : x)}</kbd>`).join("");
     return head("Look and keys", "") +
       item("Light", "", `<select data-do="light" aria-label="Light" data-k="light">${[["", "Like the computer"], ["day", "Day"], ["night", "Night"]].map(([v, l]) => `<option value="${v}"${v === look() ? " selected" : ""}>${l}</option>`).join("")}</select>`) +
-      item("The wedding", "Plays when Lala opens: the whole story the first time, then only the end. Any key skips it.", btn("Play it", 'data-do="wed"') + sw(wedding() !== "off", 'data-do="wedding"', "Play the wedding when Lala opens")) +
+      item("The wedding", "Plays for about seven seconds when Lala opens. Any key skips it.", btn("Play it", 'data-do="wed"') + sw(wedding() !== "off", 'data-do="wedding"', "Play the wedding when Lala opens")) +
       item("Panes", "Drag the lines between them to resize. Drag the small handle on top of one to move it, or click it.", changed() ? btn("Put them back", 'data-do="panes"') : "") +
       item("Tell me when something needs me", "A notice from your computer, only while Lala is in the background.", sw(s.notify, 'data-do="notify"', "Tell me when something needs me")) +
       `<h2>Keys</h2><dl class="keys">${[["Go anywhere", "Ctrl K"], ["New session", "Ctrl N"], ["Pick a model", "Ctrl L"], ["Next thinking level", "Alt T"], ["Next mode", "Alt M"], ["Next or previous session", "Alt ↓ ↑"], ["Files, changes, terminal", "Alt 1 2 3"], ["Terminal", "Ctrl `"], ["Hide the right side", "Ctrl B"], ["Settle", "Ctrl E"], ["Setup", "Ctrl ,"], ["Bigger or smaller", "Ctrl + −"], ["New line", "Shift Enter"]].map(([t, x]) => `<dt>${t}</dt><dd>${key(x)}</dd>`).join("")}</dl>
       <p class="note">Lala keeps everything in ${E(own?.home ?? "")}.</p>`;
   },
+  why: () => `<div class="why"><canvas aria-hidden="true"></canvas><h1>Why Lala</h1>
+      <p>Lala (${written}) is Chinese slang for lesbian. This app is a small celebration of gay culture, in China and everywhere.</p>
+      ${btn("Chinese Rainbow Network", 'data-url="https://chineserainbownetwork.org/en"')}</div>`,
 };
 
 function draw() {
   put(nav, sections.map(([id, name]) => (name ? `<button class="row" data-section="${id}" data-k="sec ${id}" aria-current="${id === on}"><span>${name}</span></button>` : `<h2>${id}</h2>`)).join(""));
   if (text?.alone) return put(main, `<header><div><h1>${E(text.title)}</h1><p>${E(text.path)}</p></div>${text.fresh ? "" : ["prompt", "skill", "ensemble"].includes(text.kind) ? btn("Delete", 'data-do="text-delete"', true) : ""}</header>${editor()}`);
-  const first = sections.findIndex((s) => s[0] === on) < 8, wait = first && on !== "rules" && !k();
+  const first = sections.findIndex((s) => s[0] === on) < 8, wait = first && !["rules", "why"].includes(on) && !k();
   put(main, wait ? none("Reading Pi. This takes a few seconds the first time.") : draws[on]());
+  if (on === "why") big(main.querySelector("canvas"));
   main.toggleAttribute("aria-busy", !!moving);
 }
 
@@ -328,8 +335,8 @@ const does = {
   "s-delete": async (d) => { if (await act.remove(d.id)) refreshOwn(); },
   "copy-off": async (d) => { if (await ask({ title: "Remove this copy?", text: "The files nobody committed are gone for good. Commits stay on the session's branch.", yes: "Remove", bad: true })) { await did("drop_copy", { id: d.id }); refreshOwn(); } },
   light: (_, el) => light(el.value),
-  wed: () => wed(true), // asked for, so it plays even when the computer wants less motion
-  wedding: (_, el) => localStorage.setItem("wedding", el.checked ? "seen" : "off"),
+  wed: () => wed(), // asked for, so it plays even when the computer wants less motion
+  wedding: (_, el) => (el.checked ? localStorage.removeItem("wedding") : localStorage.setItem("wedding", "off")),
   panes: () => { back(); draw(); },
   notify: async (_, el) => { keepSet({ notify: el.checked }); },
   mode: async (_, el) => {

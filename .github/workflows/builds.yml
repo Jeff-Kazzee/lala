@@ -37,3 +37,6 @@ jobs:
             target/release/bundle/deb/*.deb
             target/release/bundle/rpm/*.rpm
       - run: bash dev/checks.sh
+      # An installer over its limit fails here, and so does an app that does not open. The time and the memory are numbers to watch.
+      - if: ${{ !cancelled() }}
+        run: if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "-screen 0 1440x900x24" node dev/measure.mjs; else node dev/measure.mjs; fi
