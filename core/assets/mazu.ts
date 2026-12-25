@@ -55,7 +55,7 @@ export default function (pi: any) {
   }
   if (role === "worker") {
     tool("hand_over", "Hand your finished work to the checker. Call this once, at the end.", Type.Object({
-      summary: Type.String({ description: "What you did and how to check it, in plain sentences" }),
+      summary: Type.String({ description: "Two or three short, plain sentences for the user: what is different now, how to try it, and anything you could not do. The checker reads the changes itself, so leave the details out." }),
       report: Type.Optional(Type.String({ description: "For research: the full report in Markdown, with a source for every claim" })),
     }), true);
   }

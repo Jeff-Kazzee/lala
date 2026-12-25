@@ -3,6 +3,15 @@
 cd "$(dirname "$0")/.." && exec dev/run sh -ec '
   export APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1
   cargo tauri build --bundles deb,rpm,appimage
+
+  # Rust 1.100 moved build output, and tauri-build 2 still looks for the WebView2 loader in the old place.
+  # Put a link where it looks. Remove this once a Windows build works without it.
+  win=target/x86_64-pc-windows-gnu/release
+  cargo build --release --target x86_64-pc-windows-gnu -p webview2-com-sys
+  dll=$(find "$PWD/$win/build/webview2-com-sys" -path "*/out/x64/WebView2Loader.dll" | head -1)
+  mkdir -p $win/build/build/webview2-com-sys-link
+  ln -sfn "$(dirname "$(dirname "$dll")")" $win/build/build/webview2-com-sys-link/out
+  cp "$dll" $win/
   cargo tauri build --target x86_64-pc-windows-gnu --bundles nsis
   find target -path "*release/bundle/*" -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.exe" \) -exec ls -la {} +
 '

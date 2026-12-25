@@ -39,8 +39,8 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .bar p{font-size:16px;margin-top:6px}
 .bar .link{margin-top:2px}
 .bar .link:first-of-type{margin-left:auto}
-.boat{cursor:pointer;transform:translate(var(--x),var(--y)) scale(var(--k));transition:transform 3.2s cubic-bezier(.45,.05,.25,1),opacity 1s 2.4s;outline:0}
-.boat.home{opacity:0;pointer-events:none}
+.boat{cursor:pointer;transform:translate(var(--x),var(--y)) scale(var(--k));transition:transform 3.2s cubic-bezier(.45,.05,.25,1),opacity .8s;outline:0}
+.boat.home{opacity:0;pointer-events:none;transition-delay:0s,2.4s}
 .bob{animation:bob 7s ease-in-out infinite}
 .boat:nth-of-type(2n) .bob{animation-duration:8.5s;animation-delay:-3s}
 @keyframes bob{50%{transform:translateY(3px) rotate(-.7deg)}}
