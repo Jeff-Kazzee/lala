@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
-use store::{Ask, Choice, Kind, Message, Mode, Phase, Project, Run, Session, Used, new_id, now};
+use store::{Ask, Choice, Kind, Message, Mode, Phase, Project, Run, Said, Session, Used, new_id, now};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -71,7 +71,7 @@ struct Active {
     /// How many waiting messages this turn already took.
     taken: usize,
     /// What the user wants the lead to hear right now.
-    steer: Vec<String>,
+    steer: Vec<Said>,
 }
 
 #[derive(Default)]
@@ -185,6 +185,9 @@ impl Mazu {
                 store::read_lines::<Used>(&d.path().join("usage.jsonl")).iter().for_each(|u| store::add_usage(&db, u));
             }
             book.sessions.insert(s.id.clone(), s);
+        }
+        if fresh {
+            store::read_lines::<Used>(&home.join("usage.jsonl")).iter().for_each(|u| store::add_usage(&db, u));
         }
         Ok(Arc::new(Mazu {
             settings: Mutex::new(store::read_json(&home.join("settings.json")).unwrap_or_default()),
@@ -379,15 +382,18 @@ impl Mazu {
         // Writing back is an answer too, so the lead's own question closes.
         self.edit(id, |s| {
             s.asks.retain(|a| !matches!(a.kind, Kind::Lead | Kind::Plan));
-            s.pictures.extend(saved);
         })?;
-        self.wake(id, if text.is_empty() { "Look at the picture." } else { text })
+        self.wake_with(id, if text.is_empty() { "Look at the picture." } else { text }, saved)
     }
 
     fn wake(self: &Arc<Self>, id: &str, prompt: &str) -> Result<(), String> {
+        self.wake_with(id, prompt, vec![])
+    }
+
+    fn wake_with(self: &Arc<Self>, id: &str, prompt: &str, pictures: Vec<String>) -> Result<(), String> {
         self.edit(id, |s| {
             s.settled = false;
-            s.pending.push(prompt.into());
+            s.pending.push(Said { text: prompt.into(), pictures });
         })?;
         self.start(id, Lane::Lead);
         Ok(())
@@ -399,13 +405,13 @@ impl Mazu {
         let key = (id.to_string(), Lane::Lead);
         let taken = b.active.get(&key).map_or(0, |a| a.taken);
         let s = b.sessions.get_mut(id).ok_or("That session no longer exists.")?;
-        if taken + n >= s.pending.len() {
+        if taken == 0 || taken + n >= s.pending.len() {
             return Err("Mazu already has that message.".into());
         }
-        let text = s.pending.remove(taken + n);
+        let said = s.pending.remove(taken + n);
         store::write_json(&self.dir(id).join("session.json"), s)?;
         if let Some(a) = b.active.get_mut(&key).filter(|_| now) {
-            a.steer.push(text);
+            a.steer.push(said);
         }
         drop(b);
         self.changed(id);
@@ -526,7 +532,7 @@ impl Mazu {
             let working = live(Lane::Lead).is_some() || live(Lane::Ensemble).is_some();
             let taken = live(Lane::Lead).map_or(0, |a| a.taken);
             let lines = lines.iter().filter(|((id, _), _)| *id == s.id).map(|(_, l)| l.clone()).collect();
-            SessionView { state: if !s.asks.is_empty() { "needs" } else if working { "working" } else { "" }, ensemble, queued: s.pending.iter().skip(taken).filter(|_| taken > 0).cloned().collect(), lines, session: s.clone() }
+            SessionView { state: if !s.asks.is_empty() { "needs" } else if working { "working" } else { "" }, ensemble, queued: s.pending.iter().skip(taken).filter(|_| taken > 0).map(|p| p.text.clone()).collect(), lines, session: s.clone() }
         }).collect();
         sessions.sort_by_key(|s| std::cmp::Reverse(s.session.updated));
         let projects = b.projects.iter().map(|p| ProjectView { git: Path::new(&p.path).join(".git").exists(), project: p.clone() }).collect();
@@ -588,7 +594,7 @@ impl Mazu {
             _ => &a.no,
         };
         // Keep the question in the chat, so the answer still makes sense later.
-        let what = if a.kind == Kind::Gate { format!(" `{}`", a.why.lines().next().unwrap_or_default().chars().take(300).collect::<String>()) } else { String::new() };
+        let what = if matches!(a.kind, Kind::Gate | Kind::Memory) { format!(" `{}`", a.why.lines().next().unwrap_or_default().chars().take(300).collect::<String>()) } else { String::new() };
         self.write_chat(id, "note", &format!("{}{what}", a.q));
         self.write_chat(id, "you", label);
         match a.kind {
@@ -596,6 +602,8 @@ impl Mazu {
                 hold(&self.answers).insert(a.id, (yes, text));
                 self.answered.notify_all();
             }
+            Kind::Memory if yes => self.remember(&a.why)?,
+            Kind::Memory => {}
             Kind::Plan if yes => {
                 self.edit(id, |s| s.mode = Mode::Auto)?;
                 self.wake(id, "The user said yes to plan.md. Carry it out: write goal.md from it, then send the first ensemble.")?;
@@ -812,11 +820,11 @@ impl Mazu {
     fn lead(self: &Arc<Self>, id: &str, stop: &AtomicBool) -> Result<(), String> {
         let s = self.get(id)?;
         // A command goes to Pi alone and exactly as typed. Anything else that is waiting goes together.
-        let command = |t: &String| t.starts_with('/');
+        let command = |t: &str| t.starts_with('/');
         let n = match s.pending.first() {
             None => return Ok(()),
-            Some(t) if command(t) => 1,
-            Some(_) => s.pending.iter().take_while(|t| !command(t)).count(),
+            Some(p) if command(&p.text) => 1,
+            Some(_) => s.pending.iter().take_while(|p| !command(&p.text)).count(),
         };
         if let Some(a) = hold(&self.book).active.get_mut(&(id.to_string(), Lane::Lead)) {
             a.taken = n;
@@ -826,11 +834,12 @@ impl Mazu {
         self.mark(&s);
         let spec = self.lead_spec(&s)?;
         let host = LeadHost { m: self, id, stop };
-        let mut prompt = s.pending[..n].join("\n\n");
-        let pictures = files::read_pictures(&self.dir(id), &s.pictures);
+        let mut prompt = s.pending[..n].iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n\n");
+        let shown: Vec<String> = s.pending[..n].iter().flat_map(|p| p.pictures.clone()).collect();
+        let pictures = files::read_pictures(&self.dir(id), &shown);
         if !command(&prompt) {
-            if !s.pictures.is_empty() {
-                let all: Vec<String> = s.pictures.iter().map(|p| files::plain(&self.dir(id).join(p))).collect();
+            if !shown.is_empty() {
+                let all: Vec<String> = shown.iter().map(|p| files::plain(&self.dir(id).join(p))).collect();
                 prompt += &format!("\n\n(Mazu's note: the pictures are saved as {}. Name these files if an ensemble needs to see them.)", all.join(", "));
             }
             if let Some(r) = &s.run {
@@ -853,7 +862,6 @@ impl Mazu {
         // Done with these, whatever happened: a message that breaks the lead must not break it forever.
         self.edit(id, |x| {
             x.pending.splice(..n, late);
-            x.pictures.drain(..s.pictures.len());
             if turn.context > 0 {
                 x.context = turn.context;
             }
@@ -1223,10 +1231,13 @@ impl pi::Host for LeadHost<'_> {
     fn show(&self, r: &Value) {
         self.m.show(self.id, r);
     }
-    fn steer(&self) -> Option<String> {
-        let mut b = hold(&self.m.book);
-        let a = b.active.get_mut(&(self.id.to_string(), Lane::Lead))?;
-        (!a.steer.is_empty()).then(|| a.steer.remove(0))
+    fn steer(&self) -> Option<(String, Vec<Value>)> {
+        let said = {
+            let mut b = hold(&self.m.book);
+            let a = b.active.get_mut(&(self.id.to_string(), Lane::Lead))?;
+            (!a.steer.is_empty()).then(|| a.steer.remove(0))?
+        };
+        Some((said.text, files::read_pictures(&self.m.dir(self.id), &said.pictures)))
     }
     fn call(&self, name: &str, a: Value) -> String {
         let s = |k: &str| a[k].as_str().unwrap_or_default().trim().to_string();
@@ -1240,7 +1251,7 @@ impl pi::Host for LeadHost<'_> {
                 let ok = f.ends_with(".md") && f.len() < 60 && !f.starts_with('.') && f.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
                 if ok { store::write(&self.m.dir(self.id).join(&f), &format!("{}\n", s("text"))).map(|()| { self.m.changed(self.id); format!("Saved {f}.") }) } else { Err("Use a plain file name that ends in .md.".into()) }
             }
-            "remember" => self.m.remember(&s("fact")).map(|()| "Kept.".into()),
+            "remember" => self.m.wants_to_remember(self.id, &s("fact")),
             "propose_plan" => store::write(&self.m.dir(self.id).join("plan.md"), &format!("{}\n", s("plan")))
                 .and_then(|()| self.m.edit(self.id, |x| x.asks.retain(|a| a.kind != Kind::Plan)))
                 .and_then(|()| self.m.ask(self.id, Ask { who: "Mazu".into(), q: "Go ahead with this plan?".into(), why: "It is in plan.md. Yes also turns plan mode off for this session.".into(), yes: "Go ahead".into(), no: "Not yet".into(), file: Some("plan.md".into()), ..ask(Kind::Plan) }))

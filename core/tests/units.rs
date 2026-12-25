@@ -93,3 +93,9 @@ fn picked_plugins_are_pinned() {
         assert!(p["integrity"].as_str().unwrap().starts_with("sha512-"));
     }
 }
+
+#[test]
+fn a_message_saved_by_the_first_version_can_be_read() {
+    let old: Vec<store::Said> = serde_json::from_value(json!(["hello", {"text": "look", "pictures": ["a.png"]}])).unwrap();
+    assert_eq!((old[0].text.as_str(), old[1].pictures.len()), ("hello", 1));
+}

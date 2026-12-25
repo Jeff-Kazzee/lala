@@ -24,7 +24,10 @@ const asksFirst: [RegExp, string][] = [
 ];
 
 // In "ask" mode only commands that plainly read go ahead: one known program, nothing chained or redirected.
-const reads = /^\s*(ls|dir|pwd|cat|type|head|tail|wc|rg|grep|which|where|echo|git\s+(status|diff|log|show|blame|ls-files|rev-parse)|gh\s+(issue|pr|run|release)\s+(list|view|status|diff|checks))\b[^|;&<>`$\n]*$/i;
+const reads = /^\s*(ls|dir|pwd|cat|type|head|tail|wc|rg|grep|which|where|echo|git\s+(status|diff|log|show|blame|ls-files|rev-parse)|gh\s+(issue|pr|run|release)\s+(list|view|status|diff|checks))\b[^|;&<>`$(){\r\n]*$/i;
+// Even git and rg can write a file or start a program, by an option or by a file that is named like one.
+const plainly = (c: string) => reads.test(c) && !/\s--(ou|ext|textc|hostname|pre[\s=])/i.test(c.replace(/["'\\^]/g, ""))
+  && !(/^\s*(git|rg)\b/i.test(c) && /[*?[]/.test(c.replace(/"[^"]*"|'[^']*'/g, "_")));
 
 const real = (p: string): string => (existsSync(p) ? realpathSync(p) : resolve(real(dirname(p)), relative(dirname(p), p)));
 const outside = (cwd: string, p: string) => {
@@ -53,7 +56,7 @@ export default function (pi: any) {
     }));
   }
   if (role === "lead") {
-    tool("remember", "Keep one fact for every future session: a preference, a decision or a lesson that will still be true. Never a secret, and nothing the project's files already say.", Type.Object({
+    tool("remember", "Keep one fact for every future session: a preference, a decision or a lesson that will still be true. Never a secret, and nothing the project's files already say. The user says yes or no to it.", Type.Object({
       fact: Type.String({ description: "One plain sentence" }),
     }));
     tool("ask_user", "Ask the user to decide between two things. The answer arrives later as a message.", Type.Object({
@@ -121,14 +124,17 @@ export default function (pi: any) {
       const command = String(e.input.command ?? "");
       const hit = asksFirst.find(([r]) => r.test(command));
       if (hit) return ask(hit[1], command);
-      if (mode === "ask" && !reads.test(command)) return ask("runs a command", command);
+      if (mode === "ask" && !plainly(command)) return ask("runs a command", command);
     }
-    // Another service's tool. Reading is free when the service says a tool only reads.
+    // Another service's tool. Reading is free when the service says a tool only reads, but that is only its word for it.
     const far = e.toolName.startsWith("mcp__") ? e.toolName.slice(5).replace("__", ": ") : e.toolName === "mcp" && e.input.tool ? String(e.input.tool) : "";
-    if (far && !pi.getAllTools().find((t: any) => t.name === e.toolName)?.annotations?.readOnlyHint) {
+    const looks = !!pi.getAllTools().find((t: any) => t.name === e.toolName)?.annotations?.readOnlyHint;
+    const helper = /^(sub_?agents?|tasks?|agents?|delegate|spawn)(_|$)/i.test(e.toolName);
+    if (role === "lead" && mode === "plan" && ((far && !looks) || helper)) return { block: true, reason: "This session is in plan mode, so nothing may change yet. Put this step in the plan instead." };
+    if (far && (mode === "ask" || mode === "plan" || !looks)) {
       return ask("uses a connected service", `${far}\n${JSON.stringify(e.toolName === "mcp" ? (e.input.args ?? {}) : e.input, null, 1)}`);
     }
-    if (/^(sub_?agents?|tasks?|agents?|delegate|spawn)(_|$)/i.test(e.toolName)) return ask("starts another agent, which Mazu can't watch", `${e.toolName}\n${JSON.stringify(e.input, null, 1)}`);
+    if (helper) return ask("starts another agent, which Mazu can't watch", `${e.toolName}\n${JSON.stringify(e.input, null, 1)}`);
     if (e.toolName === "write" || e.toolName === "edit") {
       const p = String(e.input.path ?? "");
       if (outside(ctx.cwd ?? process.cwd(), p)) return ask("changes a file outside this project", p);

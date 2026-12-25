@@ -9,6 +9,8 @@ use std::sync::Arc;
 mod world;
 use world::{World, asked, note, phase, until, world};
 
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
 fn last(m: &Mazu, id: &str) -> String {
     m.chat(id, None).1.last().map(|x| x.text.clone()).unwrap_or_default()
 }
@@ -120,7 +122,7 @@ fn setups_files_are_checked_before_they_are_saved() {
     let build = m.text("ensemble", "build").unwrap()["text"].as_str().unwrap().replace("name = \"Build\"", "name = \"Mine\"");
     m.save_text("ensemble", "mine", "", &build).unwrap();
     assert!(m.ensembles().iter().any(|e| e["id"] == "mine" && e["name"] == "Mine"));
-    for (kind, name) in [("prompt", "../../x"), ("skill", ""), ("auth", ""), ("prompt", "--x")] {
+    for (kind, name) in [("prompt", "../../x"), ("skill", ""), ("auth", ""), ("prompt", "--x"), ("ensemble", "docs.v2")] {
         assert!(m.text(kind, name).is_err(), "{kind} {name}");
     }
     assert!(m.delete_text("rules", "").is_err());
@@ -193,11 +195,61 @@ fn a_waiting_message_can_be_sent_now_or_dropped() {
     assert_eq!(queued(&m), ["never mind this", "hurry up"]);
     m.unqueue(&id, 0, false).unwrap();
     m.unqueue(&id, 0, true).unwrap();
+    // Pictures belong to their message: one is dropped with it, one goes along with it.
+    m.say_with(&id, "never mind this either", &[PNG.into()]).unwrap();
+    m.unqueue(&id, 0, false).unwrap();
     assert!(queued(&m).is_empty());
     until(&m, &id, "the lead to finish", |m| !m.busy());
     let all: Vec<String> = m.chat(&id, None).1.into_iter().filter(|x| x.who == "mazu").map(|x| x.text).collect();
     assert_eq!(all, ["Slowly done.", "Hurrying."]);
     assert_eq!(say(&m, &id, "count"), "I remember 3 messages.");
+    assert_eq!(say(&m, &id, "look at this"), "I see 0 picture.");
+}
+
+#[test]
+fn a_picture_can_be_sent_in_the_middle_of_a_turn() {
+    let w = world();
+    let m = w.open();
+    let (tx, rx) = std::sync::mpsc::channel();
+    m.listen(move |e| if matches!(e, Event::Text { .. }) { let _ = tx.send(()); });
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "take your time").unwrap();
+    rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the lead starts to answer");
+    m.say_with(&id, "look at this", &[PNG.into()]).unwrap();
+    m.unqueue(&id, 0, true).unwrap();
+    until(&m, &id, "the lead to finish", |m| !m.busy());
+    assert_eq!(last(&m, &id), "I see 1 picture.");
+}
+
+#[test]
+fn a_message_sent_while_the_users_command_runs_is_answered() {
+    let w = world();
+    let m = w.open();
+    let id = talk(&w, &m, "count", &Start::default());
+    std::thread::scope(|s| {
+        let run = s.spawn(|| m.run(&id, "sleep 2"));
+        until(&m, &id, "the command to start", |m| m.busy());
+        m.say(&id, "count again").unwrap();
+        run.join().unwrap().unwrap();
+    });
+    until(&m, &id, "an answer", |m| !m.busy() && last(m, &id).starts_with("I remember"));
+    assert!(m.chat(&id, None).1.iter().filter(|x| x.text.starts_with("I remember")).count() == 2);
+}
+
+#[test]
+fn nothing_is_remembered_without_a_yes() {
+    let w = world();
+    let m = w.open();
+    let kept = || std::fs::read_to_string(w.home.join("memory.md")).unwrap_or_default();
+    let id = talk(&w, &m, r#"call ["remember",{"fact":"The user likes tea."}]"#, &Start::default());
+    let q = asked(&m, &id, Kind::Memory);
+    assert_eq!((q.why.as_str(), kept().contains("tea")), ("The user likes tea.", false));
+    m.answer(&id, &q.id, false).unwrap();
+    assert!(!kept().contains("tea"));
+    say(&m, &id, r#"call ["remember",{"fact":"The user likes tea."}]"#);
+    m.answer(&id, &asked(&m, &id, Kind::Memory).id, true).unwrap();
+    assert!(kept().contains("- The user likes tea.\n"), "{}", kept());
+    say(&m, &id, r#"call ["remember",{"fact":"The user likes tea."}]"#);
+    assert!(m.session(&id).unwrap().asks.is_empty(), "it is kept already");
 }
 
 #[test]
@@ -211,13 +263,18 @@ fn going_back_makes_a_new_session_that_forgot_the_rest() {
     std::fs::write(m.own(&id).join("loose.txt"), "not committed").unwrap();
     assert_eq!(say(&m, &id, "count one"), "I remember 3 messages.");
     std::fs::write(m.own(&id).join("later.txt"), "later").unwrap();
+    let goal = std::fs::read_to_string(m.dir(&id).join("goal.md")).unwrap();
     assert_eq!(say(&m, &id, "count two"), "I remember 4 messages.");
+    write(&m.dir(&id).join("goal.md"), "# Something else");
+    write(&m.dir(&id).join("later.md"), "# Later");
 
     let at = *m.marks(&id).last().unwrap();
     let back = m.fork(&id, Some(at)).unwrap();
     let texts: Vec<String> = m.chat(&back, None).1.into_iter().map(|x| x.text).collect();
     assert_eq!(texts.last().unwrap(), "I remember 3 messages.");
     assert!(m.own(&back).join("loose.txt").exists() && m.own(&back).join("hello.txt").exists());
+    assert_eq!(std::fs::read_to_string(m.dir(&back).join("goal.md")).unwrap(), goal, "the notes go back too");
+    assert!(!m.dir(&back).join("later.md").exists() && m.files(&back).unwrap().notes.iter().any(|n| n.starts_with("evidence/")));
     assert_eq!(say(&m, &back, "count again"), "I remember 4 messages.");
     assert_eq!(say(&m, &id, "count here"), "I remember 5 messages.", "the old session is untouched");
 
@@ -252,8 +309,7 @@ fn a_session_can_be_tidied_saved_and_given_a_command() {
 fn a_picture_reaches_the_model() {
     let w = world();
     let m = w.open();
-    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-    let id = talk(&w, &m, "look at this", &Start { pictures: vec![png.into()], ..Default::default() });
+    let id = talk(&w, &m, "look at this", &Start { pictures: vec![PNG.into()], ..Default::default() });
     assert_eq!(last(&m, &id), "I see 1 picture.");
     assert!(m.dir(&id).join(&m.chat(&id, None).1[0].pictures[0]).is_file());
 }
@@ -298,12 +354,18 @@ fn deleting_takes_the_session_and_leaves_the_users_folder() {
     assert_eq!(tools::git(&w.repo, &["for-each-ref", "refs/heads/mazu", "refs/mazu"]).unwrap(), "");
     let (a, b) = (talk(&w, &m, "count one", &Start::default()), talk(&w, &m, "count two", &Start::default()));
     m.settle(&b, true).unwrap();
+    let spent = |m: &Mazu| m.usage(false)["keys"][0]["tokens"].clone();
+    let before = spent(&m);
     m.delete_project(&p).unwrap();
     assert!(m.projects().is_empty() && m.session(&a).is_err() && m.session(&b).is_err());
     assert_eq!(std::fs::read_to_string(w.repo.join("README.md")).unwrap(), "test\n");
     drop(m);
     let m = w.open();
     assert!(m.view().sessions.is_empty() && m.search("count").is_empty(), "it stays deleted");
+    drop(m);
+    std::fs::remove_file(w.home.join("mazu.db")).unwrap();
+    let m = w.open();
+    assert!(before.as_u64().unwrap() > 0 && spent(&m) == before, "what it cost is still known");
 }
 
 #[test]
@@ -348,4 +410,17 @@ fn the_terminal_runs_a_shell_in_the_project() {
     assert_eq!(t.view(0)["lines"].as_array().unwrap().len(), 10);
     m.term_close(&p);
     assert!(m.term(&p).is_err());
+
+    // A session's terminal is where its agents work.
+    let id = w.run(&m, "case-term");
+    asked(&m, &id, Kind::End);
+    m.term_open(&id, 24, 80).unwrap();
+    let t = m.term(&id).unwrap();
+    t.write(if cfg!(windows) { "echo \"has $(Test-Path hello.txt) $(40+2)\"\r" } else { "echo \"has $(ls hello.txt) $((40+2))\"\r" }).unwrap();
+    let want = if cfg!(windows) { "has True 42" } else { "has hello.txt 42" };
+    let from = std::time::Instant::now();
+    while !t.view(0)["lines"].to_string().contains(want) {
+        assert!(from.elapsed().as_secs() < 40, "{}", t.view(0)["lines"]);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

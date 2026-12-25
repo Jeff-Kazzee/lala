@@ -37,10 +37,12 @@ function size() {
   return { rows: Math.max(2, Math.floor((pane.clientHeight - 12) / cell[1])), cols: Math.max(10, Math.floor((pane.clientWidth - 28) / cell[0])) };
 }
 
-let drawing = false;
+let drawing = false, again = false;
 async function draw() {
-  if (drawing || !id || pane.hidden) return;
+  if (!id || pane.hidden) return;
+  if (drawing) return void (again = true); // more came while this one was being read
   drawing = true;
+  again = false;
   const mine = id, v = await invoke("term_view", { id, back }).catch(() => null);
   drawing = false;
   if (mine !== id) return draw();
@@ -67,6 +69,7 @@ async function draw() {
     return line;
   }));
   $("#term-over").hidden = !v.over;
+  if (again) draw();
 }
 const eight = (n) => {
   if (n > 231) return `rgb(${Array(3).fill((n - 232) * 10 + 8)})`;

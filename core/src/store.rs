@@ -31,6 +31,8 @@ pub enum Kind {
     Plugin,
     /// The lead wrote a plan and wants a yes before anyone starts.
     Plan,
+    /// The lead wants to keep a fact for later sessions. Nobody waits for the answer.
+    Memory,
 }
 
 /// How much agents may do without asking.
@@ -118,10 +120,7 @@ pub struct Session {
     /// The commit the session's own branch started from.
     pub base: Option<String>,
     /// Messages the lead has not dealt with yet.
-    pub pending: Vec<String>,
-    /// Pictures that go with them, as files in the session folder.
-    #[serde(default)]
-    pub pictures: Vec<String>,
+    pub pending: Vec<Said>,
     #[serde(default, flatten)]
     pub choice: Choice,
     #[serde(default)]
@@ -131,6 +130,31 @@ pub struct Session {
     /// How many tokens the lead's memory holds.
     #[serde(default)]
     pub context: u64,
+}
+
+/// A message for the lead, with its pictures as files in the session folder.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(from = "SaidBefore")]
+pub struct Said {
+    pub text: String,
+    pub pictures: Vec<String>,
+}
+
+/// Version 0.1 kept only the text.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SaidBefore {
+    Text(String),
+    Whole { text: String, pictures: Vec<String> },
+}
+
+impl From<SaidBefore> for Said {
+    fn from(s: SaidBefore) -> Self {
+        match s {
+            SaidBefore::Text(text) => Said { text, pictures: vec![] },
+            SaidBefore::Whole { text, pictures } => Said { text, pictures },
+        }
+    }
 }
 
 /// Which model, and how hard it thinks. Empty means Pi's own default.
@@ -163,6 +187,9 @@ pub struct Mark {
     /// A commit that holds the session's files as they were.
     pub files: Option<String>,
     pub run: Option<Run>,
+    /// The notes as they were: each path, and the name its text is kept under in `kept`.
+    #[serde(default)]
+    pub notes: Option<Vec<(String, String)>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

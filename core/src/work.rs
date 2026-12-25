@@ -1,12 +1,12 @@
 //! What the user can do to a session besides talking in it: go back, branch off, tidy its memory, look at the
 //! changes and save or share them. Nothing here runs because an agent asked for it.
-use crate::store::{Mark, Message, Phase, Session, new_id, now};
+use crate::store::{Ask, Kind, Mark, Message, Phase, Session, Used, new_id, now};
 use crate::{Active, Lane, Mazu, files, hold, pi, store, tools};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[derive(Serialize)]
@@ -53,7 +53,7 @@ impl Mazu {
         let dir = self.dir(&s.id);
         let chat = store::read_lines::<Message>(&dir.join("chat.jsonl"));
         // Woken by an ensemble, not by the user: there is nothing here to go back to.
-        let Some(at) = chat.iter().rposition(|m| m.who == "you" && s.pending.first().is_some_and(|p| *p == m.text || m.text.is_empty())) else { return };
+        let Some(at) = chat.iter().rposition(|m| m.who == "you" && s.pending.first().is_some_and(|p| p.text == m.text || m.text.is_empty())) else { return };
         if store::read_lines::<Mark>(&dir.join("marks.jsonl")).last().is_some_and(|m| m.chat >= at) {
             return;
         }
@@ -64,7 +64,16 @@ impl Mazu {
             let _ = tools::git(&own, &["update-ref", &format!("refs/mazu/{}/{at}", s.id), f]);
         }
         let memory = pi::memories(&dir.join("agents"), "lead").last().and_then(|f| last_entry(f));
-        let _ = store::append(&dir.join("marks.jsonl"), &Mark { chat: at, memory, files, run: s.run.clone() });
+        let notes = files::notes(&dir).into_iter().filter_map(|p| {
+            let b = std::fs::read(dir.join(&p)).ok()?;
+            let name = files::hash(&b);
+            let kept = dir.join("kept").join(&name);
+            if !kept.exists() {
+                std::fs::create_dir_all(dir.join("kept")).and_then(|()| std::fs::write(&kept, b)).ok()?;
+            }
+            Some((p, name))
+        }).collect();
+        let _ = store::append(&dir.join("marks.jsonl"), &Mark { chat: at, memory, files, run: s.run.clone(), notes: Some(notes) });
     }
 
     /// Which chat messages the user can go back to.
@@ -86,7 +95,7 @@ impl Mazu {
         };
         let dir = self.dir(&new);
         copy(&old, &dir).map_err(|e| format!("Couldn't copy the session: {e}"))?;
-        let mut n = Session { id: new.clone(), created: now(), updated: now(), settled: false, pinned: false, asks: vec![], pending: vec![], pictures: vec![], ..s.clone() };
+        let mut n = Session { id: new.clone(), created: now(), updated: now(), settled: false, pinned: false, asks: vec![], pending: vec![], ..s.clone() };
         if let Some(m) = &mark {
             let keep = |f: &str, n: usize| -> Result<(), String> {
                 let t = std::fs::read_to_string(dir.join(f)).unwrap_or_default();
@@ -103,6 +112,15 @@ impl Mazu {
                 match cut {
                     Some(i) => store::write(f, &t.split_inclusive('\n').take(i + 1).collect::<String>())?,
                     None => std::fs::remove_file(f).map_err(|e| e.to_string())?,
+                }
+            }
+            if let Some(kept) = &m.notes {
+                for p in files::notes(&dir) {
+                    let _ = std::fs::remove_file(dir.join(p));
+                }
+                for (p, name) in kept {
+                    let to = dir.join(p);
+                    std::fs::create_dir_all(to.parent().unwrap_or(&dir)).and_then(|()| std::fs::copy(dir.join("kept").join(name), to)).map_err(|e| format!("Couldn't bring back {p}: {e}"))?;
                 }
             }
             n.run = m.run.clone();
@@ -178,6 +196,10 @@ impl Mazu {
             }
         }
         let _ = std::fs::remove_dir_all(self.own(id));
+        // What it cost stays true after it is gone.
+        for u in store::read_lines::<Used>(&self.dir(id).join("usage.jsonl")) {
+            store::append(&self.home.join("usage.jsonl"), &u).map_err(|e| e.to_string())?;
+        }
         std::fs::remove_dir_all(self.dir(id)).map_err(|e| format!("Couldn't delete it: {e}"))?;
         hold(&self.book).sessions.remove(id);
         let _ = hold(&self.db).execute("DELETE FROM chat WHERE session = ?1", [id]);
@@ -204,8 +226,8 @@ impl Mazu {
         Ok(())
     }
 
-    /// Put a few commands to the lead's own Pi while the lead is resting.
-    fn lead_asks(&self, id: &str, what: &str, commands: &[Value], minutes: u64) -> Result<Vec<Value>, String> {
+    /// Put a few commands to the lead's own Pi while the lead is resting, and do something with what came back.
+    fn lead_asks(self: &Arc<Self>, id: &str, what: &str, commands: &[Value], minutes: u64, then: impl FnOnce(&[Value]) -> Result<(), String>) -> Result<(), String> {
         let s = self.session(id)?;
         let (key, stop) = ((id.to_string(), Lane::Lead), Arc::new(AtomicBool::new(false)));
         {
@@ -218,41 +240,48 @@ impl Mazu {
         self.changed(id);
         let got = self.lead_spec(&s).and_then(|spec| pi::ask(&pi::Spec { time: Duration::from_secs(minutes * 60), ..spec }, commands, &mut |r| { self.show(id, r); None }, &stop));
         hold(&self.book).active.remove(&key);
+        let end = got.and_then(|g| then(&g));
         self.changed(id);
-        got
+        // Messages that came in meanwhile had to wait for this.
+        if !stop.load(Ordering::Relaxed) && self.get(id).is_ok_and(|s| !s.pending.is_empty()) {
+            self.start(id, Lane::Lead);
+        }
+        end
     }
 
     /// Shorten the lead's memory to a summary, the way Pi does it.
-    pub fn compact(&self, id: &str, words: &str) -> Result<(), String> {
+    pub fn compact(self: &Arc<Self>, id: &str, words: &str) -> Result<(), String> {
         let mut c = json!({"type": "compact"});
         if !words.trim().is_empty() {
             c["customInstructions"] = words.trim().into();
         }
-        let got = self.lead_asks(id, "tidying its memory", &[c, json!({"type": "get_session_stats"})], 10)?;
-        let after = got[1]["contextUsage"]["tokens"].as_u64().or_else(|| got[0]["estimatedTokensAfter"].as_u64()).unwrap_or(0);
-        let before = got[0]["tokensBefore"].as_u64().unwrap_or(0);
-        self.edit(id, |s| s.context = after)?;
-        self.write_chat(id, "note", &format!("Mazu's memory of this session is now a summary. It held {before} tokens."));
-        Ok(())
+        self.lead_asks(id, "tidying its memory", &[c, json!({"type": "get_session_stats"})], 10, |got| {
+            let after = got[1]["contextUsage"]["tokens"].as_u64().or_else(|| got[0]["estimatedTokensAfter"].as_u64()).unwrap_or(0);
+            let before = got[0]["tokensBefore"].as_u64().unwrap_or(0);
+            self.edit(id, |s| s.context = after)?;
+            self.write_chat(id, "note", &format!("Mazu's memory of this session is now a summary. It held {before} tokens."));
+            Ok(())
+        })
     }
 
-    pub fn export(&self, id: &str, to: &Path) -> Result<(), String> {
-        self.lead_asks(id, "saving the conversation", &[json!({"type": "export_html", "outputPath": files::plain(to)})], 2).map(drop)
+    pub fn export(self: &Arc<Self>, id: &str, to: &Path) -> Result<(), String> {
+        self.lead_asks(id, "saving the conversation", &[json!({"type": "export_html", "outputPath": files::plain(to)})], 2, |_| Ok(()))
     }
 
     /// Run a command of the user's own in the session's folder. The lead sees it and what it printed.
-    pub fn run(&self, id: &str, line: &str) -> Result<(), String> {
+    pub fn run(self: &Arc<Self>, id: &str, line: &str) -> Result<(), String> {
         let line = line.trim();
         if line.is_empty() {
             return Err("Type a command after the !".into());
         }
         self.write_chat(id, "you", &format!("!{line}"));
-        let got = self.lead_asks(id, &format!("bash {line}"), &[json!({"type": "bash", "command": line})], 30)?;
-        let code = got[0]["exitCode"].as_i64().unwrap_or(0);
-        let out = pi::plain(got[0]["output"].as_str().unwrap_or_default());
-        let end = if code == 0 { String::new() } else { format!("\n(exit {code})") };
-        self.write_chat(id, "run", &format!("{}{end}", if out.is_empty() { "(no output)" } else { &out }));
-        Ok(())
+        self.lead_asks(id, &format!("bash {line}"), &[json!({"type": "bash", "command": line})], 30, |got| {
+            let code = got[0]["exitCode"].as_i64().unwrap_or(0);
+            let out = pi::plain(got[0]["output"].as_str().unwrap_or_default());
+            let end = if code == 0 { String::new() } else { format!("\n(exit {code})") };
+            self.write_chat(id, "run", &format!("{}{end}", if out.is_empty() { "(no output)" } else { &out }));
+            Ok(())
+        })
     }
 
     // ---- git
@@ -388,17 +417,26 @@ impl Mazu {
 
     // ---- memory for every session
 
-    pub(crate) fn remember(&self, fact: &str) -> Result<(), String> {
+    /// Every later session reads what is kept, so text from an issue or a web page must not get in by itself. The user decides.
+    pub(crate) fn wants_to_remember(&self, id: &str, fact: &str) -> Result<String, String> {
         let fact = fact.split_whitespace().collect::<Vec<_>>().join(" ");
         if fact.is_empty() || fact.len() > 600 {
             return Err("Keep it to one plain sentence.".into());
         }
-        let f = self.home.join("memory.md");
-        let old = std::fs::read_to_string(&f).unwrap_or_default();
-        if old.lines().any(|l| l.trim_start_matches("- ") == fact) {
-            return Ok(());
+        let same = |a: &Ask| a.kind == Kind::Memory && a.why == fact;
+        if self.memory().lines().any(|l| l.trim_start_matches("- ") == fact) || self.get(id)?.asks.iter().any(same) {
+            return Ok("That is kept already, or the user is looking at it.".into());
         }
-        store::write(&f, format!("{}\n- {fact}\n", old.trim_end()).trim_start())
+        self.ask(id, Ask { who: "Mazu".into(), q: "Remember this in every session?".into(), why: fact, yes: "Remember it".into(), no: "No".into(), ..crate::ask(Kind::Memory) })?;
+        Ok("The user will say yes or no to that. Don't wait for it.".into())
+    }
+
+    fn memory(&self) -> String {
+        std::fs::read_to_string(self.home.join("memory.md")).unwrap_or_default()
+    }
+
+    pub(crate) fn remember(&self, fact: &str) -> Result<(), String> {
+        store::write(&self.home.join("memory.md"), format!("{}\n- {fact}\n", self.memory().trim_end()).trim_start())
     }
 }
 

@@ -52,7 +52,7 @@ pub trait Host {
     /// A plugin shows something and expects no answer.
     fn show(&self, request: &Value);
     /// Something the user said that should reach the agent before it finishes.
-    fn steer(&self) -> Option<String> {
+    fn steer(&self) -> Option<(String, Vec<Value>)> {
         None
     }
 }
@@ -330,8 +330,12 @@ fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &At
         if handled.is_some_and(|t| t.elapsed() > Duration::from_millis(700)) {
             break Ok(());
         }
-        if let Some(text) = host.steer() {
-            live.send(&json!({"type": "steer", "message": text}));
+        if let Some((text, pictures)) = host.steer() {
+            let mut m = json!({"type": "steer", "message": text});
+            if !pictures.is_empty() {
+                m["images"] = pictures.into();
+            }
+            live.send(&m);
         }
         let v = match live.rx.recv_timeout(Duration::from_millis(150)) {
             Ok(v) => v,

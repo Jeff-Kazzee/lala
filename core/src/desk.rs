@@ -211,7 +211,7 @@ impl Mazu {
     /// Where a piece of Setup's text lives. The names are a fixed list, so nothing else can be reached.
     fn text_file(&self, kind: &str, name: &str) -> Result<PathBuf, String> {
         let pi = self.pi_dir();
-        if !name.is_empty() && !name_ok(name) && kind != "project" {
+        if !name.is_empty() && kind != "project" && !(name_ok(name) && (kind != "ensemble" || ensemble::id_ok(name))) {
             return Err("Use a short name made of letters, numbers and dashes.".into());
         }
         Ok(match kind {

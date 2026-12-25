@@ -169,6 +169,6 @@ impl Mazu {
             }
         }
         let keys: Vec<Value> = rows.iter().filter(|r| !r.1).map(|(p, _, cost, tokens)| json!({"provider": p, "cost": cost, "tokens": tokens})).collect();
-        json!({"plans": plans, "keys": keys, "total": rows.iter().filter(|r| !r.1).map(|r| r.2).sum::<f64>()})
+        json!({"plans": plans, "keys": keys, "total": rows.iter().filter(|r| !r.1).map(|r| r.2).fold(0.0, |a, b| a + b)})
     }
 }

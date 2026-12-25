@@ -150,7 +150,7 @@ impl Mazu {
             return Ok(());
         }
         let cwd = match self.session(id) {
-            Ok(s) => self.dir(&s.id),
+            Ok(s) => self.place(&s)?,
             Err(_) => PathBuf::from(self.project(id)?.path),
         };
         let (t, mut read) = Term::open(&cwd, rows, cols)?;

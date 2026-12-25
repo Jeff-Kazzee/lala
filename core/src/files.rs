@@ -84,6 +84,10 @@ pub fn fingerprint(dir: &Path) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+pub(crate) fn hash(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn walk(root: &Path, dir: &Path, depth: u8, keep: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
     let mut all: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().collect();
     all.sort_by_key(|e| e.file_name());
@@ -106,13 +110,18 @@ fn walk(root: &Path, dir: &Path, depth: u8, keep: &dyn Fn(&str) -> bool, out: &m
     }
 }
 
+/// The notes in a session folder: goal, decisions, evidence and whatever else the lead wrote.
+pub(crate) fn notes(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    walk(dir, dir, 1, &|p| p.ends_with(".md") && !p.starts_with("agents/"), &mut out);
+    out
+}
+
 impl Mazu {
     pub fn files(&self, id: &str) -> Result<Listing, String> {
         let s = self.session(id)?;
         let place = self.place(&s)?;
-        let mut notes = Vec::new();
-        let dir = self.dir(id);
-        walk(&dir, &dir, 1, &|p| p.ends_with(".md") && !p.starts_with("agents/"), &mut notes);
+        let mut notes = notes(&self.dir(id));
         let rank = |p: &str| match p { "goal.md" => 0, "decisions.md" => 1, _ if p.starts_with("evidence/") => 3, _ => 2 };
         notes.sort_by(|a, b| (rank(a), a).cmp(&(rank(b), b)));
         let mut changed: Vec<String> = Vec::new();

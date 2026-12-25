@@ -53,9 +53,12 @@ pub fn install(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn id_ok(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 pub fn load(dir: &Path, id: &str) -> Result<Ensemble, String> {
-    let ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    let text = ok.then(|| std::fs::read_to_string(dir.join(format!("{id}.toml"))).ok()).flatten();
+    let text = id_ok(id).then(|| std::fs::read_to_string(dir.join(format!("{id}.toml"))).ok()).flatten();
     let text = text.ok_or_else(|| format!("There is no ensemble called {id}. Use one of: {}.", ids(dir).join(", ")))?;
     parse(id, &text)
 }

@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 let hook;
-const start = async (mode, hooks) => {
-  Object.assign(process.env, { MAZU_MODE: mode, MAZU_ROLE: "worker", MAZU_HOOKS: hooks ?? "" });
-  const { default: load } = await import(`${pathToFileURL(process.argv[2])}?${mode}${hooks ? 1 : 0}`);
+const start = async (mode, hooks, role = "worker") => {
+  Object.assign(process.env, { MAZU_MODE: mode, MAZU_ROLE: role, MAZU_HOOKS: hooks ?? "" });
+  const { default: load } = await import(`${pathToFileURL(process.argv[2])}?${mode}${role}${hooks ? 1 : 0}`);
   load({ registerTool() {}, getAllTools: () => [{ name: "mcp__docs__read", annotations: { readOnlyHint: true } }, { name: "mcp__docs__send" }], on: (n, f) => n === "tool_call" && (hook = f) });
 };
 await start("auto");
@@ -30,9 +30,17 @@ for (const [n, x] of [["mcp__docs__read", false], ["mcp__docs__send", true], ["s
   assert.equal(await held(n, {}), x, n);
 
 await start("ask");
-for (const [c, x] of [["ls -la", false], ["git diff", false], ["rg foo src", false], ["npm test", true], ["ls; rm x", true], ["cat a > b", true], ["echo $(rm x)", true], ["git push", true]])
+for (const [c, x] of [["ls -la", false], ["git diff", false], ["rg foo src", false], ["npm test", true], ["ls; rm x", true], ["cat a > b", true], ["echo $(rm x)", true], ["git push", true], ["git log --oneline --pretty=short", false], ["rg \"a.*b\" src", false], ["ls *.js", false],
+  ["git diff --output=/tmp/x README.md", true], ["git show --outp=x", true], ["git log --out'p'ut=x", true], ["git diff --{output=x,stat}", true], ["git diff *", true], ["git diff --ext-diff", true], ["rg --pre ./x.sh foo", true], ["rg --pre=./x.sh foo", true], ["echo (rm x)", true], ["ls\rrm x", true]])
   assert.equal(await held("bash", { command: c }), x, `ask first: ${c}`);
 assert.equal(await held("write", { path: "a.txt" }), true);
+assert.equal(await held("read", { path: "a.txt" }), false);
+assert.equal(await held("mcp__docs__read", {}), true, "a service's own word is not enough here");
+
+// Planning changes nothing, so there is nothing to say yes to yet.
+await start("plan", undefined, "lead");
+for (const n of ["mcp__docs__send", "subagent"]) assert.ok((await hook({ toolName: n, input: {} }, { cwd, ui: {} })).reason.includes("plan mode"), n);
+assert.equal(await held("mcp__docs__read", {}), true);
 assert.equal(await held("read", { path: "a.txt" }), false);
 
 await start("full");
@@ -41,7 +49,7 @@ assert.equal(await held("write", { path: "/etc/hosts" }), false);
 
 // The user's own hooks: one that fails stops the tool, in every mode.
 const list = join(cwd, "hooks.json");
-writeFileSync(list, JSON.stringify([{ on: "before", match: "bash", run: "echo not today >&2; exit 1" }, { on: "before", match: "write", run: "exit 1", off: true }]));
+writeFileSync(list, JSON.stringify([{ on: "before", match: "bash", run: `node -e "console.error('not today');process.exit(1)"` }, { on: "before", match: "write", run: "exit 1", off: true }]));
 await start("full", list);
 const no = await hook({ toolName: "bash", input: { command: "ls" } }, { cwd, ui: {} });
 assert.ok(no.block && no.reason.includes("not today"), no.reason);

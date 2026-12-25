@@ -333,7 +333,7 @@ function body() {
   if (!view.k) {
     if (!shown) return;
     if (shown.image) return sheet(view.path, [], '<img id="big" alt="">'), void ($("#big").src = shown.image);
-    if (editing) return sheet(view.path, [], `<textarea class="edit" id="editor" data-k="editor" spellcheck="false" aria-label="${E(view.path)}">${E(editing.was)}</textarea><div class="act"><button class="btn go" id="keep">Save</button><button class="btn quiet" id="unedit">Cancel</button></div>`);
+    if (editing) return sheet(view.path, [], `<textarea class="edit" id="editor" data-k="editor" spellcheck="false" aria-label="${E(view.path)}">${E(editing.now)}</textarea><div class="act"><button class="btn go" id="keep">Save</button><button class="btn quiet" id="unedit">Cancel</button></div>`);
     const tabs = [...(view.path.endsWith(".md") ? ["Preview"] : []), ...(shown.note ? [] : ["Text"]), ...(shown.diff ? ["Changes"] : [])];
     if (!tabs.includes(how)) how = tabs[0] === "Text" && shown.diff ? "Changes" : tabs[0] ?? "";
     if (tabs.length === 1 && how !== "Changes") tabs.length = 0;

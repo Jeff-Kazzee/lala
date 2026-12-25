@@ -25,7 +25,7 @@ Agents get everything that is turned on in Pi. Mazu adds plugins at one exact ve
 
 Pick one per session, next to the message box.
 
-- **Ask first.** Every command and every changed file waits for a yes.
+- **Ask first.** Every changed file, every connected service, and every command that does more than read waits for a yes.
 - **Auto.** Agents work on their own in the session's copy. The list below asks.
 - **Plan.** Mazu writes a plan and nothing runs until you say yes to it.
 - **Full access.** Nothing asks.
@@ -33,6 +33,8 @@ Pick one per session, next to the message box.
 ## What asks first
 
 Pushing, publishing, changing things on GitHub, touching live services, deleting, admin rights, reaching other computers, sending data out, starting other agents, using any MCP tool its server does not mark as read-only, and changing files outside the project.
+
+Mazu also asks before it keeps a fact for later sessions.
 
 This list catches mistakes. It is not a wall: Mazu has no sandbox yet, so agents can read whatever you can. If a project isn't in git, agents change the folder itself, and Mazu says so.
 

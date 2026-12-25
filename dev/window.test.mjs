@@ -51,7 +51,7 @@ const open = async () => {
     try { id = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } })).sessionId; break; } catch (e) { if (i > 40) throw e; await sleep(250); }
   }
 };
-const js = (script, ...args) => wd("POST", `/session/${id}/execute/sync`, { script, args });
+const js = (script, ...args) => wd("POST", `/session/${id}/execute/sync`, { script, args }).catch((e) => { throw new Error(`${e.message} in: ${script}`); });
 const until = async (what, script, ...args) => {
   for (const t = Date.now(); Date.now() - t < 60000; await sleep(80)) { const v = await js("return (() => {" + script + "})()", ...args); if (v) return v; }
   await shot("failed");
@@ -158,6 +158,12 @@ await press(".work button", "Bring into main");
 await has(".dlg", "Bring this work into main?");
 await press(".dlg button", "Cancel");
 await click("#r-files");
+await click("#edit-it");
+await type("#editor", "my draft");
+await click("#r-changes");
+await click("#r-files");
+await until("the draft to still be there", "return document.querySelector('#editor')?.value.includes('my draft')");
+await click("#unedit");
 assert.ok(!existsSync(at("repo/hello.txt")));
 done("changes are shown, a yes saves them on the session's own branch");
 
