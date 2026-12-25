@@ -2,16 +2,16 @@
 // The second half is Mazu's: ensembles, schedules, hooks, memory, projects and how the window looks.
 import { E } from "./text.js";
 import { $, ago, ask, busy, call, clock, day, did, invoke, list, put, refill, sw, toast } from "./kit.js";
-import { V, act, addProject, inProject, light, look, pick, refreshNow } from "./app.js";
+import { V, act, addProject, allowed, inProject, light, look, pick, refreshNow } from "./app.js";
 import { back, changed, lay } from "./panes.js";
-import { at as here, changePi, models, modes, nameOf, pi, readPi } from "./compose.js";
+import { at as here, changePi, models, modes, nameOf, pi, readPi, sure } from "./compose.js";
 
 const page = $("#setup"), nav = $("#setup-nav"), main = $("#setup-main");
 const sections = [
   ["Pi, here and in a terminal"],
   ["models", "Models and accounts"], ["skills", "Skills"], ["plugins", "Plugins"], ["mcp", "MCP servers"], ["commands", "Commands"], ["rules", "Instructions"], ["behaviour", "Behaviour"],
   ["Mazu"],
-  ["ensembles", "Ensembles"], ["schedules", "Schedules"], ["hooks", "Hooks"], ["memory", "Memory"], ["projects", "Projects"], ["archive", "Archive"], ["look", "Look and keys"],
+  ["guard", "Guardrails"], ["ensembles", "Ensembles"], ["schedules", "Schedules"], ["hooks", "Hooks"], ["memory", "Memory"], ["projects", "Projects"], ["archive", "Archive"], ["look", "Look and keys"],
 ];
 let on = "models", where = "", own = null, found = null, tried = null, text = null, moving = "";
 const k = () => pi[where];
@@ -117,6 +117,14 @@ const draws = {
       one("analytics", "Send Pi's makers usage statistics", "") +
       `<p class="note">Pi ${E(k().version)}, in ${E(k().dir)}. ${btn("Read Pi again", 'data-do="again"')} ${btn("Update Pi and its plugins", 'data-do="pi-update"')}</p>`;
   },
+  guard: () => {
+    const s = V.settings;
+    return head("Guardrails", "What agents may do before they need your yes. Each session can have its own, next to the message box.") +
+      item("New sessions start with", E(modes[s.mode][1]), `<select data-do="mode" aria-label="New sessions start with" data-k="mode">${["ask", "auto", "plan", "full"].map((m) => `<option value="${m}"${m === s.mode ? " selected" : ""}>${modes[m][0]}</option>`).join("")}</select>`) +
+      item("The judge", "The model that decides in Auto if a step is safe. A better model judges better, a smaller one answers sooner.", `<button class="link" data-do="judge" data-k="judge">${s.judge ? E(nameOf(s.judge, where)) : "The session's model"}</button>`) +
+      `<h2>Always allowed</h2>` + ((own?.allowed ?? []).map((r, i) => item(allowed(r), E(r.project ? `In ${inProject(r.project)?.name ?? "a deleted project"}` : "In every project"), btn("Remove", `data-do="forbid" data-id="${i}"`))).join("") || none("Nothing yet. A question from an agent has a button that adds to this list.")) +
+      `<div class="act"><button class="btn quiet" data-do="allow">Allow a command</button></div><p class="note">Mazu's and Pi's own settings always ask, whatever is on this list. YOLO is the one mode where they don't.</p>`;
+  },
   ensembles: () => head("Ensembles", "A worker, a checker and their limits. The checker starts fresh each round, and only a pass ends the loop.") +
     (own?.ensembles.map((e) => e.problem ? item(e.id, `<span class="bad">${E(e.problem)}</span>`, btn("Edit", `data-do="edit" data-kind="ensemble" data-id="${E(e.id)}"`)) : item(e.name, E(e.about), btn("Edit", `data-do="edit" data-kind="ensemble" data-id="${E(e.id)}"`),
       `<p class="crew">${[["", e.worker, "works"], ["1", e.checker, "checks"]].map(([c, m, does]) => `<span>${E(m.name)} ${does} with <button class="link" id="mem-${E(e.id)}-${c || 0}" data-do="member" data-id="${E(e.id)}" data-checker="${c}" data-k="mem-${E(e.id)}-${c || 0}">${m.model ? E(nameOf(m.model) + (m.thinking ? `, ${m.thinking}` : "")) : "the session's model"}</button></span>`).join("")}</p><small>Up to ${e.rounds} rounds, ${e.minutes} minutes and ${(e.tokens / 1e6).toFixed(1).replace(".0", "")}M tokens. ${e.asks ? "Asks you at the end." : "Finishes by itself."}</small>`)).join("") ?? "") +
@@ -146,7 +154,6 @@ const draws = {
       item("Light", "", `<select data-do="light" aria-label="Light" data-k="light">${[["", "Like the computer"], ["day", "Day"], ["night", "Night"]].map(([v, l]) => `<option value="${v}"${v === look() ? " selected" : ""}>${l}</option>`).join("")}</select>`) +
       item("Panes", "Drag the lines between them to resize. Drag the small handle on top of one to move it, or click it.", changed() ? btn("Put them back", 'data-do="panes"') : "") +
       item("Tell me when something needs me", "A notice from your computer, only while Mazu is in the background.", sw(s.notify, 'data-do="notify"', "Tell me when something needs me")) +
-      item("New sessions start with", E(modes[s.mode][1]), `<select data-do="mode" aria-label="New sessions start with" data-k="mode">${["auto", "ask", "plan"].map((m) => `<option value="${m}"${m === s.mode ? " selected" : ""}>${modes[m][0]}</option>`).join("")}</select>`) +
       `<h2>Keys</h2><dl class="keys">${[["Go anywhere", "Ctrl K"], ["New session", "Ctrl N"], ["Pick a model", "Ctrl L"], ["Next thinking level", "Alt T"], ["Next mode", "Alt M"], ["Next or previous session", "Alt ↓ ↑"], ["Files, changes, terminal", "Alt 1 2 3"], ["Terminal", "Ctrl `"], ["Hide the right side", "Ctrl B"], ["Settle", "Ctrl E"], ["Setup", "Ctrl ,"], ["Bigger or smaller", "Ctrl + −"], ["New line", "Shift Enter"]].map(([t, x]) => `<dt>${t}</dt><dd>${key(x)}</dd>`).join("")}</dl>
       <p class="note">Mazu keeps everything in ${E(own?.home ?? "")}.</p>`;
   },
@@ -316,7 +323,17 @@ const does = {
   light: (_, el) => light(el.value),
   panes: () => { back(); draw(); },
   notify: async (_, el) => { keepSet({ notify: el.checked }); },
-  mode: async (_, el) => { keepSet({ mode: el.value }); },
+  mode: async (_, el) => {
+    const mode = el.value;
+    el.value = V.settings.mode;
+    if (mode !== "full" || (await sure("new sessions"))) keepSet({ mode });
+  },
+  judge: (_, el) => models(el, { p: where, on: V.settings.judge, first: V.settings.judge ? [{ label: "The session's model", run: () => keepSet({ judge: null }) }] : [], done: (judge) => keepSet({ judge }) }),
+  allow: async () => {
+    const v = await ask({ title: "Allow a command", yes: "Allow it", fields: [{ name: "text", label: "Command", need: true, place: "git push *", hint: "End it with a space and * to allow everything that starts like this. Risky ones have to be named: git * doesn't cover git push." }, { name: "project", label: "Where", options: [["", "In every project"], ...V.projects.map((p) => [p.id, p.name])], value: where }] });
+    if (v && (await did("allow", { rule: { kind: "run", text: v.text, project: v.project || null } }))) refreshOwn();
+  },
+  forbid: async (d) => { if (await did("forbid", { rule: own.allowed[d.id] })) refreshOwn(); },
 };
 
 page.addEventListener("click", (e) => {

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The window. Everything it can do is one of the commands below.
 use mazu_core::clock::Schedule;
+use mazu_core::guard::Rule;
 use mazu_core::store::{Choice, Message, Mode, Project};
 use mazu_core::{Event, Mazu, Start, View, default_home, files, tools, work};
 use serde_json::{Value, json};
@@ -97,6 +98,16 @@ fn answer(m: M, id: String, ask: String, yes: bool, text: Option<String>) -> Res
 #[tauri::command(async)]
 fn always(m: M, id: String, ask: String) -> Res<()> {
     m.get()?.always(&id, &ask)
+}
+
+#[tauri::command(async)]
+fn allow(m: M, rule: Rule) -> Res<()> {
+    m.get()?.allow(rule)
+}
+
+#[tauri::command(async)]
+fn forbid(m: M, rule: Rule) -> Res<()> {
+    m.get()?.forbid(|r| *r == rule)
 }
 
 #[tauri::command(async)]
@@ -283,7 +294,7 @@ fn delete_text(m: M, kind: String, name: String) -> Res<()> {
 #[tauri::command(async)]
 fn own(m: M) -> Res<Value> {
     let m = m.get()?;
-    Ok(json!({"ensembles": m.ensembles(), "schedules": m.schedules(), "picks": m.picks(), "copies": m.copies(), "home": files::plain(&m.home)}))
+    Ok(json!({"ensembles": m.ensembles(), "schedules": m.schedules(), "picks": m.picks(), "copies": m.copies(), "allowed": m.allowed(), "home": files::plain(&m.home)}))
 }
 
 #[tauri::command(async)]
@@ -353,7 +364,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(Core(core))
         .invoke_handler(tauri::generate_handler![
-            view, ready, chat, add_project, rename_project, delete_project, new_session, say, run, unqueue, answer, always, choose, set,
+            view, ready, chat, add_project, rename_project, delete_project, new_session, say, run, unqueue, answer, always, allow, forbid, choose, set,
             rename, pin, fork, only_here, delete_session, compact, export, settle, stop, search, list_files, find_files, read_file,
             save_file, changes, git, github, usage, look, change, desk_answer, desk_stop, add_mcp, remove_mcp, try_mcp, sign_in_mcp,
             find_plugins, text, save_text, delete_text, own, choose_member, save_schedule, delete_schedule, drop_copy, term_open,
