@@ -11,6 +11,8 @@ Mazu runs on [Pi](https://pi.dev), unchanged. It works on Windows, macOS and Lin
 - **Ensemble.** A worker and a checker that loop until the checks pass or a limit is reached. *Build* changes files. *Research* answers questions with sources. Each one is a small file in `~/Mazu/ensembles` that you can edit.
 - **Schedule.** A message Mazu starts a session with every hour, day or week. It only runs while Mazu is open.
 
+The lead gives the two members names, so you can tell them apart: Petrel builds, Tern checks. Pick what the names are about under Setup, Ensembles, write a theme of your own, or turn names off. Mazu tells the model to keep them friendly and checks their shape in code. Whether a name is kind is the model's call, so ask for another if one is off.
+
 The checker never did the work it checks, and it starts fresh every round. No verdict counts as a fail, and so does a checker that changes the files. Rounds, minutes and tokens are limited in code, not in a prompt. Accepted work is saved on the session's branch. Mazu never pushes it.
 
 ## Pi is the source of truth
