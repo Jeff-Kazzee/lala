@@ -91,7 +91,7 @@ impl Mazu {
     }
 
     /// The user's own words in this session, for the judge. Buttons they pressed on tool calls are not a wish.
-    fn words(&self, id: &str) -> String {
+    fn words(&self, id: &str) -> Vec<String> {
         let all = store::read_lines::<Message>(&self.dir(id).join("chat.jsonl"));
         let button = |t: &str| matches!(t, "Allow once" | "Don't allow") || t.starts_with("Always allow ");
         let (mut out, mut room) = (Vec::new(), 6000);
@@ -104,7 +104,7 @@ impl Mazu {
             }
         }
         out.reverse();
-        out.join("\n\n")
+        out
     }
 
     /// Everything on the list that covers this call in this session, and what the user asked for.
