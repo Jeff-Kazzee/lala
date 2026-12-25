@@ -1,0 +1,35 @@
+# Look at the work and keep it
+
+You see what the agents changed, read any file, use a terminal in the session's copy, and decide what happens with accepted work: bring it into your branch, or push it.
+
+## Sub-features
+
+- `files` lists notes and changed files, and opens them.
+- `edit` changes a file by hand.
+- `terminal` runs your own commands in the session's copy.
+- `changes` shows the difference and what isn't in your branch yet.
+- `bring-in` puts the commits into your own branch, after a yes.
+- `push` sends the session's branch to the remote, after a yes.
+
+## How to get to it (user POV)
+
+- *Files*, *Changes* and *Terminal* on the right side of a session.
+- `Ctrl` and the backtick key open and close the terminal.
+- *See changes* and *Changes* after work was accepted.
+
+## Driving it with drive
+
+Preconditions: a fresh window with the world `seeded`.
+
+- **Open.** `drive start seeded` says `ok`.
+- **Have some work.** `drive press "New session" ".left .foot"`, `drive wait "New session" "#title"`, `drive type "#m" "Make hello.txt. case-keep" --enter`, `drive wait "Accept what Build did?" ".ask"`, `drive press "Accept it" ".ask"`, `drive wait "Build finished in" "#log"`.
+- **See the changes.** `drive click "#r-changes"`, `drive wait "1 commit not in main yet" "#body"`, `drive wait "hello 1" "#body"`.
+- **Use the terminal.** It opens in the session's copy, not in your folder. `drive click "#r-term"`, `drive click "#term-screen"`, `drive type "#term-keys" 'git branch --show-current; echo tide $((40+2))' --enter`, `drive wait "tide 42" "#term-screen"`, `drive wait "lala/" "#term-screen"`.
+- **Change your mind.** `drive click "#r-changes"`, `drive press "Bring into main" "#body"`, `drive press "Cancel" ".dlg"`, `drive in project test ! -e hello.txt`.
+- **Bring it in.** `drive press "Bring into main" "#body"`, `drive press "Bring into main" ".dlg"`, `drive wait "The work is in main now." "#toast"`, `drive in project grep -q "hello 1" hello.txt`. Nothing was pushed: `drive in remote sh -c 'test $(git rev-list --count main) = 1'`.
+- **Close.** `drive doctor`, `drive stop`.
+
+## Gotchas
+
+- The changes come from git a moment after the work ends. Wait for the words.
+- *Push* goes to the remote called origin. Here that is a folder, so it says nothing about GitHub or a sign-in.
