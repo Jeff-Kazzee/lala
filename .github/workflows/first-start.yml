@@ -1,7 +1,9 @@
-# What a stranger sees in the first minute on Windows, and what the app connects to there. Start it by hand before a release.
+# What a stranger sees in the first minute on Windows, and what the app connects to there. It runs for every version tag, or by hand.
 name: first start
 on:
   workflow_dispatch:
+  push:
+    tags: ["v*"]
 permissions:
   contents: read
 jobs:
