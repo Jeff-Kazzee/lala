@@ -247,6 +247,12 @@ async function move(el, step) {
 }
 
 const themes = [["sea birds", "Sea birds"], ["stars and constellations", "Stars"], ["sailors and explorers of long ago", "Old sailors"], ["rivers", "Rivers"], ["", "No names, just roles"]];
+/// Show a dropdown as it was drawn. It takes a new one: WebKit keeps the user's last choice, and says nothing when it is picked again.
+function putBack(el) {
+  const fresh = el.cloneNode(true), had = el === document.activeElement;
+  el.replaceWith(fresh);
+  if (had) fresh.focus({ preventScroll: true });
+}
 /// Save one of Lala's own settings.
 const keepSet = async (x) => { await did("set", { settings: { ...V.settings, ...x } }); await refreshNow(); draw(); };
 
@@ -342,12 +348,12 @@ const does = {
   notify: async (_, el) => { keepSet({ notify: el.checked }); },
   mode: async (_, el) => {
     const mode = el.value;
-    el.value = V.settings.mode;
+    putBack(el);
     if (mode !== "full" || (await sure("new sessions"))) keepSet({ mode });
   },
   names: async (_, el) => {
     let names = el.value;
-    el.value = V.settings.names;
+    putBack(el);
     if (names === "*") names = (await ask({ title: "What should the names be about?", yes: "Use it", fields: [{ name: "v", label: "Theme", place: "kinds of tea", need: true, hint: "One line, up to 60 letters. A model picks the names, so tell Lala if one is off." }] }))?.v;
     if (names !== undefined) keepSet({ names });
   },
