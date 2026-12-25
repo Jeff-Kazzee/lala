@@ -23,6 +23,13 @@ function sizes() {
 }
 const width = (p, s) => (p === "left" ? s.left : s.side);
 
+/// Note how far every pane is scrolled, and get a function that puts it back. A web view forgets it when it hides or moves
+/// one. A chat that was at its end goes to its end, whatever came in meanwhile.
+export function places() {
+  const was = $$(".panes .scroll,.panes .list").map((e) => [e, e.scrollTop, e.id === "log" && e.scrollHeight - e.scrollTop - e.clientHeight < 90]);
+  return () => { for (const [e, top, end] of was) e.scrollTop = end ? e.scrollHeight : top; };
+}
+
 /// Put the panes where they belong. Safe to call at any time.
 export function lay() {
   box.dataset.wide = wide();
@@ -49,9 +56,9 @@ export function lay() {
   box.dataset.big = big;
   if (row.every((e, i) => e === box.children[i])) return;
   // Moving an element can lose its scrolling and the keyboard. Browsers that can move it whole keep both.
-  const was = $$(".panes .scroll,.panes .list").map((e) => [e, e.scrollTop]), on = document.activeElement;
+  const again = places(), on = document.activeElement;
   for (const e of row) if (box.moveBefore) box.moveBefore(e, null); else box.append(e);
-  for (const [e, top] of was) e.scrollTop = top;
+  again();
   if (on !== document.activeElement) on.focus({ preventScroll: true });
 }
 

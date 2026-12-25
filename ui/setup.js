@@ -3,7 +3,7 @@
 import { E } from "./text.js";
 import { $, ago, ask, busy, call, clock, day, did, invoke, list, put, refill, sw, toast } from "./kit.js";
 import { V, act, addProject, allowed, inProject, light, look, pick, refreshNow } from "./app.js";
-import { back, changed, lay } from "./panes.js";
+import { back, changed, lay, places } from "./panes.js";
 import { at as here, changePi, models, modes, nameOf, pi, readPi, sure } from "./compose.js";
 
 const page = $("#setup"), nav = $("#setup-nav"), main = $("#setup-main");
@@ -13,13 +13,14 @@ const sections = [
   ["Mazu"],
   ["guard", "Guardrails"], ["ensembles", "Ensembles"], ["schedules", "Schedules"], ["hooks", "Hooks"], ["memory", "Memory"], ["projects", "Projects"], ["archive", "Archive"], ["look", "Look and keys"],
 ];
-let on = "models", where = "", own = null, found = null, tried = null, text = null, moving = "";
+let on = "models", again = null, where = "", own = null, found = null, tried = null, text = null, moving = "";
 const k = () => pi[where];
 
 export const isOpen = () => !page.hidden;
 export function openSetup(section = on) {
   if (page.hidden) where = here();
   if (!inProject(where)) where = "";
+  again ??= places();
   page.hidden = false;
   $(".panes").hidden = true;
   document.body.dataset.setup = "";
@@ -28,8 +29,10 @@ export function openSetup(section = on) {
 export function closeSetup() {
   page.hidden = true;
   $(".panes").hidden = false;
-  lay();
   delete document.body.dataset.setup;
+  lay();
+  again?.();
+  again = null;
   $("#m").focus();
 }
 

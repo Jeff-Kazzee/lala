@@ -669,6 +669,7 @@ box.addEventListener("keydown", (e) => {
 let atEnd = true;
 new ResizeObserver(() => { if (atEnd) log.scrollTop = log.scrollHeight; }).observe(log);
 log.addEventListener("scroll", () => {
+  if (!log.clientHeight) return; // hidden behind Setup
   const left = log.scrollHeight - log.scrollTop - log.clientHeight;
   atEnd = left < 90;
   $("#now").hidden = left < 420;
