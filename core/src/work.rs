@@ -216,19 +216,25 @@ impl Mazu {
     /// Delete a project from Mazu with all its sessions and schedules. Its folder is never touched.
     pub fn delete_project(&self, id: &str) -> Result<(), String> {
         self.project(id)?;
-        let all: Vec<String> = hold(&self.book).sessions.values().filter(|s| s.project == id).map(|s| s.id.clone()).collect();
-        for s in all {
-            self.delete(&s)?;
+        let sessions = || hold(&self.book).sessions.values().filter(|s| s.project == id).map(|s| s.id.clone()).collect::<Vec<_>>();
+        loop {
+            for s in sessions() {
+                self.delete(&s)?;
+            }
+            for s in self.schedules().iter().filter(|s| s.project == id) {
+                self.delete_schedule(&s.id)?;
+            }
+            self.term_close(id);
+            self.forbid(|r| r.project.as_deref() == Some(id))?;
+            let mut b = hold(&self.book);
+            // A schedule may have started one in the meantime. From here on nobody can: a new session needs its project.
+            if b.sessions.values().any(|s| s.project == id) {
+                continue;
+            }
+            b.projects.retain(|p| p.id != id);
+            store::write_json(&self.home.join("projects.json"), &b.projects)?;
+            break;
         }
-        self.term_close(id);
-        for s in self.schedules().iter().filter(|s| s.project == id) {
-            self.delete_schedule(&s.id)?;
-        }
-        self.forbid(|r| r.project.as_deref() == Some(id))?;
-        let mut b = hold(&self.book);
-        b.projects.retain(|p| p.id != id);
-        store::write_json(&self.home.join("projects.json"), &b.projects)?;
-        drop(b);
         self.changed(id);
         Ok(())
     }

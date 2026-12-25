@@ -355,8 +355,12 @@ impl Mazu {
         }
         let id = format!("{}-{}", store::slug(&title, 32), &new_id()[4..]);
         let s = Session { id: id.clone(), project: project.into(), title, created: now(), updated: now(), choice: start.choice.clone(), mode: start.mode.unwrap_or(self.settings().mode), ..Default::default() };
+        let mut b = hold(&self.book);
+        if !b.projects.iter().any(|p| p.id == s.project) {
+            return Err("That project was just deleted.".into());
+        }
         store::write_json(&self.dir(&id).join("session.json"), &s)?;
-        hold(&self.book).sessions.insert(id.clone(), s);
+        b.sessions.insert(id.clone(), s);
         Ok(id)
     }
 
