@@ -145,7 +145,7 @@ export const cycleMode = () => { const l = ["auto", "plan", "ask"]; setMode(l[(l
 
 /// The row under the text box.
 export function bar() {
-  const c = choice(), m = model(c.real), s = session(), git = inProject(at())?.git;
+  const c = choice(), m = model(c.real), s = session(), p = inProject(at());
   $("#b-mode").textContent = modes[c.mode][0];
   $("#b-mode").classList.toggle("bad", c.mode === "full");
   const t = level(m, c.level);
@@ -155,7 +155,7 @@ export function bar() {
   $("#b-full").textContent = `${full}% full`;
   $("#b-full").title = full ? `Lala's memory of this session holds ${big(s.context)} of ${big(m.context)} tokens.` : "";
   $("#b-full").classList.toggle("bad", full > 80);
-  $("#box").textContent = !at() ? "" : s?.settled ? "This one is settled. Write to bring it back." : !git ? "This folder isn't in git, so agents change it directly." : { ask: "Every change and command waits for your yes.", plan: "Nothing changes before you say yes to a plan.", full: "Agents work in their own copy, and nothing waits for your yes.", auto: "Agents work in their own copy. A model judges the risky steps and asks you when it isn't sure." }[c.mode];
+  $("#box").textContent = !at() ? "" : s?.settled ? "This one is settled. Write to bring it back." : p?.unborn ? "This folder has no commit yet, so agents change it directly. After a first commit, each session gets its own copy." : !p?.git ? "This folder isn't in git, so agents change it directly." : { ask: "Every change and command waits for your yes.", plan: "Nothing changes before you say yes to a plan.", full: "Agents work in their own copy, and nothing waits for your yes.", auto: "Agents work in their own copy. A model judges the risky steps and asks you when it isn't sure." }[c.mode];
   const q = s?.queued ?? [];
   put($("#queue"), q.map((t, i) => `<div><span>${E(t)}</span><button class="link" data-now="${i}" data-k="qn${i}">Send now</button><button class="link" data-drop="${i}" data-k="qd${i}">Remove</button></div>`).join(""));
   $("#queue").hidden = !q.length;

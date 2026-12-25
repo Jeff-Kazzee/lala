@@ -413,7 +413,7 @@ async function readWork() {
   if (right === "changes") changes();
 }
 function changes() {
-  if (!work) return put($("#body"), `<p class="note" id="empty">${cur ? (inProject(session()?.project)?.git ? "Nothing has changed yet. Agents work in a copy of the project, and what they change shows up here." : "This folder isn't in git, so Lala can't show what changed.") : "Pick a session to see what it changed."}</p>`);
+  if (!work) return put($("#body"), `<p class="note" id="empty">${cur ? (inProject(session()?.project)?.git ? "Nothing has changed yet. Agents work in a copy of the project, and what they change shows up here." : inProject(session()?.project)?.unborn ? "This folder has no commit yet, so Lala can't show what changed. After a first commit, each session gets its own copy." : "This folder isn't in git, so Lala can't show what changed.") : "Pick a session to see what it changed."}</p>`);
   const w = work, parts = w.diff.split(/^(?=diff --git )/m).filter(Boolean), of = (p) => parts.find((t) => t.includes(`\n+++ b/${p}`) || t.includes(`\n--- a/${p}`)) ?? "";
   const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
   const state = [w.loose ? `${many(w.loose, "file", "files")} not committed` : "", w.ahead ? `${many(w.ahead, "commit", "commits")} not in ${w.into || "your branch"} yet` : "", w.pushed ? "pushed" : ""].filter(Boolean).join(", ") || "Nothing left to do";
@@ -779,6 +779,7 @@ try {
   await pick(V.sessions.find((s) => s.state === "needs")?.id ?? V.sessions.find((s) => !s.settled)?.id ?? null);
   if (window.timing) requestAnimationFrame(() => requestAnimationFrame(() => invoke("usable"))); // dev/measure.mjs
   setInterval(left, 60_000);
+  addEventListener("focus", refresh); // a first commit made elsewhere changes where agents work
 } catch (e) {
   $("#title").textContent = "Lala can't start";
   $("#tail").innerHTML = `<p class="msg">${E(e)}</p>`;

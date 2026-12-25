@@ -18,7 +18,7 @@ use guard::Rule;
 use pi::{Fail, Spec};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -103,8 +103,10 @@ pub struct Agent {
 pub struct ProjectView {
     #[serde(flatten)]
     pub project: Project,
-    /// Without git there is no separate copy, so agents change the folder itself.
+    /// Without git or a first commit there is no separate copy, so agents change the folder itself.
     pub git: bool,
+    /// It is in git, but has no commit yet.
+    pub unborn: bool,
 }
 
 #[derive(Serialize)]
@@ -155,6 +157,8 @@ pub struct Lala {
     guard: Mutex<()>,
     /// What plugins show, by session and key.
     lines: Mutex<BTreeMap<(String, String), String>>,
+    /// Folders seen with a commit, so that not every look at the projects has to ask git.
+    born: Mutex<HashSet<String>>,
     desk: Mutex<Option<Arc<AtomicBool>>>,
     terms: Mutex<BTreeMap<String, Arc<term::Term>>>,
     schedule_lock: Mutex<()>,
@@ -233,6 +237,7 @@ impl Lala {
             settings: Mutex::new(store::read_json(&home.join("settings.json")).unwrap_or_default()),
             guard: Mutex::new(()),
             lines: Mutex::default(),
+            born: Mutex::default(),
             desk: Mutex::default(),
             terms: Mutex::default(),
             schedule_lock: Mutex::default(),
@@ -586,8 +591,14 @@ impl Lala {
             SessionView { state: if !s.asks.is_empty() { "needs" } else if working { "working" } else { "" }, ensemble, queued: s.pending.iter().skip(taken).filter(|_| taken > 0).map(|p| p.text.clone()).collect(), lines, session: s.clone() }
         }).collect();
         sessions.sort_by_key(|s| std::cmp::Reverse(s.session.updated));
-        let projects = b.projects.iter().map(|p| ProjectView { git: Path::new(&p.path).join(".git").exists(), project: p.clone() }).collect();
+        let projects = b.projects.clone();
         drop(b);
+        let projects = projects.into_iter().map(|project| {
+            let (dir, mut born) = (Path::new(&project.path), hold(&self.born));
+            let there = dir.join(".git").exists();
+            let git = there && (born.contains(&project.path) || tools::git(dir, &["rev-parse", "--verify", "HEAD"]).is_ok() && born.insert(project.path.clone()));
+            ProjectView { git, unborn: there && !git, project }
+        }).collect();
         View { settings: self.settings(), projects, sessions, agents }
     }
 

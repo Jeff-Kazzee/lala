@@ -86,6 +86,30 @@ fn one_failed_check_is_a_fail_whatever_the_checker_says() {
 }
 
 #[test]
+fn a_folder_without_a_commit_is_shown_as_one_agents_change_directly() {
+    let w = world();
+    let dir = w.home.with_file_name("fresh");
+    std::fs::create_dir(&dir).unwrap();
+    let git = |a: &[&str]| tools::git(&dir, a).unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    let m = w.open();
+    let p = m.add_project(&dir).unwrap().id;
+    let shown = || { let v = serde_json::to_value(m.view().projects).unwrap(); (v[0]["git"] == true, v[0]["unborn"] == true) };
+    assert_eq!(shown(), (false, true), "before any work starts");
+    let id = m.new_run(&p, "build", "case-fresh").unwrap();
+    let q = asked(&m, &id, Kind::End);
+    assert!(dir.join("hello.txt").exists() && !m.own(&id).exists(), "and that is what happens");
+    m.answer(&id, &q.id, false).unwrap();
+    // The first commit, made while Lala is open.
+    git(&["add", "-A"]);
+    git(&["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "first"]);
+    assert_eq!(shown(), (true, false));
+    m.send_ensemble(&id, "build", "again case-fresh-again", &[]).unwrap();
+    asked(&m, &id, Kind::End);
+    assert!(m.own(&id).join("hello.txt").exists(), "the next ensemble has a copy");
+}
+
+#[test]
 fn a_loop_that_never_passes_stops_and_asks() {
     let w = world();
     let m = w.open();
