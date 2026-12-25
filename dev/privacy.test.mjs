@@ -26,6 +26,27 @@ assert.equal(links.status, 1, `${old} is still in ${links.stdout}`);
 // The recorder has to notice somebody who does call out, or its silence means nothing. None of these leads anywhere.
 const recorded = (log, ...cmd) => ["strace", ["-f", "-s", "200", "-e", "trace=connect,sendto,sendmsg,sendmmsg,execve,clone,clone3,fork,vfork", "-e", "signal=none", "-o", at(log), ...cmd]];
 execFileSync(...recorded("control.log", "node", "-e", "require('dns').lookup('caught.invalid', () => {}); require('net').connect(9, '192.0.2.1').on('error', () => {}); require('dgram').createSocket('udp4').send('x', 9, '192.0.2.2'); require('net').createServer().listen('/tmp/resolver.sock', () => require('net').connect('/tmp/resolver.sock')); setTimeout(process.exit, 1500)"));
+// Two messages in one call, and messages to a socket on this computer. Node has no way to do either on purpose.
+execFileSync("cc", ["-x", "c", "-", "-o", at("talk")], { input: `
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+int main(void) {
+  struct iovec x = { "x", 1 };
+  struct sockaddr_in to[2] = {{ AF_INET, htons(9), { inet_addr("192.0.2.3") } }, { AF_INET, htons(9), { inet_addr("192.0.2.4") } }};
+  struct mmsghdr two[2] = {{{ &to[0], sizeof to[0], &x, 1 }}, {{ &to[1], sizeof to[1], &x, 1 }}};
+  sendmmsg(socket(AF_INET, SOCK_DGRAM, 0), two, 2, 0);
+  struct sockaddr_un at[2] = {{ AF_UNIX, "/tmp/one.sock" }, { AF_UNIX, "/tmp/two.sock" }};
+  for (int i = 0; i < 2; i++) bind(socket(AF_UNIX, SOCK_DGRAM, 0), (void *)&at[i], sizeof at[i]);
+  struct mmsghdr near = {{ &at[1], sizeof at[1], &x, 1 }};
+  struct msghdr one = { &at[0], sizeof at[0], &x, 1 };
+  int s = socket(AF_UNIX, SOCK_DGRAM, 0);
+  sendmsg(s, &one, 0);
+  sendmmsg(s, &near, 1, 0);
+}` });
+execFileSync(...recorded("talk.log", at("talk")));
 
 // With a key for a real provider Pi would fetch its model list, if Lala ever forgot to start it offline.
 const PI = "/work/.cache/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js";
@@ -55,24 +76,30 @@ model.kill();
 // ---- who talked to whom. A thread belongs to the program that started it.
 function read(log) {
   const ran = {}, parent = {}, who = (p) => ran[p] ?? (parent[p] ? who(parent[p]) : "?"), seen = {}, programs = new Set();
-  const lines = readFileSync(at(log), "utf8").split("\n"), add = (to, p) => (seen[to] ??= new Set()).add(who(p));
+  const lines = [], half = {}, add = (to, p) => (seen[to] ??= new Set()).add(who(p));
+  // Two programs at once cut each other's lines in half. Put the halves together again.
+  for (const l of readFileSync(at(log), "utf8").split("\n")) {
+    const p = l.match(/^\d+/)?.[0];
+    if (l.endsWith("<unfinished ...>")) half[p] = l.slice(0, -16);
+    else if (half[p] && / resumed>/.test(l)) { lines.push(half[p] + l.replace(/^.*? resumed>/, "")); delete half[p]; } else lines.push(l);
+  }
+  lines.push(...Object.values(half));
   for (const l of lines) { const m = l.match(/^(\d+) .*(?:clone3?|v?fork)\b.* = (\d+)$/); if (m) parent[m[2]] = m[1]; }
   for (const l of lines) {
     const p = l.match(/^\d+/)?.[0], run = l.match(/execve\("([^"]+)", \[(.*?)\]/);
     if (run && !/ = -1 /.test(l)) programs.add(ran[p] = run[1].split("/").pop() + (/pi-coding-agent/.test(run[2]) ? " (Pi)" : ""));
-    const to = l.match(/sin6?_port=htons\((\d+)\).*?(?:inet_addr\("|inet_pton\(AF_INET6, ")([^"]+)/);
-    if (to) add(`${to[2]} port ${to[1]}`, p);
-    if (/ sendmsg\(/.test(l)) continue; // the window talks to the screen this way, and that is no question
+    for (const [, port, to] of l.matchAll(/sin6?_port=htons\((\d+)\).*?(?:inet_addr\("|inet_pton\(AF_INET6, ")([^"]+)/g)) add(`${to} port ${port}`, p);
     // A program on this computer that looks names up or sends for others. The screen and the desktop's own bus are neither.
-    const at = l.match(/connect\(.*sun_path=(@?"[^"]+)".* = 0$/)?.[1].replace('"', '');
-    if (at && !/X11-unix|dbus|\/bus|at-spi/.test(at)) add("socket " + at, p);
+    if (!/ = -1 /.test(l)) for (const [, to] of l.matchAll(/sun_path=@?"([^"]+)"/g)) if (!/X11-unix|dbus|\/bus|at-spi/.test(to)) add("socket " + to, p);
+    if (/ sendmsg\(/.test(l)) continue; // the window talks to the screen this way, and that is no question
     // A question to a name server: twelve bytes, then the name with a length before each part.
     for (const [, q] of l.matchAll(/\\1(?:\\0){6}((?:\\[0-7]{1,3}|\\[tnvfr]|[^\\"])+?)\\0/g)) add("looked up " + q.replace(/\\([0-7]{1,3}|[tnvfr])/g, ".").slice(1), p);
   }
   return { seen, programs: [...programs], out: Object.keys(seen).filter((to) => to !== `127.0.0.1 port ${port}`) };
 }
-const control = read("control.log"), { seen, programs, out } = read("lala.log");
+const control = read("control.log"), talk = read("talk.log"), { seen, programs, out } = read("lala.log");
 assert.ok(["192.0.2.1 port 9", "192.0.2.2 port 9", "socket /tmp/resolver.sock"].every((o) => control.out.includes(o)) && control.out.some((o) => /caught.invalid/.test(o)), "the recorder misses things: " + control.out);
+assert.deepEqual(talk.out.sort(), ["192.0.2.3 port 9", "192.0.2.4 port 9", "socket /tmp/one.sock", "socket /tmp/two.sock"], "the recorder misses messages");
 console.log("programs started: " + programs.join(", "));
 for (const [to, by] of Object.entries(seen)) console.log(`${to}: ${[...by].join(", ")}`);
 assert.ok(programs.includes("node (Pi)") && programs.includes("WebKitNetworkProcess"), "Pi and the window were both watched");
