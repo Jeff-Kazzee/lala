@@ -1,5 +1,6 @@
 // Mazu's window. It shows what the Rust core knows and sends back what you click. It keeps no work of its own.
 import { scene, boat } from "./scene.js";
+import { hand, her, part } from "./wedding/crew.js";
 import { E, inline, md, diff } from "./text.js";
 import { $, $$, ago, ask, big, call, calm, clock, copy, day, dayIn, did, invoke, listen, menu, put, toast, undoIt } from "./kit.js";
 import { bar, boxKey, centre, cycleMode, cycleThinking, givePics, pi, pickMode, pickModel, plus, readPi, runOwn, starting, takePics, thumbs, tidy } from "./compose.js";
@@ -136,8 +137,9 @@ function sky() {
   fleet();
 }
 
-/// Every ensemble member is a boat. Mazu itself stays home, in the pavilion.
-const slots = [2130, 2470, 1800, 1480, 1200, 920], boats = new Map(), home = [2960, 318, 0.9];
+/// Every ensemble member is a woman in a boat of her own. Mazu itself, with the crown, stays home in the pavilion.
+const slots = [2130, 2470, 1800, 1480, 1200, 920], boats = new Map(), home = [2960, 318, 0.9], lead = [2772, 301, 0.25, -1], aboard = [-10, 9, 0.36];
+const berth = (slot) => [slots[slot], 302 + ((slot * 5) % 13), 1.24 - ((slot * 7) % 3) * 0.09];
 function place(el, [x, y, k]) {
   el.style.setProperty("--x", x + "px");
   el.style.setProperty("--y", y + "px");
@@ -154,7 +156,8 @@ function fleet() {
       const slot = slots.findIndex((_, i) => ![...boats.values()].some((o) => o.slot === i));
       if (slot < 0) continue; // the lake is full; the inbox still lists everyone
       const el = document.createElementNS("http://www.w3.org/2000/svg", "g");
-      el.innerHTML = boat + `<text class="tag" x="4" y="50" text-anchor="middle">${E(a.name)}</text>`; // the role is in the label and beside the steps
+      const look = part(a.role, [...boats.values()].map((o) => o.look));
+      el.innerHTML = boat[0] + her(look, ...aboard) + boat[1] + `<text class="tag" x="4" y="50" text-anchor="middle">${E(a.name)}</text>`; // the role is in the label and beside the steps
       el.setAttribute("tabindex", "0");
       el.setAttribute("role", "button");
       el.dataset.s = a.session;
@@ -163,8 +166,8 @@ function fleet() {
       $("#water").append(el);
       el.getBoundingClientRect(); // start at the pavilion, then sail
       el.classList.remove("home");
-      place(el, [slots[slot], 302 + ((slot * 5) % 13), 1.24 - ((slot * 7) % 3) * 0.09]);
-      boats.set(key, (b = { el, slot }));
+      place(el, berth(slot));
+      boats.set(key, (b = { el, slot, look }));
     }
     b.el.classList.toggle("needs", a.state === "needs");
     b.el.setAttribute("aria-label", `${a.name}${a.name === a.role ? "" : `, ${a.role}`}, on ${session(a.session)?.title ?? "a session"}${a.state === "needs" ? ", needs you" : ""}`);
@@ -178,6 +181,18 @@ function fleet() {
     place(el, home);
     setTimeout(() => el.remove(), 3600);
   }
+  tie();
+}
+/// One length of red silk runs from the lead through everyone's hands. It is tied again when they have arrived.
+let tied = "";
+function tie() {
+  const at = [hand(...lead), ...[...boats.values()].map(({ slot }) => { const [x, y, k] = berth(slot), [a, b] = hand(...aboard); return [x + a * k, y + b * k]; }).sort((a, b) => b[0] - a[0])].map((p) => p.map(Math.round));
+  const line = at.length < 2 ? "" : "M" + at[0] + at.slice(1).map(([x, y], i) => { const [u, v] = at[i], sag = Math.min(44, 8 + (u - x) * 0.07); return `C${[u + (x - u) * 0.3, v + sag, u + (x - u) * 0.7, y + sag, x, y].map(Math.round)}`; }).join("");
+  if (line === tied) return;
+  tied = line;
+  const silk = $("#ribbon");
+  silk.classList.remove("on");
+  if (line) setTimeout(() => { if (tied === line) { silk.setAttribute("d", line); silk.classList.add("on"); } }, 3200);
 }
 
 // ---- middle
@@ -718,6 +733,7 @@ for (const [l, f] of [[tabs, tab], [rtabs, (b) => side(b.dataset.side)]]) {
 // ---- begin
 
 $("#scene").innerHTML = scene;
+$("#water").innerHTML = her(0, ...lead) + '<path id="ribbon"/>';
 light(look());
 addEventListener("resize", label);
 addEventListener("panes", label);

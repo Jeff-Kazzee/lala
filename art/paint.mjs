@@ -69,13 +69,13 @@ export const defs=`<defs>${lg("sky",stop(0,"sky1"),stop(.4,"sky2"),stop(.68,"sky
 export const glowDef=`<defs><radialGradient id="glow"><stop offset="0" stop-color="var(--glow)" stop-opacity=".85"/><stop offset=".35" stop-color="var(--glow)" stop-opacity=".3"/><stop offset="1" stop-color="var(--glow)" stop-opacity="0"/></radialGradient></defs>`;
 export const scene=bg+`<rect width="3200" height="400" filter="url(#silk)" opacity="var(--stain)"/><rect width="3200" height="400" filter="url(#weave)" opacity=".34"/>`+glowDef+pavilion+crane;
 
-// One boat, drawn around 0,0. The window places it and writes its name.
+// One boat, drawn around 0,0, in two parts: the window puts a woman between them, places it and writes its name.
 export function boat(){fine=10;let s="";
   s+=S(brush([[-74,20],[-20,24],[40,22],[86,18]],3,{taper:.5}),"var(--ripple)",.7)+S(brush([[-50,30],[0,33],[56,29]],2.4,{taper:.5}),"var(--ripple)",.5)+S(brush([[-96,14],[-80,18],[-58,18]],2),"var(--ripple)",.5);
   s+=`<path d="M-54 14C-30 26 34 26 60 12L48 22C20 34-24 32-44 24Z" fill="var(--ink)" opacity=".16"/>`;
+  const under=s; s="";
   s+=`<path class="hull" d="M-68-9C-52 6-32 15 0 15C34 15 58 5 76-17C56-5 32 0 0 0C-30 0-52-3-68-9Z" fill="var(--hull)"/>`+S(brush([[-68,-9],[-40,-1],[0,1],[40,-3],[76,-17]],2.6),"var(--ink)",.8)+S(brush([[-52,1],[0,9],[52,0]],1.3),"var(--ink)",.45);
-  s+=`<path d="M-32 0C-34-30 16-32 18-1Z" fill="var(--mat)"/>`;for(let i=0;i<5;i++)s+=S(brush([[-28+i*10,-1],[-24+i*8.5,-18],[-15+i*4.500,-24]],1.2),"var(--ink)",.45);s+=S(brush([[-32,0],[-30,-19],[-8,-25],[13,-19],[18,-1]],2.2),"var(--ink)",.75);
   s+=S(brush([[44,-4],[46,-36],[45,-66]],3,{taper:.05}),"var(--bark)")+S(brush([[43,-63],[54,-67],[66,-63]],2.2),"var(--bark)");
   s+=`<path class="beam" d="M58 20C56 34 60 46 64 58C70 46 72 34 70 18Z" fill="var(--glow)" opacity=".5"/>`;
   s+=lantern(65,-40,.95);
-  return `<g class="bob"><rect x="-84" y="-76" width="176" height="112" fill="transparent"/>${s}</g>`}
+  return [`<g class="bob"><rect x="-84" y="-112" width="176" height="148" fill="transparent"/>${under}`,`${s}</g>`]}

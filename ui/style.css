@@ -51,6 +51,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:poin
 .boat.needs .glow{opacity:1}.boat.needs .beam{opacity:.5}
 .boat.needs .shade,.on .shade{fill:var(--verm)}
 .soft .glow{opacity:.55}:root[data-mode=night] .soft .glow{opacity:1}
+#ribbon{fill:none;stroke:#d9302c;stroke-width:3.4;stroke-linecap:round;opacity:0;transition:opacity .8s;pointer-events:none}#ribbon.on{opacity:1}
 .boat:hover .hull,.boat:focus-visible .hull{fill:var(--jade)}
 .tag{font-size:calc(31px/var(--k));fill:var(--text);font-weight:700}
 .boat.home .tag{opacity:0}
@@ -361,7 +362,7 @@ select{appearance:none;font:inherit;color:inherit;background:var(--field) url("d
   .setup{grid-template-columns:262px minmax(0,1fr)}.setup>main{padding-inline:20px}
 }
 @media(max-width:639px){
-  .paint{height:124px}.paint .mid,.tag,#sum span{display:none}
+  .paint{height:124px}.paint .mid,.tag,#ribbon,#sum span{display:none}
   .wm{font-size:26px}
   .panes{grid-template-columns:minmax(0,1fr)}
   .panes>*,.sep{display:none}
@@ -386,4 +387,4 @@ select{appearance:none;font:inherit;color:inherit;background:var(--field) url("d
   .tool{min-height:44px}.opt{padding-block:10px}.dots{width:44px;height:44px}
   .tool#b-full{display:none}
 }
-@media(prefers-reduced-motion:reduce){.bob{animation:none}.boat{transition:none}}
+@media(prefers-reduced-motion:reduce){.bob{animation:none}.boat,#ribbon{transition:none}}
