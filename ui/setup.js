@@ -2,6 +2,7 @@
 // The second half is Mazu's: ensembles, schedules, hooks, memory, projects and how the window looks.
 import { E } from "./text.js";
 import { $, ago, ask, busy, call, clock, day, did, invoke, list, put, refill, sw, toast } from "./kit.js";
+import { mode as wedding, wed } from "./wedding/opening.js";
 import { V, act, addProject, allowed, inProject, light, look, pick, refreshNow } from "./app.js";
 import { back, changed, lay, places } from "./panes.js";
 import { at as here, changePi, models, modes, nameOf, pi, readPi, sure } from "./compose.js";
@@ -156,6 +157,7 @@ const draws = {
     const s = V.settings, mac = navigator.platform.startsWith("Mac"), key = (t) => t.split(" ").map((x) => `<kbd>${E(mac ? x.replace("Ctrl", "⌘").replace("Alt", "⌥") : x)}</kbd>`).join("");
     return head("Look and keys", "") +
       item("Light", "", `<select data-do="light" aria-label="Light" data-k="light">${[["", "Like the computer"], ["day", "Day"], ["night", "Night"]].map(([v, l]) => `<option value="${v}"${v === look() ? " selected" : ""}>${l}</option>`).join("")}</select>`) +
+      item("The wedding", "Plays when Mazu opens: the whole story the first time, then only the end. Any key skips it.", btn("Play it", 'data-do="wed"') + sw(wedding() !== "off", 'data-do="wedding"', "Play the wedding when Mazu opens")) +
       item("Panes", "Drag the lines between them to resize. Drag the small handle on top of one to move it, or click it.", changed() ? btn("Put them back", 'data-do="panes"') : "") +
       item("Tell me when something needs me", "A notice from your computer, only while Mazu is in the background.", sw(s.notify, 'data-do="notify"', "Tell me when something needs me")) +
       `<h2>Keys</h2><dl class="keys">${[["Go anywhere", "Ctrl K"], ["New session", "Ctrl N"], ["Pick a model", "Ctrl L"], ["Next thinking level", "Alt T"], ["Next mode", "Alt M"], ["Next or previous session", "Alt ↓ ↑"], ["Files, changes, terminal", "Alt 1 2 3"], ["Terminal", "Ctrl `"], ["Hide the right side", "Ctrl B"], ["Settle", "Ctrl E"], ["Setup", "Ctrl ,"], ["Bigger or smaller", "Ctrl + −"], ["New line", "Shift Enter"]].map(([t, x]) => `<dt>${t}</dt><dd>${key(x)}</dd>`).join("")}</dl>
@@ -326,6 +328,8 @@ const does = {
   "s-delete": async (d) => { if (await act.remove(d.id)) refreshOwn(); },
   "copy-off": async (d) => { if (await ask({ title: "Remove this copy?", text: "The files nobody committed are gone for good. Commits stay on the session's branch.", yes: "Remove", bad: true })) { await did("drop_copy", { id: d.id }); refreshOwn(); } },
   light: (_, el) => light(el.value),
+  wed: () => wed(true),
+  wedding: (_, el) => localStorage.setItem("wedding", el.checked ? "seen" : "off"),
   panes: () => { back(); draw(); },
   notify: async (_, el) => { keepSet({ notify: el.checked }); },
   mode: async (_, el) => {

@@ -1,6 +1,7 @@
 // Mazu's window. It shows what the Rust core knows and sends back what you click. It keeps no work of its own.
 import { scene, boat } from "./scene.js";
 import { hand, her, part } from "./wedding/crew.js";
+import { wanted, wed } from "./wedding/opening.js";
 import { E, inline, md, diff } from "./text.js";
 import { $, $$, ago, ask, big, call, calm, clock, copy, day, dayIn, did, invoke, listen, menu, put, toast, undoIt } from "./kit.js";
 import { bar, boxKey, centre, cycleMode, cycleThinking, givePics, pi, pickMode, pickModel, plus, readPi, runOwn, starting, takePics, thumbs, tidy } from "./compose.js";
@@ -735,6 +736,8 @@ for (const [l, f] of [[tabs, tab], [rtabs, (b) => side(b.dataset.side)]]) {
 $("#scene").innerHTML = scene;
 $("#water").innerHTML = her(0, ...lead) + '<path id="ribbon"/>';
 light(look());
+if (wanted()) wed();
+document.body.classList.remove("wait");
 addEventListener("resize", label);
 addEventListener("panes", label);
 label();

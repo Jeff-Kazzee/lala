@@ -89,6 +89,30 @@ const watch = () => js("window.wrong = []; addEventListener('error', e => wrong.
 await open();
 await watch();
 
+// ---- the opening
+const caption = (words) => until(`"${words}"`, "const p = document.querySelector('#wedding p'); return p && p.classList.contains('on') && p.textContent.includes(arguments[0])", words);
+await caption("Seventeen agents");
+await shot("0-silk");
+await caption("Will you marry me?");
+await sleep(500);
+await shot("0-ask");
+await caption("there was a wedding");
+await sleep(900);
+await shot("0-bow");
+await caption("about that chip");
+await shot("0-wed");
+await until("the wedding to end by itself", "return !document.querySelector('#wedding')");
+await js("document.querySelector('#m').focus()");
+await wd("POST", `/session/${id}/refresh`, {});
+await watch();
+await until("only the end of it, the second time", "return !!document.querySelector('#wedding canvas')");
+assert.equal(await js("return document.querySelector('#wedding p').textContent"), "");
+await key("x");
+await until("any key to end it", "return !document.querySelector('#wedding')");
+assert.equal(await js("return document.querySelector('#m').value"), "", "the key that ends it goes nowhere else");
+await js("localStorage.setItem('wedding', 'off')");
+done("a wedding, once in full, and any key ends it");
+
 await has(".msg", "Answer 129");
 assert.equal(await js("return document.querySelectorAll('.msg').length"), 40);
 await has("#b-model", "Fake One");
@@ -498,6 +522,29 @@ await has("#inbox .note", "No projects yet.");
 assert.ok(existsSync(at("repo/README.md")) && !git("branch", "--list", "mazu/*").trim(), "only Mazu's own branches go");
 assert.equal(JSON.parse(readFileSync(at("mazu/projects.json"))).length, 0);
 done("deleting a project takes its sessions and leaves its folder");
+
+// ---- the opening can be played again, and turned off
+await key(",", { ctrl: true });
+await press("#setup-nav .row", "Look and keys");
+await press("#setup-main .link", "Play it");
+await caption("Seventeen agents");
+await click("#wedding");
+await until("a click to end it", "return !document.querySelector('#wedding')");
+await js("document.querySelector('[data-do=wedding]').click()");
+await wd("POST", `/session/${id}/refresh`, {});
+await until("the wedding, once it is on again", "return !!document.querySelector('#wedding canvas')");
+await click("#wedding");
+await until("a click to end it", "return !document.querySelector('#wedding')");
+await watch();
+await key(",", { ctrl: true });
+await press("#setup-nav .row", "Look and keys");
+await js("document.querySelector('[data-do=wedding]').click()");
+assert.deepEqual(await js("return wrong"), []);
+await wd("POST", `/session/${id}/refresh`, {});
+await watch();
+await has("#inbox .note", "No projects yet.");
+assert.equal(await js("return document.querySelector('#wedding')"), null);
+done("the wedding can be played again and turned off");
 
 assert.deepEqual(await js("return wrong"), []);
 await wd("DELETE", `/session/${id}`);
