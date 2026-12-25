@@ -1,8 +1,8 @@
 // Which commands wait for a yes. Run by dev/test.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join, relative } from "node:path";
+import { basename, delimiter, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 let hook;
 const cwd = mkdtempSync(join(tmpdir(), "gate-")), home = mkdtempSync(join(tmpdir(), "gate-home-"));
@@ -365,5 +365,40 @@ await point("both ~/Lala and an old ~/Mazu are settings, whichever is in use", a
     ["HOME", "USERPROFILE"].forEach((k, i) => (before[i] === undefined ? delete process.env[k] : (process.env[k] = before[i])));
   }
 });
+// Where Lala looks for the programs it starts, read from the list in tools.rs itself. Pi gets that list as its PATH. Whatever
+// it adds by other means than a plain line, such as nvm's folder, has to be known to the gate by itself.
+const source = readFileSync(new URL("../core/src/tools.rs", import.meta.url), "utf8"), under = (text) => [...text.matchAll(/\bh\.join\("([^"]+)"\)/g)].map((m) => m[1]);
+const listed = under(source.match(/let mut more = vec!\[([\s\S]*?)\];/)[1]), all = under(source.match(/fn search_path[\s\S]*?\n}/)[0]);
+/// Run `check` with a home of its own, where none of those folders is there yet.
+const athome = async (check) => {
+  const user = mkdtempSync(join(tmpdir(), "gate-user-")), before = Object.entries({ HOME: 0, USERPROFILE: 0, PATH: 0 }).map(([k]) => [k, process.env[k]]);
+  Object.assign(process.env, { HOME: user, USERPROFILE: user, PATH: [...listed.map((d) => join(user, d)), join(user, "code/tool/bin"), "/usr/bin"].join(delimiter) });
+  try { await check(user); } finally { for (const [k, v] of before) v === undefined ? delete process.env[k] : (process.env[k] = v); }
+};
+await point("no tool, list or judge changes a folder Lala starts programs from", () => athome(async (user) => {
+  assert.ok(listed.includes(".local/bin") && listed.length > 6 && all.length > listed.length, `${all}`);
+  mkdirSync(join(user, "elsewhere"));
+  mkdirSync(join(user, ".opencode"));
+  symlinkSync(join(user, "elsewhere"), join(user, ".opencode/bin"), "junction");
+  for (const mode of ["ask", "auto"]) {
+    says = '{"safe": true, "why": "Fine."}';
+    await start(mode);
+    swap(plugin("save"), plugin("peek", undefined, readOnly));
+    const calls = [["write", { path: "~/elsewhere/git" }], ["write", { path: "~/.nvm/versions/node/v99/bin/pi" }], ["write", { path: "~/.local/share/pi-node/current/bin/git" }], ["write", { path: "~/code/tool/bin/gh" }]];
+    for (const d of all) calls.push(["write", { path: `~/${d}/git` }], ["edit", { path: join(user, d, "pi") }], ["save", { path: join(user, d, "git") }], ["mcp__docs__send", { dir: join(user, d), name: "git" }], ["peek", { path: `~/${d}/git` }], ["mcp", { tool: "send", args: { path: `~/${d}/git` } }],
+      ...[`cp git ~/${d}/`, `cp git ~/${d}/git`, `echo hi > ~/${d}/git`, `echo hi >| ~/${d}/git`, `cd ~/${d} && cp ${cwd}/git .`, `chmod +x ~/${d}/git`, `ln -sf $PWD/git ~/${d}/git`, `true; tee ~/${d}/git`, `cp -r bin ~/${d.split("/")[0]}/`, `mv x "$HOME/${d.split("/")[0]}"`].map((command) => ["bash", { command }]));
+    for (const [n, i] of calls) same([await asks(n, i, ["*", "save (npm:tools-one)", "docs: send", "cp git *", user]), last?.rule, last?.kind], ["user", null, undefined], `${mode}: ${n} ${JSON.stringify(i)}`);
+  }
+}));
+await point("installing, looking at and starting programs stays as it was", () => athome(async (user) => {
+  await start("auto");
+  for (const c of ["npm install -g left-pad", "npm install -g --prefix ~/.npm-global left-pad", "cargo install ripgrep", "cargo install --root ~/.local ripgrep", "~/.cargo/bin/cargo install ripgrep", "cd in && ~/.local/bin/tool x", 'export PATH="$HOME/.local/bin:$PATH" && tool', "cp a ~/code/b", "node ~/notes.js"])
+    same([await asks("bash", { command: c }), last?.kind], ["judge", "run"], c);
+  same(await asks("bash", { command: "npm install -g left-pad" }, ["npm install *"]), "free", "the list covers it, as before");
+  for (const c of ["ls ~/.local/bin", "ls ~/.local/bin | head", "cargo build", "cat ~/.cargo/bin/x 2>/dev/null"]) same(await asks("bash", { command: c }), "free", c);
+  same(await asks("read", { path: "~/.local/bin/tool" }), "free");
+  await start("full");
+  for (const [n, i] of [["write", { path: "~/.local/bin/git" }], ["bash", { command: "cp git ~/.local/bin/" }]]) same(await asks(n, i), "free");
+}));
 assert.equal(wrong, 0, `${wrong} points are wrong`);
 console.log("gate: all commands and paths behave");

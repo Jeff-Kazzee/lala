@@ -3,7 +3,7 @@
 import { exec } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 
@@ -66,17 +66,35 @@ const outside = (cwd: string, p: string) => leaves(relative(real(cwd), real(at(c
 // Lala's folder is ~/Lala or an old ~/Mazu. Both count, whichever is in use and even if one isn't there: Lala may open it next time.
 const inUse = process.env.LALA_HOOKS ? dirname(process.env.LALA_HOOKS) : "", apps = [inUse, join(homedir(), "Lala"), join(homedir(), "Mazu")].filter(Boolean);
 const piHome = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), piHomes = [piHome, join(homedir(), ".pi", "agent")];
-const oursIn = /\b(allowed|hooks)\.json\b|\.pi[\\/]+agent\b/i;
-// A Mac takes ~/mazu for ~/Mazu, also when neither is there yet. Windows does too, and there relative() knows it.
-const spelt = (p: string) => (process.platform === "darwin" ? p.normalize("NFC").toLowerCase() : p);
+// Pi's installer puts Pi, Node and Git here. "current" in it is a link, so all of it counts.
+const piNode = join(process.platform === "win32" ? process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local") : join(homedir(), ".local", "share"), "pi-node");
+const oursIn = /\b(allowed|hooks)\.json\b|\.pi[\\/]+agent\b|\bpi-node[\\/]/i;
+// Windows and a Mac take ~/mazu for ~/Mazu, also when neither is there yet.
+const spelt = (p: string) => (process.platform === "darwin" ? p.normalize("NFC").toLowerCase() : process.platform === "win32" ? p.toLowerCase() : p);
+const within = (h: string, p: string) => p === h || p.startsWith(h + sep);
+/// Where a path is, and where a link leads that has this name. Changing either changes what is found there.
+const spots = (p: string) => [...new Set([real(p), join(real(dirname(p)), basename(p))].map(spelt))];
 /// If a path is one of those settings. A session's copy of the project and its notes are not. The .pi folder of a trusted project is: Pi runs what is in it.
 const settings = (trusted: string) => {
-  const [mine, whole] = [apps, trusted ? [...piHomes, join(trusted, ".pi")] : piHomes].map((l) => l.map((h) => spelt(real(h))));
-  return (p: string) => {
-    const place = spelt(real(p)), under = (h: string) => relative(h, place);
-    return whole.some((h) => !leaves(under(h))) || mine.some((h) => !leaves(under(h)) && !/^(work([\\/]|$)|sessions([\\/](?!.*\.jsonl?$)|$))/i.test(under(h)));
-  };
+  const [mine, whole] = [apps, [...piHomes, piNode, ...(trusted ? [join(trusted, ".pi")] : [])]].map((l) => l.flatMap(spots));
+  return (p: string) => spots(p).some((at) => whole.some((h) => within(h, at))
+    || mine.some((h) => within(h, at) && !/^(work([\\/]|$)|sessions([\\/](?!.*\.jsonl?$)|$))/i.test(at.slice(h.length + 1))));
 };
+
+// Lala starts pi, git, gh and node from the folders in PATH: search_path() in tools.rs is that list, and Pi gets it whole, with
+// the folders that aren't there yet. An agent that puts a "git" in one of those under the user's home would have Lala start it.
+// Of nvm's versions Lala takes the newest, so a new one counts too.
+const starting = [...(process.env.PATH ?? "").split(delimiter).filter(isAbsolute), join(homedir(), ".nvm", "versions", "node")];
+/// `inside`: a path in such a folder. `above`: a folder on the way to one, where a copy can bring the rest along.
+const programs = (cwd: string) => {
+  const home = spots(homedir()), here = spelt(real(cwd)), up = (h: string): string[] => (home.some((r) => h !== r && within(r, h)) ? [h, ...up(dirname(h))] : []);
+  const ways = starting.flatMap(spots).map(up).filter((w) => w.length), folders = [...new Set(ways.map((w) => w[0]))], over = new Set(ways.flatMap((w) => w.slice(1)).filter((h) => !within(h, here)));
+  return { inside: (p: string) => spots(p).some((at) => folders.some((h) => within(h, at))), above: (p: string) => spots(p).some((at) => over.has(at)) };
+};
+// Starting a program that lives there is no change to it, and neither is looking. A copy into a folder above can be one.
+const started = (c: string) => c.replace(/(^|&&|\|\||;|(?<!>)\|)[ \t]*(["']?)[^\s"'<>;&|=()]*[\\/][^\s"'<>;&|=()]*\2(?=\s|$)/g, "$1 x");
+const onlyLooks = (c: string) => c.replace(/\s2>&1(?=\s|$)|\s[12&]?>\s*\/dev\/null(?=\s|$)/g, " ").split(/&&|\|\||;|\|/).every(plainly);
+const places = /\b(cp|mv|ln|rm|rsync|tar|unzip|7z|copy|move|xcopy|robocopy|mklink|ren|(Copy|Move|New|Remove|Rename)-Item|Expand-Archive)\b|(^|[;&|(\r\n])\s*install\b/i;
 // The session's evidence folder is where agents keep a draft that doesn't belong in the project. The reports of each round are Lala's.
 // It counts only where Lala made it. If an agent puts a link in its place, a draft lands somewhere else and is held like any other file.
 const drafts = process.env.LALA_DRAFTS ?? "";
@@ -85,7 +103,7 @@ const isKey = (p: string) => keys.test(p) || keys.test(real(p)) || real(p) === r
 
 /// Every path a command may mean: variables filled in, quotes off, and each `cd` followed.
 const paths = (c: string, cwd: string): string[] => {
-  const fill = (s: string) => s.replace(/\$\{?(?:env:)?(\w+)\}?|%(\w+)%/gi, (all, a, b) => ((a ?? b) === "HOME" ? homedir() : process.env[a ?? b]) ?? all);
+  const fill = (s: string) => s.replace(/\$\{?(?:env:)?(\w+)\}?|%(\w+)%/gi, (all, a, b) => ((a ?? b) === "HOME" ? homedir() : /^path$/i.test(a ?? b) ? all : process.env[a ?? b]) ?? all);
   // A shell takes a backslash away. On Windows it can also be part of the path, so there both readings count.
   const bare = [fill(c.replace(/\\\r?\n/g, "").replace(/\\(.)/g, "$1")), ...(process.platform === "win32" ? [fill(c)] : [])];
   const found = new Set(bare.flatMap((b) => [...b.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => at(cwd, m[1] ?? m[2]))));
@@ -289,6 +307,8 @@ export default function (pi: any) {
     const named = [...new Set(bases.flatMap((b) => said.flatMap((t) => [at(b, t), ...paths(t, b)])))];
     if (said.some((t) => oursIn.test(t)) || named.some(settings(trusted))) return { why: "touches Lala's or Pi's own settings", what };
     const held = { why, what, kind: "tool", text, rule: by ? text : undefined, loud: true };
+    const { inside, above } = programs(cwd);
+    if (named.some((p) => inside(p) || above(p))) return { why: "touches the folders Lala starts programs from", what };
     if (named.some(isKey)) return { ...held, why: "opens sign-ins or keys", hit: keys, rule: undefined };
     // Reading is free when a tool says it only reads, but that is only its word for it.
     return looks && mode === "auto" ? undefined : held;
@@ -300,11 +320,12 @@ export default function (pi: any) {
     const { sourceInfo: from, annotations, namespace } = pi.getAllTools().find((t: any) => t.name === e.toolName) ?? {};
     const pis = !!from?.path?.startsWith("builtin:"), own = from?.source === "cli" && from.scope === "temporary" && from.origin === "top-level";
     if ((pis && !reading.test(e.toolName) && !handled.test(e.toolName)) || (!pis && !(own && lalas.test(e.toolName)))) return unknown(e, cwd, trusted, { from, pis, namespace, looks: !!annotations?.readOnlyHint });
-    const ours = settings(trusted);
+    const ours = settings(trusted), { inside, above } = programs(cwd);
     if (e.toolName === "bash" || e.toolName === "powershell") {
       const what = String(e.input.command ?? ""), text = what.trim(), run = { what, text, kind: "run" };
       const named = paths(what, cwd);
       if (!plainly(what) && (oursIn.test(what) || named.some(ours))) return { why: "touches Lala's or Pi's own settings", what };
+      if (!onlyLooks(what) && (paths(started(what), cwd).some(inside) || (places.test(what) && named.some(above)))) return { why: "touches the folders Lala starts programs from", what };
       const hit = asksFirst.find(([r]) => r.test(what)) ?? (named.some(isKey) ? [keys, "opens sign-ins or keys"] as const : undefined);
       if (hit) return { ...run, why: hit[1], rule: text, hit: hit[0], loud: true };
       return (mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd)) ? { ...run, why: "runs a command", rule: offer(text) } : undefined;
@@ -312,9 +333,10 @@ export default function (pi: any) {
     // From here on it is one of Pi's own tools for files, or Lala's own. Lala has no say over what is read, except for this.
     if ((e.toolName === "read" || e.toolName === "grep") && [e.input.path ?? ".", join(e.input.path ?? ".", "_")].some((p) => isKey(at(cwd, p)))) return { why: "opens sign-ins or keys", what: String(e.input.path) };
     if (e.toolName === "write" || e.toolName === "edit") {
-      const what = change(e.input), place = real(at(cwd, String(e.input.path ?? ""))), text = dirname(place);
+      const what = change(e.input), named = at(cwd, String(e.input.path ?? "")), place = real(named), text = dirname(place);
       if (isDraft(place)) return mode === "ask" ? { why: "changes a file", what, kind: "folder", text, rule: text } : undefined;
-      if (ours(place)) return { why: "changes Lala's or Pi's own settings", what };
+      if (ours(named)) return { why: "changes Lala's or Pi's own settings", what };
+      if (inside(named) || above(named)) return { why: "changes a folder Lala starts programs from", what };
       if (outside(cwd, place)) {
         return { why: "changes a file outside this project", what, loud: true, kind: "folder", text, rule: text === dirname(text) || text === homedir() ? undefined : text };
       }

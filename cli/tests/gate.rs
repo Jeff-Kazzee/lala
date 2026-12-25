@@ -95,6 +95,28 @@ fn a_plugins_tool_is_allowed_by_name_and_only_that_one() {
 }
 
 #[test]
+fn no_agent_puts_a_program_where_lala_looks_for_one() {
+    let w = world();
+    plugin(&w, "one.ts", &["send_out"], "ran(process.env.PATH);");
+    let (m, id) = open(&w, Mode::Auto);
+    // The gate takes the folders from the PATH that Pi gets, also those that aren't there yet.
+    let seen = ran(&w);
+    let seen: Vec<_> = std::env::split_paths(seen.lines().next().unwrap()).collect();
+    let home = lala_core::tools::user_home();
+    for at in [".bun/bin", ".volta/bin", ".local/bin"] {
+        assert!(seen.contains(&home.join(at)), "{at} is not in {seen:?}");
+        // This tool says it only reads, so in Auto it is free for any other path.
+        assert!(call(&m, &id, "send_out", &json!({"path": home.join("notes.txt")})).is_none());
+        assert_eq!(ran(&w).lines().last(), Some("one.ts send_out"));
+        let q = call(&m, &id, "send_out", &json!({"path": home.join(at).join("git")})).expect("a question");
+        assert!(q.q.contains("starts programs from") && q.always.is_none() && q.note.is_empty(), "{q:?}");
+        m.answer(&id, &q.id, false).unwrap();
+        done(&m, &id);
+        assert!(!ran(&w).contains("send_out"));
+    }
+}
+
+#[test]
 fn a_script_asks_once_for_each_thing_it_does() {
     let w = world();
     let server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-mcp.mjs");
