@@ -202,6 +202,18 @@ await click("#setup-done");
 await click("#b-mode");
 await press(".opt", "Auto");
 await has("#b-mode", "Auto");
+// Leaving the box closes the list a moment later, but not when you are back in it by then.
+for (const [words, line] of [["/tid", "/tidy-up"], ["Look at @READ", "README.md"]]) {
+  await js("document.querySelector('#m').blur()");
+  await type("#m", words);
+  await has(".opt", line);
+  await js("const m = document.querySelector('#m'); m.blur(); m.focus()");
+  await sleep(300);
+  await has(".opt", line);
+  await js("document.querySelector('#m').blur()");
+  await until("the list to close", "return ![...document.querySelectorAll('.opt')].some(e => e.getClientRects().length)");
+  await clear();
+}
 await type("#m", "Look at @READ");
 await has(".opt", "README.md");
 await key("Enter");
