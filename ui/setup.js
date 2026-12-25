@@ -225,6 +225,9 @@ async function move(el, step) {
   draw();
 }
 
+/// Save one of Mazu's own settings.
+const keepSet = async (x) => { const { mode, notify, judge = null } = { ...V.settings, ...x }; await did("set", { mode, notify, judge }); await refreshNow(); draw(); };
+
 const does = {
   model: (_, el) => models(el, { p: where, on: k().model, thinking: () => k().thinking, think: (t) => changePi({ do: "model", model: k().model, thinking: t }, where).then(() => { draw(); refill(); }), done: (key) => slowly("Changing Pi's default model", { do: "model", model: key }) }),
   login: (_, el) => {
@@ -312,8 +315,8 @@ const does = {
   "copy-off": async (d) => { if (await ask({ title: "Remove this copy?", text: "The files nobody committed are gone for good. Commits stay on the session's branch.", yes: "Remove", bad: true })) { await did("drop_copy", { id: d.id }); refreshOwn(); } },
   light: (_, el) => light(el.value),
   panes: () => { back(); draw(); },
-  notify: async (_, el) => { await did("set", { mode: V.settings.mode, notify: el.checked }); refreshNow().then(draw); },
-  mode: async (_, el) => { await did("set", { mode: el.value, notify: V.settings.notify }); refreshNow().then(draw); },
+  notify: async (_, el) => { keepSet({ notify: el.checked }); },
+  mode: async (_, el) => { keepSet({ mode: el.value }); },
 };
 
 page.addEventListener("click", (e) => {

@@ -48,6 +48,9 @@ pub struct Settings {
     pub mode: Mode,
     /// Tell the user when something needs them and the window is in the background.
     pub notify: bool,
+    /// The model that decides in Auto if a call is safe, as "provider/id". None is the session's own model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub judge: Option<String>,
     /// Where Pi keeps its settings and sign-ins. Empty means Pi's own folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pi_dir: Option<PathBuf>,
@@ -55,7 +58,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { mode: Mode::Auto, notify: true, pi_dir: None }
+        Settings { mode: Mode::Auto, notify: true, judge: None, pi_dir: None }
     }
 }
 
@@ -244,9 +247,9 @@ impl Mazu {
         hold(&self.settings).clone()
     }
 
-    pub fn set(&self, mode: Mode, notify: bool) -> Result<(), String> {
+    pub fn set(&self, mode: Mode, notify: bool, judge: Option<String>) -> Result<(), String> {
         let mut s = hold(&self.settings);
-        (s.mode, s.notify) = (mode, notify);
+        (s.mode, s.notify, s.judge) = (mode, notify, judge.filter(|j| !j.is_empty()));
         store::write_json(&self.home.join("settings.json"), &*s)
     }
 
@@ -365,7 +368,9 @@ impl Mazu {
     /// Start a session that sends one ensemble straight away, without the lead.
     pub fn new_run(self: &Arc<Self>, project: &str, ensemble: &str, task: &str) -> Result<String, String> {
         ensemble::load(&self.home.join("ensembles"), ensemble)?;
-        let id = self.create(project, task, &Start { mode: Some(Mode::Auto), ..Default::default() })?;
+        // An ensemble has no plan to show, so planning is the one mode it can't start in.
+        let mode = Some(self.settings().mode).filter(|m| *m != Mode::Plan).or(Some(Mode::Auto));
+        let id = self.create(project, task, &Start { mode, ..Default::default() })?;
         self.write_chat(&id, "you", task);
         self.send_ensemble(&id, ensemble, task)?;
         Ok(id)
@@ -657,7 +662,7 @@ impl Mazu {
     fn gate(&self, id: &str, who: &str, g: &Value, stop: &AtomicBool) -> bool {
         let always = serde_json::from_value::<Rule>(g["rule"].clone()).ok().map(|r| Rule { project: self.get(id).ok().map(|s| s.project), ..r });
         let why = g["what"].as_str().unwrap_or_default().into();
-        self.hold_for(id, Ask { who: who.into(), q: format!("Let {who} do this? It {}.", g["why"].as_str().unwrap_or_default()), why, yes: "Allow once".into(), no: "Don't allow".into(), always, ..ask(Kind::Gate) }, stop).0
+        self.hold_for(id, Ask { who: who.into(), q: format!("Let {who} do this? It {}.", g["why"].as_str().unwrap_or_default()), why, yes: "Allow once".into(), no: "Don't allow".into(), note: g["note"].as_str().unwrap_or_default().into(), always, ..ask(Kind::Gate) }, stop).0
     }
 
     /// Put a question in the session and wait here for the answer.
@@ -714,6 +719,12 @@ impl Mazu {
                     self.write_chat(id, "note", &text);
                 }
                 return;
+            }
+            Some("setStatus") if r["statusKey"] == "mazu:passed" => {
+                let v: Value = serde_json::from_str(r["statusText"].as_str().unwrap_or_default()).unwrap_or_default();
+                let t = |k: &str| pi::plain(v[k].as_str().unwrap_or_default());
+                let what: String = t("what").lines().next().unwrap_or_default().chars().take(200).collect();
+                return self.write_chat(id, "note", &format!("The judge let this go ahead: `{}` {}", what.replace('`', "'"), t("why")));
             }
             Some("setStatus") => (s("statusKey"), s("statusText")),
             Some("setWidget") => (s("widgetKey"), r["widgetLines"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).map(pi::plain).collect::<Vec<_>>().join("\n")),
@@ -786,6 +797,7 @@ impl Mazu {
     }
 
     fn spend(&self, s: &Session, who: &str, t: &pi::Turn) {
+        t.judged.iter().for_each(|j| self.spend(s, "Judge", j));
         if t.input + t.cached + t.output == 0 {
             return;
         }
@@ -807,6 +819,7 @@ impl Mazu {
             trusted: self.project(&s.project)?.trusted,
             mode: s.mode.word(),
             hooks: self.home.join("hooks.json"),
+            judge: self.settings().judge,
             model: one(|c| &c.model),
             thinking: one(|c| &c.thinking),
             agent_dir: self.settings().pi_dir,
@@ -1073,7 +1086,7 @@ impl Mazu {
             let (turn, end) = pi::turn(&spec, &prompt, &[], &host, stop);
             self.spend(s, &m.name, &turn);
             seconds += turn.worked.as_secs();
-            tokens += turn.input + turn.output;
+            tokens += turn.tokens();
             // Going over a limit must always register as over it, or the loop would never ask.
             match end {
                 Err(Fail::OutOfTime) => seconds = seconds.max(r.seconds_allowed),
@@ -1149,7 +1162,7 @@ impl Mazu {
 
 /// An empty question to fill in.
 fn ask(kind: Kind) -> Ask {
-    Ask { id: new_id(), kind, who: String::new(), q: String::new(), why: String::new(), yes: String::new(), no: String::new(), file: None, options: vec![], field: None, always: None }
+    Ask { id: new_id(), kind, who: String::new(), q: String::new(), why: String::new(), yes: String::new(), no: String::new(), file: None, options: vec![], field: None, note: String::new(), always: None }
 }
 
 /// What a new session starts with.

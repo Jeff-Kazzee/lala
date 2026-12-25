@@ -1,5 +1,6 @@
 //! What agents may do without asking: the list behind "Always allow".
 //! It is allowed.json in Mazu's folder. The gate in mazu.ts says what an agent wants, and this says what the user allowed.
+use crate::store::Message;
 use crate::{Mazu, hold, store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -89,13 +90,30 @@ impl Mazu {
         if all.len() == n { Ok(()) } else { store::write_json(&self.home.join("allowed.json"), &all) }
     }
 
-    /// Everything on the list that covers this call in this session.
+    /// The user's own words in this session, for the judge. Buttons they pressed on tool calls are not a wish.
+    fn words(&self, id: &str) -> String {
+        let all = store::read_lines::<Message>(&self.dir(id).join("chat.jsonl"));
+        let button = |t: &str| matches!(t, "Allow once" | "Don't allow") || t.starts_with("Always allow ");
+        let (mut out, mut room) = (Vec::new(), 6000);
+        for m in all.iter().rev().filter(|m| m.who == "you" && !button(&m.text)).take(12) {
+            let t: String = m.text.chars().take(room).collect();
+            room -= t.chars().count();
+            out.push(t);
+            if room == 0 {
+                break;
+            }
+        }
+        out.reverse();
+        out.join("\n\n")
+    }
+
+    /// Everything on the list that covers this call in this session, and what the user asked for.
     pub(crate) fn may(&self, id: &str, call: &Value) -> Value {
         let project = self.session(id).map(|s| s.project).unwrap_or_default();
         let kind = serde_json::from_value::<What>(call["kind"].clone()).ok();
         let text = call["text"].as_str().unwrap_or_default();
         let rules: Vec<String> = self.allowed().into_iter().filter(|r| r.project.as_ref().is_none_or(|p| *p == project) && kind.is_some_and(|k| r.fits(k, text))).map(|r| r.text).collect();
-        json!({ "rules": rules })
+        json!({ "rules": rules, "asked": self.words(id) })
     }
 }
 

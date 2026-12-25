@@ -52,7 +52,7 @@ export function changePi(step, p = at()) {
 
 export const modes = {
   ask: ["Ask first", "Every change and command waits for your yes."],
-  auto: ["Auto", "Risky things wait for your yes: pushing, publishing, deleting."],
+  auto: ["Auto", "A model judges each risky step. What it doesn't call safe waits for your yes."],
   plan: ["Plan", "Mazu writes a plan. Nothing changes before your yes."],
   full: ["Full access", "Nothing waits. Agents may push, publish and delete."],
 };
@@ -147,7 +147,7 @@ export function bar() {
   $("#b-full").textContent = `${full}% full`;
   $("#b-full").title = full ? `Mazu's memory of this session holds ${big(s.context)} of ${big(m.context)} tokens.` : "";
   $("#b-full").classList.toggle("bad", full > 80);
-  $("#box").textContent = !at() ? "" : s?.settled ? "This one is settled. Write to bring it back." : !git ? "This folder isn't in git, so agents change it directly." : { ask: "Every change and command waits for your yes.", plan: "Nothing changes before you say yes to a plan.", full: "Agents work in their own copy, and nothing waits for your yes.", auto: "Agents work in their own copy. Pushing, publishing and deleting ask first." }[c.mode];
+  $("#box").textContent = !at() ? "" : s?.settled ? "This one is settled. Write to bring it back." : !git ? "This folder isn't in git, so agents change it directly." : { ask: "Every change and command waits for your yes.", plan: "Nothing changes before you say yes to a plan.", full: "Agents work in their own copy, and nothing waits for your yes.", auto: "Agents work in their own copy. A model judges the risky steps and asks you when it isn't sure." }[c.mode];
   const q = s?.queued ?? [];
   put($("#queue"), q.map((t, i) => `<div><span>${E(t)}</span><button class="link" data-now="${i}" data-k="qn${i}">Send now</button><button class="link" data-drop="${i}" data-k="qd${i}">Remove</button></div>`).join(""));
   $("#queue").hidden = !q.length;

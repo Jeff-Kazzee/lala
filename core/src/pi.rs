@@ -31,6 +31,8 @@ pub struct Spec<'a> {
     pub mode: &'a str,
     /// Commands of the user's own that run around an agent's work.
     pub hooks: PathBuf,
+    /// The model that judges calls in "auto", as "provider/id".
+    pub judge: Option<String>,
     pub model: Option<String>,
     pub thinking: Option<String>,
     pub agent_dir: Option<PathBuf>,
@@ -75,7 +77,28 @@ pub struct Turn {
     pub context: u64,
     /// What the ChatGPT plan reported about its limits.
     pub limits: Option<Value>,
+    /// What judging this agent's calls cost, one entry for each call.
+    pub judged: Vec<Turn>,
     pub worked: Duration,
+}
+
+impl Turn {
+    /// Count one answer of a model.
+    fn add(&mut self, m: &Value, plans: &Value) {
+        let n = |k: &str| m["usage"][k].as_u64().unwrap_or(0);
+        self.input += n("input") + n("cacheWrite");
+        self.cached += n("cacheRead");
+        self.output += n("output");
+        self.cost += m["usage"]["cost"]["total"].as_f64().unwrap_or(0.0);
+        self.provider = m["provider"].as_str().unwrap_or_default().to_string();
+        self.model = m["model"].as_str().unwrap_or_default().to_string();
+        self.plan = plan_by_key(&self.provider) || plans.as_array().is_some_and(|p| p.iter().any(|x| *x == self.provider.as_str()));
+    }
+
+    /// New tokens, the judge's included.
+    pub fn tokens(&self) -> u64 {
+        self.input + self.output + self.judged.iter().map(Turn::tokens).sum::<u64>()
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -193,7 +216,7 @@ fn start(spec: &Spec) -> Result<Live, String> {
     }
     let kept: Vec<&str> = BUILT_IN.into_iter().filter(|t| !spec.tools.iter().any(|w| w == t)).collect();
     c.args(["--exclude-tools", &kept.join(",")]).env("MAZU_TOOLS", spec.tools.join(","));
-    c.arg("-e").arg(&spec.extension).env("MAZU_MODE", spec.mode).env("MAZU_HOOKS", &spec.hooks);
+    c.arg("-e").arg(&spec.extension).env("MAZU_MODE", spec.mode).env("MAZU_HOOKS", &spec.hooks).env("MAZU_JUDGE", spec.judge.as_deref().unwrap_or_default());
     if let Some(m) = &spec.model {
         c.args(["--model", m]);
     }
@@ -327,7 +350,7 @@ fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &At
         if start.elapsed().saturating_sub(waited) > spec.time {
             break Err(Fail::OutOfTime);
         }
-        if out.input + out.output > spec.tokens {
+        if out.tokens() > spec.tokens {
             break Err(Fail::OutOfTokens);
         }
         if handled.is_some_and(|t| t.elapsed() > Duration::from_millis(700)) {
@@ -356,13 +379,7 @@ fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &At
             "message_end" if v["message"]["role"] == "assistant" => {
                 let m = &v["message"];
                 let n = |k: &str| m["usage"][k].as_u64().unwrap_or(0);
-                out.input += n("input") + n("cacheWrite");
-                out.cached += n("cacheRead");
-                out.output += n("output");
-                out.cost += m["usage"]["cost"]["total"].as_f64().unwrap_or(0.0);
-                out.provider = m["provider"].as_str().unwrap_or_default().to_string();
-                out.model = m["model"].as_str().unwrap_or_default().to_string();
-                out.plan = plan_by_key(&out.provider) || plans.as_array().is_some_and(|p| p.iter().any(|x| *x == out.provider.as_str()));
+                out.add(m, &plans);
                 let full = n("input") + n("cacheWrite") + n("cacheRead") + n("output");
                 if full > 0 {
                     out.context = full;
@@ -393,6 +410,12 @@ fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &At
                     ("confirm" | "input" | "select" | "editor", _) => host.form(&v),
                     ("setStatus", _) if s("statusKey") == "mazu:facts" => {
                         plans = told()["plans"].clone();
+                        continue;
+                    }
+                    ("setStatus", _) if s("statusKey") == "mazu:judged" => {
+                        let mut t = Turn::default();
+                        t.add(&told(), &plans);
+                        out.judged.push(t);
                         continue;
                     }
                     ("setStatus", _) if s("statusKey") == "mazu:limits" => {

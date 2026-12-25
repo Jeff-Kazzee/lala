@@ -1,5 +1,5 @@
 //! Real Pi processes, a pretend model, and the promises Mazu makes: loops end, limits hold, pushes wait for a yes.
-use mazu_core::store::{Kind, Phase};
+use mazu_core::store::{Kind, Mode, Phase};
 use mazu_core::{Mazu, tools};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -132,6 +132,31 @@ fn always_allow_is_one_click_and_can_be_taken_back() {
     m.forbid(|r| *r == rule).unwrap();
     let id = w.run(&m, "push case-third");
     asked(&m, &id, Kind::Gate);
+}
+
+#[test]
+fn in_auto_a_judge_answers_first() {
+    let w = world();
+    let m = w.open();
+    let notes = |id: &str| m.chat(id, None).1.into_iter().filter(|x| x.who == "note" && x.text.starts_with("The judge")).map(|x| x.text).collect::<Vec<_>>();
+    // It hears the user's own words, so a push they asked for goes ahead, and the chat says so.
+    let id = w.run(&m, "push, you may push case-judge-yes");
+    asked(&m, &id, Kind::End);
+    assert_eq!(notes(&id), ["The judge let this go ahead: `git push origin HEAD` You asked for this."]);
+    assert!(!tools::git(&w.repo, &["ls-remote", "origin"]).unwrap().is_empty());
+    assert_eq!(note(&m, &id, "usage.jsonl").matches(r#""who":"Judge""#).count(), 1, "what the judge costs is counted");
+    // A no and an answer that isn't clear both end at the user, with the reason.
+    for (task, note) in [("push case-judge-no", "The judge says: You didn't ask for this."), ("push mumble case-judge-mumble", "The judge gave no clear answer.")] {
+        let id = w.run(&m, task);
+        assert_eq!(asked(&m, &id, Kind::Gate).note, note);
+        assert!(notes(&id).is_empty());
+    }
+    // In "ask first" there is no judge.
+    let p = m.add_project(&w.repo).unwrap().id;
+    m.set(Mode::Ask, false, None).unwrap();
+    let id = m.new_run(&p, "build", "push, you may push case-judge-off").unwrap();
+    let q = asked(&m, &id, Kind::Gate);
+    assert_eq!((q.why.as_str(), q.note.as_str()), ("hello.txt", ""));
 }
 
 #[test]

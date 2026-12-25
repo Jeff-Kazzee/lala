@@ -105,8 +105,8 @@ fn choose(m: M, id: String, choice: Choice, mode: Mode) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn set(m: M, mode: Mode, notify: bool) -> Res<()> {
-    m.get()?.set(mode, notify)
+fn set(m: M, mode: Mode, notify: bool, judge: Option<String>) -> Res<()> {
+    m.get()?.set(mode, notify, judge)
 }
 
 #[tauri::command(async)]

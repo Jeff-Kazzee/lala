@@ -102,7 +102,8 @@ fn follow(m: &Arc<Mazu>, id: &str) -> Result<(), String> {
         let s = m.session(id)?;
         if let Some(q) = s.asks.first() {
             let more = q.always.as_ref().map(|r| format!("   [a] Always allow {}", r.words())).unwrap_or_default();
-            print!("\nNeeds you: {}\n{}\n[y] {}{more}   [n] {}: ", q.q, q.why, q.yes, q.no);
+            let note = if q.note.is_empty() { String::new() } else { format!("\n{}", q.note) };
+            print!("\nNeeds you: {}\n{}{note}\n[y] {}{more}   [n] {}: ", q.q, q.why, q.yes, q.no);
             let _ = std::io::stdout().flush();
             let mut l = String::new();
             // No terminal to answer from: leave the question open instead of guessing.

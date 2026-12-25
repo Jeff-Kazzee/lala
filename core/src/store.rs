@@ -78,6 +78,9 @@ pub struct Ask {
     /// Set when the answer is typed. It holds the text to start from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// Why the judge didn't let it go by itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
     /// What one click could allow for good.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub always: Option<Rule>,

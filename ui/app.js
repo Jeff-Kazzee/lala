@@ -223,7 +223,7 @@ function tail() {
   }
   for (const l of s.lines) html += `<p class="aside plug-line">${E(l)}</p>`;
   for (const a of s.asks) {
-    const why = a.kind === "gate" ? `<pre>${E(a.why)}</pre>` : a.why ? `<p>${inline(a.why, notes())}</p>` : "", id = E(a.id);
+    const why = a.kind === "gate" ? `<pre>${E(a.why)}</pre>${a.note ? `<p>${E(a.note)}</p>` : ""}` : a.why ? `<p>${inline(a.why, notes())}</p>` : "", id = E(a.id);
     const no = `<button class="btn quiet" data-no="${id}" data-k="x ${id}">${E(a.no)}</button>`;
     const how = a.options?.length ? a.options.map((o, i) => `<button class="btn ${i ? "quiet" : "go"}" data-yes="${id}" data-text="${E(o)}" data-k="o${i} ${id}">${E(o)}</button>`).join("") + no
       : (a.field !== undefined ? `<textarea class="field" id="field-${id}" data-k="t ${id}" rows="2" aria-label="${E(a.q)}">${E(a.field)}</textarea>` : "") + `<button class="btn go" data-yes="${id}" data-k="y ${id}">${E(a.yes)}</button>${a.always ? `<button class="btn quiet always" data-always="${id}" data-k="a ${id}" title="${E(a.always.text)}">Always allow <code>${E(allowed(a.always))}</code></button>` : ""}${no}`;

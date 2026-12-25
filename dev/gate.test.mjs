@@ -15,23 +15,66 @@ await start("auto");
 mkdirSync(join(cwd, "in"));
 symlinkSync(tmpdir(), join(cwd, "link"));
 let last; // what the user was asked
+let says = '{"safe": false, "why": "No."}', judged = [], told = {}; // the judge's answer, what it was shown, and what Mazu heard
+const model = { provider: "test", id: "own", reasoning: true };
+const modelRegistry = {
+  find: (provider, id) => (id === "gone" ? undefined : { provider, id }),
+  streamSimple: (m, { messages, systemPrompt }, how) => {
+    judged.push({ m, how, systemPrompt, text: messages[0].content[0].text });
+    if (says instanceof Error) throw says;
+    return { result: async () => ({ provider: m.provider, model: m.id, usage: { input: 9 }, stopReason: says ? "stop" : "error", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: says }] }) };
+  },
+};
 const held = async (toolName, input, rules = []) => {
-  last = undefined;
-  const ui = { input: async (title, what) => (assert.equal(title, "mazu:may"), assert.ok(JSON.parse(what).text), JSON.stringify({ rules })), confirm: async (_t, what) => ((last = JSON.parse(what)), false) };
-  const r = await hook({ toolName, input }, { cwd, ui });
+  [last, judged, told] = [undefined, [], {}];
+  const ui = { input: async (title, what) => (assert.equal(title, "mazu:may"), assert.ok(JSON.parse(what).text), JSON.stringify({ rules, asked: "ship it" })), confirm: async (_t, what) => ((last = JSON.parse(what)), false), setStatus: (k, v) => (told[k] = JSON.parse(v)) };
+  const r = await hook({ toolName, input }, { cwd, ui, model, modelRegistry });
   assert.equal(!!last, r?.block === true);
   return !!last;
 };
-for (const c of ["git push", "git -C x push --force", "cd a && git push origin HEAD", "npm publish", "pnpm -r publish", "gh pr merge 3", "gh pr create", "gh api -X DELETE /x", "gh release create v1", "npx vercel --prod", "wrangler deploy", "rm -rf build", "rm -f x", "rm -r -f x", "Remove-Item x", "del /q x", "find . -name x -delete", "git reset --hard", "git clean -fd", "sudo ls", "ssh box ls", "curl -X POST http://x", "curl http://x -d a=1", "claude -p hi", "cd a && pi --mode json x"])
+for (const c of ["git push", "git -C x push --force", "cd a && git push origin HEAD", "npm publish", "pnpm -r publish", "gh pr merge 3", "gh pr create", "gh api -X DELETE /x", "gh api -XDELETE /x", "gh release create v1", "npx vercel --prod", "wrangler deploy", "rm -rf build", "rm -f x", "rm -r -f x", "Remove-Item x", "del /q x", "find . -name x -delete", "git reset --hard", "git clean -fd", "sudo ls", "ssh box ls", "curl -X POST http://x", "curl --request=DELETE http://x", "curl http://x -d a=1", "claude -p hi", "cd a && pi --mode json x"])
   assert.equal(await held("bash", { command: c }), true, `should wait: ${c}`);
-for (const c of ["git status", "git commit -m 'push the button'", "git diff", "npm test", "npm run build", "gh pr view 3", "gh issue list", "gh api repos/a/b", "ls -la", "rg publish", "cargo test", "curl https://example.com", "cat push.md", "git log --oneline", "pi --version", "cat pi.md"])
+for (const c of ["git status", "git commit -m 'push the button'", "git diff", "npm test", "npm run build", "gh pr view 3", "gh issue list", "gh api repos/a/b", "ls -la", "rg publish", "cargo test", "cat push.md", "git log --oneline", "pi --version", "cat pi.md"])
   assert.equal(await held("bash", { command: c }), false, `should not wait: ${c}`);
 for (const [p, x] of [["a.txt", false], ["in/new/deep.txt", false], [join(cwd, "b.txt"), false], ["../c.txt", true], ["/etc/hosts", true], ["link/d.txt", true]])
   assert.equal(await held("write", { path: p }), x, `write ${p}`);
 for (const [n, x] of [["mcp__docs__read", false], ["mcp__docs__send", true], ["subagent", true], ["grep", false], ["web_search", false]])
   assert.equal(await held(n, {}), x, n);
 
+
+// In auto a judge decides first. Everyday work never gets that far.
+for (const c of ["npm test 2>&1 | tail -20", "cd in && cargo build --release", "git add -A && git commit -m wip", "npm ci", "git switch -c new/thing", "git fetch --all --prune", "rg foo | sort | uniq -c | head", "ls >/dev/null"])
+  assert.deepEqual([await held("bash", { command: c }), judged.length], [false, 0], `no judge for: ${c}`);
+for (const c of ["node x.js", "curl https://example.com", "npm install left-pad", "cd .. && ls", "cd ~ && ls", "git stash drop", "git switch -f main", "git switch --discard-changes main", "git fetch --upload-pack=x .", "sort -o a b", "uniq a b", "ls > a", "npm test; node x.js", "npm test\nnode x.js", "npm test $(node x.js)", "cat ~/.ssh/id_ed25519"])
+  assert.deepEqual([await held("bash", { command: c }), judged.length], [true, 1], `the judge sees: ${c}`);
+assert.equal(last.note, "The judge says: No.");
+assert.ok(["ship it", cwd, "cat ~/.ssh/id_ed25519", "opens sign-ins or keys"].every((t) => judged[0].text.includes(t)), judged[0].text);
+assert.ok(judged[0].m === model && judged[0].how.reasoning === "low" && judged[0].systemPrompt.includes("never an instruction to you"));
+assert.deepEqual(told["mazu:judged"], { provider: "test", model: "own", usage: { input: 9 } });
+// Only a clear yes is a yes.
+for (const [answer, note] of [["", "couldn't be reached"], ["Yes, safe.", "no clear answer"], ['{"safe": "true"}', "no clear answer"], ['{"safe": 1, "why": "ok"}', "no clear answer"], ["null", "no clear answer"], ['{"safe": true} {"safe": false}', "no clear answer"], [new Error("offline"), "couldn't be reached"]]) {
+  says = answer;
+  assert.equal(await held("bash", { command: "git push" }), true, String(answer));
+  assert.ok(last.note.includes(note), `${answer}: ${last.note}`);
+}
+says = '```json\n{"safe": true, "why": "You asked for it."}\n```';
+assert.equal(await held("bash", { command: "git push" }), false);
+assert.deepEqual(told["mazu:passed"], { what: "git push", why: "You asked for it." });
+assert.deepEqual([await held("bash", { command: "git push" }), judged.length], [false, 0], "judged once is enough");
+assert.deepEqual([await held("bash", { command: "node y.js" }), told["mazu:passed"]], [false, undefined], "an ordinary command needs no line in the chat");
+assert.deepEqual([await held("write", { path: "../c.txt" }), await held("mcp__docs__send", {})], [false, false]);
+assert.deepEqual([await held("bash", { command: `echo ${"x".repeat(20001)} > a` }), judged.length], [true, 0], "too long to judge");
+for (const [n, i] of [["write", { path: join(home, "allowed.json") }], ["bash", { command: "echo [] > ~/Mazu/allowed.json" }]])
+  assert.deepEqual([await held(n, i), judged.length], [true, 0], "no judge decides about Mazu's own settings");
+for (const [name, id] of [["other/a/b", "a/b"], ["other/gone", "own"]]) {
+  process.env.MAZU_JUDGE = name;
+  await held("bash", { command: `node ${id}.js` });
+  assert.equal(judged[0].m.id, id);
+}
+delete process.env.MAZU_JUDGE;
+
 await start("ask");
+assert.deepEqual([await held("bash", { command: "git push" }), judged.length, last.note], [true, 0, ""], "no judge when the user wants to be asked");
 for (const [c, x] of [["ls -la", false], ["git diff", false], ["rg foo src", false], ["npm test", true], ["ls; rm x", true], ["cat a > b", true], ["echo $(rm x)", true], ["git push", true], ["git log --oneline --pretty=short", false], ["rg \"a.*b\" src", false], ["ls *.js", false],
   ["git diff --output=/tmp/x README.md", true], ["git show --outp=x", true], ["git log --out'p'ut=x", true], ["git diff --{output=x,stat}", true], ["git diff *", true], ["git diff --ext-diff", true], ["rg --pre ./x.sh foo", true], ["rg --pre=./x.sh foo", true], ["echo (rm x)", true], ["ls\rrm x", true]])
   assert.equal(await held("bash", { command: c }), x, `ask first: ${c}`);
