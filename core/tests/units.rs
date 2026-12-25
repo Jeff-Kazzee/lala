@@ -9,6 +9,13 @@ fn records_split_on_lf_only() {
 }
 
 #[test]
+fn a_notice_is_short() {
+    assert_eq!(pi::brief("docs failed: 405: <!DOCTYPE html><title>x</title><a href=\"ian... Run /mcp to fix."), "docs failed: 405: it sent a web page instead of an answer. Run /mcp to fix.");
+    assert_eq!(pi::brief("3 < 5"), "3 < 5");
+    assert_eq!(pi::brief(&"é".repeat(900)).chars().count(), 401);
+}
+
+#[test]
 fn reading_stays_inside_the_project() {
     let d = tempfile::tempdir().unwrap();
     let repo = d.path().join("repo");

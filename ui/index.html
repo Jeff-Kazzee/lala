@@ -16,7 +16,7 @@
       <div class="wm"><svg viewBox="0 0 22 30" aria-hidden="true"><path d="M11 0v5" stroke="currentColor" stroke-width="1.6"/><path d="M6 6C-1 11-1 20 6 24H16C23 20 23 11 16 6Z" fill="var(--verm)"/><path d="M1.5 16C5 12.5 8 19 11 16S17 12.5 20.5 16" stroke="#fff3d8" stroke-width="1.7" fill="none" stroke-linecap="round"/><path d="M6 4.5h10v2.4H6zM6 23.2h10v2.4H6z" fill="var(--gold)"/><path d="M11 25.5V30" stroke="var(--verm)" stroke-width="1.6"/></svg>Mazu</div>
       <p id="sum" role="status"></p>
     </div>
-    <button class="link" id="plug">Plugins</button>
+    <button class="link" id="open-setup">Setup</button>
     <button class="link" id="mode">Night</button>
   </div>
 </div>
@@ -44,31 +44,59 @@
       <div><h1 id="title"></h1><p id="line"></p></div>
       <button class="link" id="stop" hidden>Stop</button>
       <button class="link" id="settle" hidden>Settle</button>
+      <button class="dots" id="more" hidden aria-label="More for this session" aria-haspopup="menu"><svg viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></g></svg></button>
       <button class="link nomob" id="show">Files</button>
     </header>
     <div class="log scroll" id="log" tabindex="0" role="log" aria-label="Conversation"><div id="old"></div><div id="tail"></div></div>
     <button class="btn now-btn" id="now" hidden>Back to now</button>
+    <div class="queue" id="queue" hidden aria-label="Waiting for Mazu"></div>
     <form class="say" id="say">
-      <textarea id="m" rows="1" aria-label="Message Mazu" placeholder="Tell Mazu what you want"></textarea>
-      <button class="btn go" id="send">Send</button>
+      <div class="pics" id="pics" hidden></div>
+      <textarea id="m" rows="1" aria-label="Message Mazu" aria-controls="pop-list"></textarea>
+      <div class="tools">
+        <button type="button" class="tool" id="plus" aria-label="Add a picture, file or command" aria-haspopup="menu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+        <button type="button" class="tool" id="b-mode" title="How much agents may do" aria-haspopup="listbox"></button>
+        <button type="button" class="tool" id="b-full" hidden></button>
+        <button type="button" class="tool model" id="b-model" title="Model and thinking (Ctrl L)" aria-haspopup="listbox"></button>
+        <button class="btn go" id="send">Send</button>
+      </div>
+      <input type="file" id="pic-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
     </form>
     <p class="box" id="box"></p>
   </main>
-  <aside class="right" aria-label="Files">
+  <aside class="right" aria-label="Files, changes and terminal">
     <header>
-      <h2 id="rt">Files</h2>
-      <button class="link" id="back" hidden>Files</button>
+      <div class="tabs" role="tablist" aria-label="Right side">
+        <button role="tab" id="r-files" data-side="files" aria-selected="true">Files</button>
+        <button role="tab" id="r-changes" data-side="changes" aria-selected="false" tabindex="-1">Changes <span id="n-changed"></span></button>
+        <button role="tab" id="r-term" data-side="term" aria-selected="false" tabindex="-1">Terminal</button>
+      </div>
       <button class="link wide" id="swap">Swap with chat</button>
       <button class="link mid nomob" data-go="chat">Back to chat</button>
     </header>
     <div class="hunt"><input class="find" id="hunt-file" type="search" placeholder="Find a file" aria-label="Find a file"></div>
     <div class="list" id="files"></div>
     <div class="scroll" id="body" tabindex="0"></div>
+    <div class="term" id="term" hidden>
+      <div id="term-screen" aria-hidden="true"></div>
+      <textarea id="term-keys" aria-label="Terminal" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+      <p id="term-over" hidden>This terminal has ended. <button class="link" id="term-again">Start a new one</button></p>
+    </div>
   </aside>
+</div>
+<div class="setup" id="setup" data-pane="main" hidden>
+  <nav aria-label="Setup"><div class="scroll" id="setup-nav"></div><div class="foot"><button class="link" id="setup-done">Back to your sessions</button></div></nav>
+  <main class="scroll"><button class="link" id="setup-list">All of Setup</button><div id="setup-main"></div></main>
 </div>
 <nav class="mob" aria-label="Panes">
   <button data-go="inbox">Inbox</button><button data-go="chat">Chat</button><button data-go="files">Files</button>
 </nav>
+<div id="centre-at"></div>
+<div id="pop" class="pop" popover>
+  <input class="find" id="pop-find" type="text" role="combobox" aria-expanded="true" aria-controls="pop-list" autocomplete="off" spellcheck="false">
+  <div id="pop-list" tabindex="0"></div>
+  <div id="pop-foot" hidden></div>
+</div>
 <div class="toast" id="toast" role="status" hidden><span></span><button class="link" id="undo">Undo</button></div>
 </body>
 </html>

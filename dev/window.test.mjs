@@ -9,14 +9,17 @@ import assert from "node:assert/strict";
 const app = process.argv[2], shots = "/work/.cache/shots", dir = mkdtempSync(join(tmpdir(), "mazu-window-"));
 const at = (...p) => join(dir, ...p), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(shots, { recursive: true });
-for (const d of ["mazu/sessions/tide-1", "mazu/plugins/tide-tables", "pi", "bin", "repo"]) mkdirSync(at(d), { recursive: true });
+for (const d of ["mazu/sessions/tide-1", "pi/skills/release-notes", "pi/prompts", "bin", "repo"]) mkdirSync(at(d), { recursive: true });
 
 // ---- the world the app opens
 const model = spawn("node", ["/work/cli/tests/fake-model.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
 const port = String(await new Promise((r) => model.stdout.once("data", r))).trim();
 const json = (p, v) => writeFileSync(at(p), JSON.stringify(v));
-json("pi/models.json", { providers: { fake: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "none", api: "openai-completions", models: [{ id: "fake-1", name: "Fake" }] } } });
-json("mazu/settings.json", { model: "fake/fake-1", pi_dir: at("pi") });
+json("pi/models.json", { providers: { fake: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "none", api: "openai-completions", models: [{ id: "fake-1", name: "Fake One", input: ["text", "image"], contextWindow: 20000 }, { id: "fake-2", name: "Fake Two", reasoning: true, cost: { input: 2, output: 8, cacheRead: 0, cacheWrite: 0 } }] } } });
+json("pi/settings.json", { defaultProvider: "fake", defaultModel: "fake-1" });
+json("mazu/settings.json", { pi_dir: at("pi") });
+writeFileSync(at("pi/skills/release-notes/SKILL.md"), "---\nname: release-notes\ndescription: Turn merged work into notes people can read.\n---\nWrite them.\n");
+writeFileSync(at("pi/prompts/tidy-up.md"), "---\ndescription: Put things away neatly\n---\ntidy: Put things away $ARGUMENTS\n");
 json("mazu/projects.json", [{ id: "clock", name: "Tide Clock", path: at("repo"), repo: "someone/tide-clock" }]);
 const git = (...a) => execFileSync("git", a, { cwd: at("repo") }).toString();
 git("init", "-q", "-b", "main"); git("config", "user.name", "Test"); git("config", "user.email", "test@example.com");
@@ -25,10 +28,13 @@ const now = Math.floor(Date.now() / 1000);
 json("mazu/sessions/tide-1/session.json", { id: "tide-1", project: "clock", title: "Moon phases on the dial", created: now - 9e5, updated: now - 7200, settled: false, asks: [], run: null, base: null, pending: [] });
 writeFileSync(at("mazu/sessions/tide-1/chat.jsonl"), Array.from({ length: 130 }, (_, i) => JSON.stringify({ at: now - 7200 - (130 - i) * 5000, who: i % 2 ? "mazu" : "you", text: i % 2 ? `Answer ${i}. I wrote it in goal.md, and \`cargo test\` passes.` : `Question ${i} <img src=x onerror="window.hacked=1">` })).join("\n") + "\n");
 writeFileSync(at("mazu/sessions/tide-1/goal.md"), "# Moon phases\n\n- [x] Right for the next ten years\n- [ ] Readable from across the room\n\nSee [the almanac](https://example.com/almanac?a=1&b=\"2\") and [this](javascript:alert(1)).\n\n| Phase | Days |\n|---|---|\n| New | 0 |\n| Full | 15 |\n");
-writeFileSync(at("mazu/plugins/tide-tables/index.ts"), "export default function () {}\n");
-json("mazu/plugins/tide-tables/package.json", { description: "Looks up tide times." });
 const pr = { number: 7, title: "Draw the second hand", body: "It **ticks** now.", url: "https://github.com/someone/tide-clock/pull/7", updatedAt: "", isDraft: false, mergeable: "MERGEABLE", statusCheckRollup: [{ conclusion: "FAILURE" }] };
 writeFileSync(at("bin/gh"), `#!/bin/sh\ncase "$1" in issue) printf %s '${JSON.stringify([{ number: 12, title: "Low tide is an hour late", body: "Since the clocks changed.\n\n- [ ] summer\n- [x] winter", url: "https://github.com/someone/tide-clock/issues/12", updatedAt: "" }])}';; pr) printf %s '${JSON.stringify([pr])}';; *) echo gh;; esac\n`, { mode: 0o755 });
+
+const sh = (name, text) => writeFileSync(at("bin", name), "#!/bin/sh\n" + text + "\n", { mode: 0o755 });
+sh("claude", `printf %s '${JSON.stringify({ result: "Current session: 12% used · resets 4pm (America/Denver)\nCurrent week (all models): 88% used · resets Dec 31, 10am (America/Denver)" })}'`);
+sh("grok", `printf %s '${JSON.stringify({ plan: "SuperGrok", period: "weekly", usedPercent: 9, resetsAt: new Date(Date.now() + 2e8).toISOString(), payAsYouGo: { usedCents: 0 } })}'`);
+sh("npm", `if [ "$1" = search ]; then printf %s '${JSON.stringify([{ name: "pi-tides", version: "1.2.3", description: "Looks up tide times.", publisher: { username: "someone" }, date: "" }])}'; else exec ${execFileSync("which", ["npm"]).toString().trim()} "$@"; fi`);
 
 // ---- WebDriver, by hand
 const driver = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...process.env, MAZU_HOME: at("mazu"), PATH: at("bin") + ":" + process.env.PATH } });
@@ -49,14 +55,17 @@ const js = (script, ...args) => wd("POST", `/session/${id}/execute/sync`, { scri
 const until = async (what, script, ...args) => {
   for (const t = Date.now(); Date.now() - t < 60000; await sleep(80)) { const v = await js("return (() => {" + script + "})()", ...args); if (v) return v; }
   await shot("failed");
-  throw new Error("Waited too long for " + what + ". See .cache/shots/failed.png");
+  throw new Error(`Waited too long for ${what}. See .cache/shots/failed.png. Errors on the page: ${JSON.stringify(await js("return window.wrong ?? []"))}`);
 };
 const find = (css) => wd("POST", `/session/${id}/element`, { using: "css selector", value: css }).then((e) => Object.values(e)[0]);
 const click = async (css) => wd("POST", `/session/${id}/element/${await find(css)}/click`, {});
 const type = async (css, text) => wd("POST", `/session/${id}/element/${await find(css)}/value`, { text });
 const has = (css, words) => until(`"${words}" in ${css}`, `return [...document.querySelectorAll(arguments_css)].some(e => e.getClientRects().length && e.textContent.includes(arguments_words))`.replace("arguments_css", JSON.stringify(css)).replace("arguments_words", JSON.stringify(words)));
-const shot = async (name) => writeFileSync(`${shots}/${name}.png`, Buffer.from(await wd("GET", `/session/${id}/screenshot`), "base64"));
-const press = (css, words) => js("[...document.querySelectorAll(arguments[0])].find(e => e.textContent.includes(arguments[1])).click()", css, words);
+const shot = async (name) => { await sleep(250); writeFileSync(`${shots}/${name}.png`, Buffer.from(await wd("GET", `/session/${id}/screenshot`), "base64")); };
+const press = (css, words) => js("[...document.querySelectorAll(arguments[0])].find(e => e.getClientRects().length && e.textContent.includes(arguments[1])).click()", css, words);
+const key = (k, o = {}) => js("(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: arguments[0], code: arguments[1].code, ctrlKey: !!arguments[1].ctrl, altKey: !!arguments[1].alt, bubbles: true, cancelable: true }))", k, o);
+const clear = () => js("const m = document.querySelector('#m'); m.value = ''; m.dispatchEvent(new Event('input'))");
+const gone = (css) => until(css + " to go away", `return ![...document.querySelectorAll(${JSON.stringify(css)})].some(e => e.getClientRects().length)`);
 const done = (t) => console.log("ok  " + t);
 
 await open();
@@ -64,6 +73,7 @@ await js("window.wrong = []; addEventListener('error', e => wrong.push(e.message
 
 await has(".msg", "Answer 129");
 assert.equal(await js("return document.querySelectorAll('.msg').length"), 40);
+await has("#b-model", "Fake One");
 assert.ok(await js("const l = document.querySelector('#log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 2"), "a chat opens at its end");
 assert.equal(await js("return document.fonts.check('500 20px Alegreya') && document.fonts.check('17px \"Alegreya Sans\"')"), true);
 await has(".doc table", "Full");
@@ -73,9 +83,48 @@ for (const n of [80, 120, 130]) { await js("document.querySelector('#log').scrol
 assert.equal(await js("return window.hacked ?? document.querySelectorAll('.msg img').length"), 0);
 done("a long chat opens at the end, loads older messages, and shows markup as text");
 
-await click(".foot .link");
+await click(".left .foot .link");
 await has("#title", "New session");
 await shot("2-new");
+
+// ---- Pi's own models, commands and files, from the box you type in
+await click("#b-model");
+await has(".opt", "Fake Two");
+await shot("2-models");
+await type("#pop-find", "two\uE007");
+await has("#b-model", "Fake Two, medium");
+await until("Pi's own default to change", "return /is now Pi's default/.test(document.querySelector('#toast').textContent)");
+assert.equal(JSON.parse(readFileSync(at("pi/settings.json"))).defaultModel, "fake-2", "Pi in a terminal starts with it too");
+await key("l", { ctrl: true });
+await press(".levels button", "high");
+await has("#b-model", "Fake Two, high");
+await until("Pi to keep the level", "return document.querySelector('.levels [aria-pressed=true]').textContent === 'high'");
+await press(".opt", "Fake One");
+await has("#b-model", "Fake One");
+await until("Pi's default to change back", "return /Fake One is now/.test(document.querySelector('#toast').textContent)");
+await type("#m", "/ti");
+await has(".opt", "/tidy-up");
+await has(".opt small", "Put things away neatly");
+await shot("2-commands");
+await key("Enter");
+await until("the command in the box", "return document.querySelector('#m').value === '/tidy-up '");
+await clear();
+await type("#m", "/plan\uE007");
+await has("#b-mode", "Plan");
+await type("#m", "/skills\uE007");
+await has("#setup-main h1", "Skills");
+await has("#setup-main article h3", "release-notes");
+await click("#setup-done");
+await click("#b-mode");
+await press(".opt", "Auto");
+await has("#b-mode", "Auto");
+await type("#m", "Look at @READ");
+await has(".opt", "README.md");
+await key("Enter");
+await until("the file in the box", "return document.querySelector('#m').value === 'Look at @README.md '");
+await clear();
+done("the model picker, commands, skills and files are Pi's and the project's own");
+
 await type("#m", "Make hello.txt. It should fail once. slow case-ui\uE007");
 await has(".ens", "Builder is running sleep 47");
 await until("two boats at sea", "return document.querySelectorAll('.boat:not(.home)').length === 2");
@@ -101,7 +150,14 @@ await has(".msg", "All done.");
 assert.match(git("log", "--all", "--format=%s"), /Make hello\.txt/);
 await press(".sheet button", "Changes");
 await has(".diff .add", "+hello");
+await click("#r-changes");
+await has(".work .meta", "1 commit not in main yet");
+await has(".work summary", "hello.txt");
 await shot("5-changes");
+await press(".work button", "Bring into main");
+await has(".dlg", "Bring this work into main?");
+await press(".dlg button", "Cancel");
+await click("#r-files");
 assert.ok(!existsSync(at("repo/hello.txt")));
 done("changes are shown, a yes saves them on the session's own branch");
 
@@ -122,35 +178,128 @@ await until("the issue in the box", "return document.querySelector('#m').value.i
 await click("#t-pr");
 await has("#p-pr .n", "failed");
 await click("#t-usage");
-await has("#p-usage", "Builder");
+await has("#p-usage .meter", "88% used");
+await has("#p-usage .plan h3", "SuperGrok");
+await has("#p-usage", "API keys, last 30 days");
+assert.equal(await js("return /token|project|agent/i.test(document.querySelector('#p-usage').textContent)"), false, "usage is plans and API cost, nothing else");
 await shot("7-usage");
 done("issues, pull requests and usage are there");
 
-await click("#plug");
-await has(".plug article", "It can't load.");
-await click("[data-approve]");
-await has(".plug article", "Approved today");
-await click("[data-turn]");
-await has(".plug article", "turned off");
-writeFileSync(at("mazu/plugins/tide-tables/index.ts"), "export default function () { /* new */ }\n");
-await click("#plug");
-await has(".plug article", "changed since you approved it");
-await shot("8-plugins");
-done("plugins load only while they are what you approved");
+await clear();
+await click("#open-setup");
+await press("#setup-nav .row", "Models and accounts");
+await has("#setup-main article", "2 models");
+await has("#set-model", "Fake One");
+assert.equal(JSON.parse(readFileSync(at("pi/settings.json"))).defaultModel, "fake-1", "the last model picked is the one Pi keeps");
+await shot("8-setup-models");
+await press("#setup-nav .row", "Skills");
+await click("#setup-main .sw");
+await until("Pi to turn the skill off", "return !document.querySelector('#setup-main .sw').checked && !document.querySelector('#setup-main .sw').disabled");
+await sleep(300);
+assert.deepEqual(JSON.parse(readFileSync(at("pi/settings.json"))).skills, ["-skills/release-notes/SKILL.md"]);
+await press("#setup-nav .row", "Plugins");
+await type("#plug-find input", "tides\uE007");
+await has("#setup-main article", "pi-tides");
+await has("#setup-main article .bad", "not reviewed");
+await press("#setup-main article button", "Add");
+await has(".dlg", "Nobody reviewed pi-tides 1.2.3");
+await shot("8-setup-plugins");
+await press(".dlg button", "Cancel");
+await press("#setup-nav .row", "MCP servers");
+await press("#setup-main button", "Add a server");
+await type("#fld-name", "docs");
+await type("#fld-target", "http://127.0.0.1:1/mcp\uE007");
+await has("#setup-main article h3", "docs");
+assert.equal(JSON.parse(readFileSync(at("pi/mcp.json"))).mcpServers.docs.url, "http://127.0.0.1:1/mcp");
+await press("#setup-nav .row", "Commands");
+await press("#setup-main article button", "Edit");
+await until("the command's text", "return document.querySelector('#edit')?.value.includes('Put things away')");
+await type("#edit", " Now.");
+await press("#setup-main button", "Save");
+await has("#saved", "Saved.");
+assert.match(readFileSync(at("pi/prompts/tidy-up.md"), "utf8"), / Now\.$/);
+await press("#setup-main button", "Back");
+await press("#setup-nav .row", "Ensembles");
+await has("#setup-main .crew", "Builder works with the session's model");
+await click("#mem-build-1");
+await press(".opt", "Fake Two");
+await has("#setup-main .crew", "checks with Fake Two");
+assert.match(readFileSync(at("mazu/ensembles/build.toml"), "utf8"), /model = "fake\/fake-2"/);
+await click("#mem-build-1");
+await press(".opt", "The session's model");
+await until("the session's model again", "return !document.querySelector('#setup-main').textContent.includes('Fake Two')");
+await shot("8-setup-ensembles");
+await press("#setup-nav .row", "Schedules");
+await press("#setup-main button", "Add a schedule");
+await type("#fld-text", "Check the tides");
+assert.equal(await js("return document.activeElement.id"), "fld-text", "the first field has the keyboard");
+await shot("8-dialog");
+await press(".dlg button", "Save");
+await has("#setup-main article", "Tide Clock, Monday to Friday at 09:00");
+await press("#setup-nav .row", "Hooks");
+await press("#setup-main button", "Add a hook");
+await type("#fld-run", "true\uE007");
+await has("#setup-main article h3", "true");
+await press("#setup-nav .row", "Memory");
+await until("the memory page", "return document.querySelector('#edit')");
+await type("#edit", "- The user likes the sea");
+await press("#setup-main button", "Save");
+await has("#saved", "Saved.");
+for (const s of ["Instructions", "Behaviour", "Projects", "Archive", "Look and keys"]) { await press("#setup-nav .row", s); await has("#setup-main h1", s); await sleep(150); await shot("8-setup-" + s.split(" ")[0].toLowerCase()); }
+await click("#setup-done");
+done("Setup changes Pi's own files, and Mazu's");
 
 await click("#t-inbox");
 await type("#hunt-chat", "moon");
 await until("one match", "const r = document.querySelectorAll('#inbox .row'); return r.length === 1 && r[0].textContent.includes('Moon phases')");
 await js("const h = document.querySelector('#hunt-chat'); h.value = ''; h.dispatchEvent(new Event('input'))");
 await has("#inbox h2", "Active");
-await click(".foot .link");
-await js("document.querySelector('#m').value = ''");
+await click(".left .foot .link");
+await clear();
 await type("#m", "push it case-gate\uE007");
 await has(".ask pre", "git push origin HEAD");
 await click(".ask .quiet");
 await has(".aside", "git push origin HEAD");
 await has(".ask h3", "Accept what Build did?");
 done("search finds sessions, and a push waits for a yes");
+
+// ---- the terminal, the command centre, going back and deleting
+await click("#r-term");
+await until("a prompt", "return document.querySelector('#term-screen').textContent.trim().length > 0");
+await type("#term-keys", "echo tide $((40+2))\uE007");
+await has("#term-screen div", "tide 42");
+await shot("11-terminal");
+await key("`", { ctrl: true });
+await gone("#term");
+await key("k", { ctrl: true });
+await type("#pop-find", "moon");
+await has(".opt", "Moon phases on the dial");
+await shot("11-centre");
+await press(".opt", "Moon phases");
+await has("#title", "Moon phases");
+await type("#m", "count this\uE007");
+await has(".msg", "I remember 1 messages.");
+await type("#m", "count that\uE007");
+await has(".msg", "I remember 2 messages.");
+await until("the lead to rest", "return document.querySelector('#stop').hidden");
+await js("[...document.querySelectorAll('[data-back]')].at(-1).click()");
+await has(".dlg", "Go back to here?");
+await press(".dlg button", "Go back");
+await until("the message back in the box", "return document.querySelector('#m').value === 'count that'");
+await until("the old one settled", "return [...document.querySelectorAll('#inbox .row')].filter(e => e.textContent.includes('Moon phases')).length === 2");
+await type("#m", "\uE007");
+await has(".msg", "I remember 2 messages.");
+await until("the lead to rest", "return document.querySelector('#stop').hidden");
+await click("#more");
+await has(".opt", "Delete");
+await shot("11-menu");
+await press(".opt", "Delete");
+await has(".dlg", "are gone for good");
+await shot("11-delete");
+await press(".dlg button", "Delete");
+await has("#toast", "Deleted.");
+await until("it to be gone", "return [...document.querySelectorAll('#inbox .row')].filter(e => e.textContent.includes('Moon phases')).length === 1");
+done("a terminal, going anywhere, going back, and deleting a session");
 
 await click("#mode");
 await shot("9-other-light");
@@ -165,9 +314,21 @@ for (const w of [1000, 390]) {
 }
 done("it fits a narrow window");
 
+try { await wd("POST", `/session/${id}/window/rect`, { width: 1440, height: 900 }); } catch { execFileSync("xdotool", ["search", "--name", "^Mazu$", "windowsize", "--sync", "1440", "900"]); }
+await until("the wide window", "return innerWidth > 1400");
+await clear();
+await js("document.querySelector('[data-pm]').click()");
+await press(".opt", "Delete");
+await has(".dlg", "Delete Tide Clock from Mazu?");
+await has(".dlg", "stays as it is");
+await shot("12-delete-project");
+await press(".dlg button", "Delete");
+await has("#inbox .note", "No projects yet.");
+assert.ok(existsSync(at("repo/README.md")) && !git("branch", "--list", "mazu/*").trim(), "only Mazu's own branches go");
+assert.equal(JSON.parse(readFileSync(at("mazu/projects.json"))).length, 0);
+done("deleting a project takes its sessions and leaves its folder");
+
 assert.deepEqual(await js("return wrong"), []);
 await wd("DELETE", `/session/${id}`);
-await sleep(800);
-assert.equal(JSON.parse(readFileSync(at("mazu/sessions/tide-1/session.json"))).title, "Moon phases on the dial");
 done("no errors, nothing blocked");
 process.exit(0);

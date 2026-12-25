@@ -73,8 +73,14 @@ fn setup_reads_and_changes_pi_itself() {
     assert_eq!((&v["model"], &v["thinking"]), (&json!("fake/fake-2"), &json!("low")));
     assert_eq!((&saved()["defaultModel"], &saved()["defaultThinkingLevel"]), (&json!("fake-2"), &json!("low")), "Pi in a terminal sees the same");
 
+    // Two changes at once: both are kept, whichever comes first.
     let tidy = has(&v, "resources", "tidy").unwrap();
-    let v = m.change(Some(&p), &json!({"do": "turn", "kind": "skills", "path": tidy["path"], "on": false})).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| m.change(Some(&p), &json!({"do": "model", "model": "fake/fake-1"})).unwrap());
+        s.spawn(|| m.change(Some(&p), &json!({"do": "turn", "kind": "skills", "path": tidy["path"], "on": false})).unwrap());
+    });
+    let v = m.look(Some(&p), false).unwrap();
+    assert_eq!(v["model"], "fake/fake-1");
     assert_eq!(has(&v, "resources", "tidy").unwrap()["on"], false);
     let v = m.change(Some(&p), &json!({"do": "turn", "kind": "skills", "path": tidy["path"], "on": true})).unwrap();
     assert_eq!(has(&v, "resources", "tidy").unwrap()["on"], true);

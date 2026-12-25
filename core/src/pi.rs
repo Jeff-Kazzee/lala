@@ -117,6 +117,20 @@ pub fn plain(s: &str) -> String {
     out.trim().to_string()
 }
 
+/// A notice for the chat. A server that is down often answers with a whole web page, which helps nobody.
+pub fn brief(s: &str) -> String {
+    let low = s.to_ascii_lowercase();
+    let mut out = match low.find("<!doctype").or_else(|| low.find("<html")) {
+        Some(i) => format!("{} it sent a web page instead of an answer. {}", s[..i].trim_end(), s[i..].rsplit_once("... ").map_or("", |t| t.1)).trim().to_string(),
+        None => s.to_string(),
+    };
+    if let Some((i, _)) = out.char_indices().nth(400) {
+        out.truncate(i);
+        out.push('…');
+    }
+    out
+}
+
 /// The file that holds an agent's memory, newest last. Pi keeps one for each folder the agent worked in.
 pub fn memories(dir: &Path, id: &str) -> Vec<PathBuf> {
     let end = format!("_{id}.jsonl");

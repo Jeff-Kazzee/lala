@@ -9,25 +9,44 @@ Mazu runs on [Pi](https://pi.dev), unchanged. It works on Windows, macOS and Lin
 - **Project.** A folder on your computer.
 - **Session.** One goal. It has a chat, a goal, decisions, evidence, and its own copy of the project on its own branch (`mazu/<session>`).
 - **Ensemble.** A worker and a checker that loop until the checks pass or a limit is reached. *Build* changes files. *Research* answers questions with sources. Each one is a small file in `~/Mazu/ensembles` that you can edit.
-- **Plugin.** A Pi extension. Mazu loads only the ones you approve, and only while their files stay exactly the same.
+- **Schedule.** A message Mazu starts a session with every hour, day or week. It only runs while Mazu is open.
 
 The checker never did the work it checks, and it starts fresh every round. No verdict counts as a fail, and so does a checker that changes the files. Rounds, minutes and tokens are limited in code, not in a prompt. Accepted work is saved on the session's branch. Mazu never pushes it.
 
+## Pi is the source of truth
+
+Models, thinking levels, sign-ins, skills, plugins, MCP servers, commands and instructions belong to Pi. Mazu has no list of its own. It reads Pi's with Pi's own code, and **Setup** changes them there, so Pi in a terminal sees the same thing. Pi's sign-ins stay in Pi: Mazu never opens that file.
+
+Agents get everything that is turned on in Pi. Mazu adds plugins at one exact version. Mazu's own picks are in `core/assets/picks.json`, each with its checksum. Everything else is marked "not reviewed", because a plugin can do anything you can.
+
+**Usage** shows two things: how much of your plans is used (Claude Code, ChatGPT, Grok Build, OpenCode, read through the programs you are signed in to) and what API keys cost.
+
+## How much it asks
+
+Pick one per session, next to the message box.
+
+- **Ask first.** Every command and every changed file waits for a yes.
+- **Auto.** Agents work on their own in the session's copy. The list below asks.
+- **Plan.** Mazu writes a plan and nothing runs until you say yes to it.
+- **Full access.** Nothing asks.
+
 ## What asks first
 
-Pushing, publishing, changing things on GitHub, touching live services, deleting, admin rights, reaching other computers, sending data out, and changing files outside the project.
+Pushing, publishing, changing things on GitHub, touching live services, deleting, admin rights, reaching other computers, sending data out, starting other agents, using any MCP tool its server does not mark as read-only, and changing files outside the project.
 
 This list catches mistakes. It is not a wall: Mazu has no sandbox yet, so agents can read whatever you can. If a project isn't in git, agents change the folder itself, and Mazu says so.
 
+## Deleting
+
+Deleting a session removes its chat, notes, copy and branch. Deleting a project removes its sessions. Mazu says first what isn't saved anywhere else. It never deletes your own folder.
+
 ## Use it
 
-You need [Pi](https://pi.dev), signed in (run `pi`, then `/login`), and git. The [GitHub CLI](https://cli.github.com) adds issues and pull requests.
+You need [Pi](https://pi.dev) and git. Sign in under Setup, Models and accounts, or in Pi with `/login`. The [GitHub CLI](https://cli.github.com) adds issues and pull requests.
 
-Everything is kept as plain files in `~/Mazu`. Set `MAZU_HOME` to use another folder, or a model for every agent in `~/Mazu/settings.json`:
+Everything Mazu keeps is plain files in `~/Mazu`. Set `MAZU_HOME` to use another folder.
 
-```json
-{ "model": "openai-codex/gpt-6.1-sol" }
-```
+Type `/` for commands and skills, `@` for files, and `!` to run a command yourself. `Ctrl+K` goes anywhere and `Ctrl+L` picks a model. Setup, Look and keys has the rest.
 
 The same thing in a terminal: `mazu new <folder> "<what you want>"`. Run `mazu` to see the rest.
 

@@ -72,14 +72,22 @@ impl Mazu {
     /// Everything Setup and the model picker show, as Pi has it. Reading Pi takes a few seconds, so the last answer
     /// is kept, with its age.
     pub fn look(&self, project: Option<&str>, fresh: bool) -> Result<Value, String> {
-        let key = format!("pi:{}", project.unwrap_or_default());
-        if !fresh && let Some((at, body)) = self.cached(&key) {
+        let saved = || self.cached(&format!("pi:{}", project.unwrap_or_default())).filter(|_| !fresh).map(|(at, body)| {
             let mut v: Value = serde_json::from_str(&body).unwrap_or_default();
             v["at"] = at.into();
+            v
+        });
+        if let Some(v) = saved() {
             return Ok(v);
         }
+        let _one = hold(&self.pi_lock);
+        // Someone else may have read it while this waited.
+        saved().map_or_else(|| self.look_now(project), Ok)
+    }
+
+    fn look_now(&self, project: Option<&str>) -> Result<Value, String> {
         let mut v = self.desk(project, &[json!({"do": "look"})], 2)?;
-        self.cache(&key, &v.to_string());
+        self.cache(&format!("pi:{}", project.unwrap_or_default()), &v.to_string());
         if let Some(id) = project {
             let mut b = hold(&self.book);
             let on = v["trusted"] == true;
@@ -99,10 +107,15 @@ impl Mazu {
             check_pick(step["source"].as_str().unwrap_or_default())?;
         }
         let long = matches!(what, "install" | "remove" | "update" | "login");
+        let _one = hold(&self.pi_lock);
         self.desk(project, std::slice::from_ref(step), if long { 15 } else { 1 })?;
-        // What other projects see may have changed too.
+        self.forget_pi();
+        self.look_now(project)
+    }
+
+    /// Every project's saved answer may be out of date now.
+    fn forget_pi(&self) {
         let _ = hold(&self.db).execute("DELETE FROM cache WHERE key LIKE 'pi:%'", []);
-        self.look(project, true)
     }
 
     pub fn desk_answer(&self, id: &str, yes: bool, text: Option<String>) {
@@ -152,14 +165,18 @@ impl Mazu {
             args.push("--");
             args.extend(words.iter().map(String::as_str));
         }
-        self.pi_mcp(&args, 60).map(drop)
+        self.pi_mcp(&args, 60)?;
+        self.forget_pi();
+        Ok(())
     }
 
     pub fn remove_mcp(&self, name: &str) -> Result<(), String> {
         if !name_ok(name) {
             return Err("There is no such server.".into());
         }
-        self.pi_mcp(&["remove", name], 60).map(drop)
+        self.pi_mcp(&["remove", name], 60)?;
+        self.forget_pi();
+        Ok(())
     }
 
     /// Connect to every server and say how it went. Pi exits with an error when one of them fails, and still prints the list.
@@ -230,7 +247,7 @@ impl Mazu {
         // Follow a link instead of replacing it: people keep these files in their own repos.
         let f = f.canonicalize().unwrap_or(f);
         store::write(&f, text)?;
-        let _ = hold(&self.db).execute("DELETE FROM cache WHERE key LIKE 'pi:%'", []);
+        self.forget_pi();
         Ok(())
     }
 
@@ -246,7 +263,7 @@ impl Mazu {
             // The folder goes only when nothing else is in it.
             let _ = f.parent().map(std::fs::remove_dir);
         }
-        let _ = hold(&self.db).execute("DELETE FROM cache WHERE key LIKE 'pi:%'", []);
+        self.forget_pi();
         Ok(())
     }
 

@@ -1,92 +1,40 @@
 // Mazu's window. It shows what the Rust core knows and sends back what you click. It keeps no work of its own.
 import { scene, boat } from "./scene.js";
 import { E, inline, md, diff } from "./text.js";
-const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
+import { $, $$, ago, ask, big, call, calm, clock, copy, day, dayIn, did, invoke, listen, menu, put, toast, undoIt } from "./kit.js";
+import { bar, boxKey, centre, cycleMode, cycleThinking, givePics, pi, pickMode, pickModel, plus, readPi, runOwn, starting, takePics, thumbs, tidy } from "./compose.js";
+import { closeSetup, deskEvent, isOpen, openSetup, redraw } from "./setup.js";
+import { openTerm, termEvent, termGone } from "./term.js";
 
-const $ = (s) => document.querySelector(s);
-const $$ = (s) => [...document.querySelectorAll(s)];
 const root = document.documentElement;
 const panes = $(".panes"), log = $("#log"), box = $("#m");
 const wide = () => innerWidth >= 1080;
 const lamp = '<svg viewBox="0 0 18 28" aria-hidden="true"><path d="M9 0v4" stroke="var(--call)" stroke-width="1.5"/><path d="M5 5C-1 9-1 17 5 21H13C19 17 19 9 13 5Z" fill="var(--verm)"/><path d="M5 3.5h8v2H5zM5 20.5h8v2H5z" fill="var(--gold)"/><path d="M9 23v5" stroke="var(--verm)" stroke-width="1.5"/></svg>';
+const dots = '<svg viewBox="0 0 16 16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></g></svg>';
 
-let V = { projects: [], sessions: [], agents: [] };
-let cur = null; // the open session, or null on the new-session screen
-let project = null; // picked on the new-session screen
+export let V = { projects: [], sessions: [], agents: [], settings: null };
+export let cur = null; // the open session, or null on the new-session screen
+export let project = null; // picked on the new-session screen
 let missing = []; // programs Mazu needs that aren't installed
-let chat = { from: 0, items: [] };
+let chat = { from: 0, items: [], marks: [] };
 let listing = { notes: [], changed: [], folder: "" };
-let view = null; // the right pane: {k: "file" | "issue" | "pr" | "plugins", ...}
+let right = "files"; // files, changes, term or gh
+let view = null; // the open file {path, note}, or the open issue or pull request {k, repo, x}
 let shown = null; // the open file's text and changes
+let work = null; // what the session changed, for the Changes tab
 let how = "";
+let editing = null; // {was, now} while the open file is being changed
 let older = false; // show every settled session
 let hits = null; // sessions found by the search box
 const live = {}, draft = {}, github = {};
 
-const session = (id = cur) => V.sessions.find((s) => s.id === id);
-const inProject = (id) => V.projects.find((p) => p.id === id);
+export const session = (id = cur) => V.sessions.find((s) => s.id === id);
+export const inProject = (id) => V.projects.find((p) => p.id === id);
 const notes = () => new Set(listing.notes);
-
-// ---- small tools
-
-async function call(cmd, args) {
-  try {
-    return await invoke(cmd, args);
-  } catch (e) {
-    toast(String(e));
-  }
-}
-
-/// Replace what an element shows, but only when it changed, and keep the keyboard where it was.
-const last = new WeakMap();
-function put(el, html) {
-  if (last.get(el) === html) return;
-  const at = el.contains(document.activeElement) ? document.activeElement.dataset.k : null;
-  el.innerHTML = html;
-  last.set(el, html);
-  if (at) [...el.querySelectorAll("[data-k]")].find((b) => b.dataset.k === at)?.focus({ preventScroll: true });
-}
-
-/// Run f soon, and at most once every ms.
-function calm(f, ms) {
-  let timer = null, again = false;
-  return function go() {
-    if (timer) return void (again = true);
-    timer = setTimeout(async () => {
-      await f();
-      timer = null;
-      if (again) { again = false; go(); }
-    }, ms);
-  };
-}
-
-let undo = null;
-function toast(text, back) {
-  const t = $("#toast");
-  t.firstElementChild.textContent = text;
-  undo = back;
-  $("#undo").hidden = !back;
-  t.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.hidden = true), 9000);
-}
-
-const ago = (t) => {
-  const s = Date.now() / 1000 - t;
-  return s < 90 ? "now" : s < 5400 ? Math.round(s / 60) + " min" : s < 129600 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " days";
-};
-const day = (t) => {
-  const d = new Date(t * 1000), now = new Date(), start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate());
-  const n = Math.round((start(now) - start(d)) / 864e5);
-  if (n < 2) return n < 1 ? "Today" : "Yesterday";
-  return d.toLocaleDateString(undefined, n < 7 ? { weekday: "long" } : { day: "numeric", month: "long", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
-};
-const count = (n) => ["No", "One", "Two", "Three", "Four", "Five", "Six"][n] ?? String(n);
-const big = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n));
+export const refreshNow = async () => { V = (await call("view")) ?? V; left(); sky(); if (cur) tail(); else fresh(); redraw(); };
 
 /// "bash cargo test" becomes "running cargo test".
-const verbs = { read: "reading", grep: "searching for", find: "looking for", ls: "looking in", bash: "running", powershell: "running", edit: "changing", write: "writing", start_ensemble: "sending an ensemble", ask_user: "asking you", write_note: "writing a note", hand_over: "handing over", verdict: "writing the verdict" };
+const verbs = { read: "reading", grep: "searching for", find: "looking for", ls: "looking in", bash: "running", powershell: "running", edit: "changing", write: "writing", start_ensemble: "sending an ensemble", ask_user: "asking you", write_note: "writing a note", hand_over: "handing over", verdict: "writing the verdict", propose_plan: "showing you a plan", remember: "remembering", codemode: "using its tools" };
 const doing = (d) => {
   const [tool, ...rest] = d.trim().split("\n")[0].split(" ");
   return ((verbs[tool] ?? tool) + " " + rest.join(" ")).trim();
@@ -95,7 +43,7 @@ const doing = (d) => {
 // ---- left
 
 const mark = (s) => (s.settled ? `<i>${ago(s.updated)}</i>` : s.state === "needs" ? '<i class="n">needs you</i>' : s.state === "working" ? '<i class="w">working</i>' : `<i>${ago(s.updated)}</i>`);
-const row = (s) => `<button class="row" data-s="${E(s.id)}" data-k="s ${E(s.id)}" aria-current="${s.id === cur}"><span>${E(s.title)}</span>${mark(s)}</button>`;
+const row = (s) => `<div class="line"><button class="row" data-s="${E(s.id)}" data-k="s ${E(s.id)}" aria-current="${s.id === cur}"><span>${E(s.title)}</span>${mark(s)}</button><button class="dots" data-sm="${E(s.id)}" data-k="sm ${E(s.id)}" aria-label="More for ${E(s.title)}" aria-haspopup="menu">${dots}</button></div>`;
 
 function left() {
   if (hits) {
@@ -103,16 +51,85 @@ function left() {
     put($("#inbox"), found.length ? "<h2>Found</h2>" + found.map(row).join("") : '<p class="note">Nothing matches that.</p>');
     return;
   }
-  const open = V.sessions.filter((s) => !s.settled), need = open.filter((s) => s.state === "needs"), old = V.sessions.filter((s) => s.settled);
-  const groups = V.projects.map((p) => [p, open.filter((s) => s.project === p.id)]).filter(([, l]) => l.length).sort((a, b) => b[1][0].updated - a[1][0].updated);
+  const open = V.sessions.filter((s) => !s.settled).sort((a, b) => b.pinned - a.pinned), need = open.filter((s) => s.state === "needs"), old = V.sessions.filter((s) => s.settled);
+  const newest = (l) => Math.max(0, ...l.map((s) => s.updated));
+  const groups = V.projects.map((p) => [p, open.filter((s) => s.project === p.id)]).sort((a, b) => newest(b[1]) - newest(a[1]));
   const few = older ? old : old.slice(0, 5);
   put($("#inbox"),
     (need.length ? "<h2>Needs you</h2>" + need.map((s) => `<button class="wait" data-s="${E(s.id)}" data-k="n ${E(s.id)}">${lamp}<b>${E(s.asks[0].q)}</b><small>${E(s.title)}</small></button>`).join("") : "") +
-    (groups.length ? "<h2>Active</h2>" + groups.map(([p, l]) => `<h3>${E(p.name)}</h3>` + l.map(row).join("")).join("") : '<p class="note">No open sessions.</p>') +
+    (groups.length ? "<h2>Active</h2>" + groups.map(([p, l]) => `<div class="line proj"><h3>${E(p.name)}</h3><button class="dots" data-new="${E(p.id)}" data-k="np ${E(p.id)}" aria-label="New session in ${E(p.name)}" title="New session"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button><button class="dots" data-pm="${E(p.id)}" data-k="pm ${E(p.id)}" aria-label="More for ${E(p.name)}" aria-haspopup="menu">${dots}</button></div>` + l.map(row).join("")).join("") : '<p class="note">No projects yet.</p>') +
     (old.length ? "<h2>Settled</h2>" + few.map(row).join("") : "") +
     (few.length < old.length ? `<button class="row" id="older" data-k="older"><i>Show ${old.length - few.length} older</i></button>` : ""));
 }
 
+const sessionMenu = (id, el) => {
+  const s = session(id);
+  menu(el, `More for ${s.title}`, [
+    ...(s.settled ? [] : [{ label: s.pinned ? "Unpin" : "Pin to the top", run: () => call("pin", { id, on: !s.pinned }) }]),
+    { label: "Rename", run: () => act.rename(id) },
+    { label: "Carry on in a copy", run: () => act.fork(id) },
+    { label: "Save as a web page", run: () => act.export(id) },
+    ...(id === cur && s.context ? [{ label: "Tidy its memory", run: tidy }] : []),
+    s.settled ? { label: "Bring back", run: () => act.bringBack(id) } : { label: "Settle", run: () => act.settle(id) },
+    { label: "Delete", bad: true, run: () => act.remove(id) },
+  ], { end: true });
+};
+const projectMenu = (id, el) => menu(el, `More for ${inProject(id).name}`, [
+  { label: "New session", run: () => start(id) },
+  { label: "Rename", run: () => act.renameProject(id) },
+  { label: "Delete", bad: true, run: () => act.deleteProject(id) },
+], { end: true });
+
+/// What a delete would take with it, in words. Empty when nothing is only here.
+async function only(ids) {
+  const [commits, loose] = (await call("only_here", { ids })) ?? [0, 0], n = (x, one, many) => (x ? `${x} ${x === 1 ? one : many}` : "");
+  const all = [n(commits, "commit", "commits"), n(loose, "file nobody committed", "files nobody committed")].filter(Boolean).join(" and ");
+  return all ? ` This work exists nowhere else and goes too: ${all}.` : "";
+}
+
+/// Everything you can do to a session or project from a menu, a command or a key.
+export const act = {
+  rename: async (id) => { const v = await ask({ title: "Rename this session", fields: [{ name: "title", label: "Name", value: session(id).title, need: true }], yes: "Rename" }); if (v) call("rename", { id, title: v.title }); },
+  fork: async (id, at = null) => { const to = await call("fork", { id, at }); if (to) { await refreshNow(); await pick(to); } return to; },
+  copyLast: () => { const m = chat.items.findLast((m) => m.who === "mazu"); if (m) copy(m.text); else toast("Mazu hasn't said anything yet."); },
+  export: async (id) => { if (await call("export", { id })) toast("Saved the conversation."); },
+  settle: async (id) => {
+    if (!(await did("settle", { id, on: true }))) return;
+    await refreshNow();
+    if (id === cur) pick(V.sessions.find((s) => !s.settled)?.id ?? null);
+    toast("Settled. Writing in it brings it back.", async () => { await call("settle", { id, on: false }); await refreshNow(); pick(id); });
+  },
+  bringBack: async (id) => { if (await did("settle", { id, on: false })) { await refreshNow(); pick(id); } },
+  remove: async (id) => {
+    const s = session(id), busy = s.state === "working" ? " Its agents are stopped first." : "";
+    if (!(await ask({ title: `Delete "${s.title}"?`, text: `Its chat, its notes and its own copy of the project are gone for good.${busy}${await only([id])} Your own folder stays as it is.`, yes: "Delete", no: "Keep it", bad: true }))) return false;
+    if (!(await did("delete_session", { id }))) return false;
+    delete draft[id];
+    if (id === cur) cur = null;
+    await refreshNow();
+    if (!cur && !isOpen()) pick(V.sessions.find((s) => !s.settled)?.id ?? null);
+    toast("Deleted.");
+    return true;
+  },
+  renameProject: async (id) => { const v = await ask({ title: "Rename this project", text: "Only its name in Mazu changes, not its folder.", fields: [{ name: "name", label: "Name", value: inProject(id).name, need: true }], yes: "Rename" }); if (v && (await did("rename_project", { id, name: v.name }))) await refreshNow(); },
+  deleteProject: async (id) => {
+    const p = inProject(id), ids = V.sessions.filter((s) => s.project === id).map((s) => s.id);
+    const with_ = ids.length ? ` ${ids.length === 1 ? "Its session goes" : `Its ${ids.length} sessions go`} with it, for good.${await only(ids)}` : "";
+    if (!(await ask({ title: `Delete ${p.name} from Mazu?`, text: `The folder ${p.path} stays as it is.${with_}`, yes: "Delete", no: "Keep it", bad: true }))) return false;
+    if (!(await did("delete_project", { id }))) { await refreshNow(); return false; }
+    if (ids.includes(cur)) cur = null;
+    if (project === id) project = null;
+    delete pi[id];
+    await refreshNow();
+    if (!cur && !isOpen()) pick(V.sessions.find((s) => !s.settled)?.id ?? null);
+    toast(`Deleted ${p.name}.`);
+    return true;
+  },
+  file: (path) => openFile(path, false),
+  terminal: (line) => side("term", line),
+};
+
+const count = (n) => ["No", "One", "Two", "Three", "Four", "Five", "Six"][n] ?? String(n);
 function sky() {
   const need = V.sessions.filter((s) => s.state === "needs").length, out = V.agents.filter((a) => a.name !== "Mazu").length;
   put($("#sum"), `${need ? `${count(need)} ${need === 1 ? "session needs" : "sessions need"} you.` : "Nothing needs you."}<span> ${out ? `${count(out)} ${out === 1 ? "agent is" : "agents are"} out.` : ""}</span>`);
@@ -165,11 +182,23 @@ function fleet() {
 
 // ---- middle
 
-function message(m, before) {
+function message(m, before, i) {
   const line = !before || day(before.at) !== day(m.at) ? `<p class="day">${day(m.at)}</p>` : "";
   if (m.who === "note") return `${line}<p class="aside">${inline(m.text, notes())}</p>`;
-  if (m.who === "you") return `${line}<div class="msg me"><b>You</b>${E(m.text)}</div>`;
-  return `${line}<div class="msg"><b>Mazu</b><div class="md">${md(m.text, notes())}</div></div>`;
+  if (m.who === "run") return `${line}<pre class="ran">${E(m.text)}</pre>`;
+  const say = `<div class="does">${m.text ? `<button class="link" data-copy="${i}">Copy</button>` : ""}${m.who === "you" && chat.marks.includes(i) ? `<button class="link" data-back="${i}">Go back to here</button>` : ""}</div>`;
+  if (m.who === "you") return `${line}<div class="msg me${m.text.startsWith("!") ? " cmd" : ""}"><b>You</b>${E(m.text)}${(m.pictures ?? []).map((p) => `<button class="pic" data-pic="${E(p)}" aria-label="Open the picture"></button>`).join("")}${say}</div>`;
+  return `${line}<div class="msg"><b>Mazu</b><div class="md">${md(m.text, notes())}</div>${say}</div>`;
+}
+/// Pictures in the chat are read when they are first drawn.
+async function drawPics() {
+  const id = cur;
+  for (const b of $$("#old .pic:empty")) {
+    const r = await invoke("read_file", { id, note: true, path: b.dataset.pic }).catch(() => null);
+    if (id !== cur || !r?.image) continue;
+    b.replaceChildren(Object.assign(document.createElement("img"), { src: r.image, alt: "" }));
+    keep(() => {});
+  }
 }
 
 /// Change the chat without losing your place: stay at the end if you were there.
@@ -178,7 +207,7 @@ function keep(f) {
   f();
   if (end) log.scrollTop = log.scrollHeight;
 }
-const drawChat = () => ($("#old").innerHTML = chat.items.map((m, i) => message(m, chat.items[i - 1])).join(""));
+const drawChat = () => { $("#old").innerHTML = chat.items.map((m, i) => message(m, chat.items[i - 1], chat.from + i)).join(""); drawPics(); };
 
 function tail() {
   if (!cur) return;
@@ -190,17 +219,22 @@ function tail() {
   if (e && crew.length) {
     html += `<section class="ens"><header><h3>${E(e.name)}</h3><span>${E(e.line)}</span></header><ol class="loop">${e.steps.map((t, i) => `<li class="${i < e.at ? "was" : i === e.at ? "now" : ""}"${i === e.at ? ' aria-current="step"' : ""}>${E(t)}</li>`).join("")}</ol><span>${busy ? `${E(busy.name)} is ${E(doing(busy.doing))}` : s.asks.length ? "Waiting for you" : ""}</span></section>`;
   }
+  for (const l of s.lines) html += `<p class="aside plug-line">${E(l)}</p>`;
   for (const a of s.asks) {
-    const why = a.kind === "gate" ? `<pre>${E(a.why)}</pre>` : a.why ? `<p>${inline(a.why, notes())}</p>` : "";
-    html += `<section class="ask"><h3>${E(a.q)}</h3>${why}<div><button class="btn go" data-yes="${E(a.id)}" data-k="y ${E(a.id)}">${E(a.yes)}</button><button class="btn quiet" data-no="${E(a.id)}" data-k="x ${E(a.id)}">${E(a.no)}</button>${a.file ? `<button class="link" data-f="${E(a.file)}">See evidence</button>` : ""}</div></section>`;
+    const why = a.kind === "gate" ? `<pre>${E(a.why)}</pre>` : a.why ? `<p>${inline(a.why, notes())}</p>` : "", id = E(a.id);
+    const no = `<button class="btn quiet" data-no="${id}" data-k="x ${id}">${E(a.no)}</button>`;
+    const how = a.options?.length ? a.options.map((o, i) => `<button class="btn ${i ? "quiet" : "go"}" data-yes="${id}" data-text="${E(o)}" data-k="o${i} ${id}">${E(o)}</button>`).join("") + no
+      : (a.field !== undefined ? `<textarea class="field" id="field-${id}" data-k="t ${id}" rows="2" aria-label="${E(a.q)}">${E(a.field)}</textarea>` : "") + `<button class="btn go" data-yes="${id}" data-k="y ${id}">${E(a.yes)}</button>${no}`;
+    html += `<section class="ask"><h3>${E(a.q)}</h3>${why}<div>${how}${a.file ? `<button class="link" data-f="${E(a.file)}">${a.kind === "plan" ? "Read the plan" : "See evidence"}</button>` : ""}</div></section>`;
   }
-  keep(() => put($("#tail"), html));
+  // Don't draw over a field someone is typing in.
+  if (!document.activeElement?.matches?.("#tail .field") || !html.includes(document.activeElement.id)) keep(() => put($("#tail"), html));
   $("#title").textContent = s.title;
   $("#line").textContent = inProject(s.project)?.name + (lead ? `, Mazu is ${doing(lead.doing || "thinking")}` : s.settled ? ", settled" : "");
   $("#stop").hidden = !V.agents.some((a) => a.session === cur && a.state === "working") && s.state !== "working";
   $("#settle").hidden = s.settled || s.state !== "";
-  const git = inProject(s.project)?.git;
-  $("#box").textContent = s.settled ? "This one is settled. Write to bring it back." : git ? "Agents work in their own copy. Pushing, publishing and deleting ask first." : "This folder isn't in git, so agents change it directly. Publishing and deleting ask first.";
+  $("#more").hidden = false;
+  bar();
 }
 
 /// The new-session screen.
@@ -208,24 +242,24 @@ function fresh() {
   project = inProject(project)?.id ?? V.sessions[0]?.project ?? V.projects[0]?.id ?? null;
   $("#title").textContent = "New session";
   $("#line").textContent = "";
-  for (const id of ["#stop", "#settle"]) $(id).hidden = true;
+  for (const id of ["#stop", "#settle", "#more"]) $(id).hidden = true;
   $("#old").innerHTML = "";
   put($("#tail"), `<section class="fresh">${missing.length ? `<div class="ask"><h3>${missing.length === 1 ? "One thing is" : "A few things are"} missing</h3>${missing.map((m) => `<p>${E(m.why)}</p>`).join("")}<div><button class="btn quiet" id="again">Look again</button></div></div>` : ""}<h2>${V.projects.length ? "Which project?" : "Start with a project"}</h2>${V.projects.length ? `<div class="pick">${V.projects.map((p) => `<button data-p="${E(p.id)}" data-k="p ${E(p.id)}" aria-pressed="${p.id === project}" title="${E(p.path)}">${E(p.name)}</button>`).join("")}</div>` : '<p class="note">A project is a folder on this computer. Mazu reads it, and sends small teams to do the work.</p>'}<button class="${V.projects.length ? "link" : "btn go"}" id="add">Add a project</button></section>`);
-  const p = inProject(project);
-  $("#box").textContent = !p ? "" : p.git ? "Agents work in their own copy. Pushing, publishing and deleting ask first." : "This folder isn't in git, so agents change it directly. Publishing and deleting ask first.";
+  bar();
 }
 
 async function newMessages() {
   const id = cur, page = await call("chat", { id });
   if (!page || id !== cur) return;
-  const [from, items] = page, known = chat.from + chat.items.length;
+  const { from, items, marks } = page, known = chat.from + chat.items.length, more = marks.length !== chat.marks.length;
+  chat.marks = marks;
   if (from > known) {
-    chat = { from, items };
+    chat = { from, items, marks };
     keep(drawChat);
     return;
   }
   const add = items.slice(known - from);
-  if (!add.length) return;
+  if (!add.length) { if (more) keep(drawChat); return; }
   for (const m of add) {
     if (m.who !== "mazu") continue;
     // The finished message replaces the text that was streaming in. Keep anything that came after it.
@@ -234,10 +268,11 @@ async function newMessages() {
   }
   keep(() => {
     let before = chat.items.at(-1), html = "";
-    for (const m of add) { html += message(m, before); before = m; }
+    add.forEach((m, i) => { html += message(m, before, known + i); before = m; });
     chat.items.push(...add);
     $("#old").insertAdjacentHTML("beforeend", html);
   });
+  drawPics();
 }
 
 let paging = false;
@@ -247,7 +282,7 @@ async function olderMessages() {
   const id = cur, page = await call("chat", { id, before: chat.from });
   if (page && id === cur) {
     const h = log.scrollHeight, y = log.scrollTop;
-    chat = { from: page[0], items: [...page[1], ...chat.items] };
+    chat = { from: page.from, items: [...page.items, ...chat.items], marks: page.marks };
     drawChat();
     log.scrollTop = y + log.scrollHeight - h;
   }
@@ -256,49 +291,71 @@ async function olderMessages() {
 
 // ---- right
 
-const fileRow = (path, note) => `<button class="row" data-f="${E(path)}" data-note="${note ? 1 : ""}" data-k="f ${note} ${E(path)}" title="${E(path)}" aria-current="${view?.k === "file" && view.path === path && view.note === note}"><span>${E(path)}</span></button>`;
+const fileRow = (path, note) => `<button class="row" data-f="${E(path)}" data-note="${note ? 1 : ""}" data-k="f ${note} ${E(path)}" title="${E(path)}" aria-current="${right === "files" && view?.path === path && view.note === note}"><span>${E(path)}</span></button>`;
 
 let found = null;
 function files() {
-  const f = !view || view.k === "file";
-  $("#files").hidden = $(".hunt").hidden = !f || !cur;
-  $("#back").hidden = f;
-  $("#rt").textContent = f ? "Files" : view.k === "plugins" ? "Plugins" : `${view.k === "pr" ? "Pull request" : "Issue"} ${view.x.number}`;
-  if (!f) return;
   put($("#files"), found
     ? found.length ? found.map((p) => fileRow(p, false)).join("") : '<p class="note">No file has that name.</p>'
     : (listing.notes.length ? "<h2>Notes</h2>" + listing.notes.map((p) => fileRow(p, true)).join("") : "") + (listing.changed.length ? "<h2>Changed</h2>" + listing.changed.map((p) => fileRow(p, false)).join("") : ""));
 }
 
-function sheet(name, tabs, html) {
-  put($("#body"), `<div class="sheet"><div class="top"><span title="${E(name)}">${E(name)}</span><div>${tabs.map((t) => `<button data-how="${t}" data-k="h ${t}" aria-pressed="${t === how}">${t}</button>`).join("")}</div></div><div class="doc">${html}</div></div>`);
+/// The right side shows one of these at a time.
+export function side(which, line) {
+  if (isOpen()) closeSetup();
+  right = which;
+  for (const b of rtabs) { const on = b.dataset.side === which; b.setAttribute("aria-selected", on); b.tabIndex = on || (which === "gh" && b === rtabs[0]) ? 0 : -1; }
+  $("#files").hidden = $(".hunt").hidden = which !== "files" || !cur;
+  $("#body").hidden = which === "term";
+  $("#term").hidden = which !== "term";
+  see();
+  if (which === "term") {
+    const to = cur ?? project;
+    if (to) return openTerm(to, line);
+    side("files");
+    return toast("Add a project first.");
+  }
+  if (which === "files" && view?.k) view = null;
+  if (which === "files" && !view && cur && listing.notes.length) return openFile(listing.notes[0], true, false);
+  if (which === "changes") readWork();
+  body();
+}
+
+function sheet(name, tabs, html, more = "") {
+  put($("#body"), `<div class="sheet"><div class="top"><span title="${E(name)}">${E(name)}</span><div>${tabs.map((t) => `<button data-how="${t}" data-k="h ${t}" aria-pressed="${t === how}">${t}</button>`).join("")}${more}</div></div><div class="doc">${html}</div></div>`);
 }
 
 function body() {
+  if (right === "term") return;
+  if (right === "changes") return changes();
   files();
   if (!view) return put($("#body"), `<p class="note" id="empty">${cur ? "Notes, evidence and changed files show up here." : "Files show up here once a session starts."}</p>`);
-  if (view.k === "plugins") return drawPlugins();
-  if (view.k === "file") {
+  if (!view.k) {
     if (!shown) return;
+    if (shown.image) return sheet(view.path, [], '<img id="big" alt="">'), void ($("#big").src = shown.image);
+    if (editing) return sheet(view.path, [], `<textarea class="edit" id="editor" data-k="editor" spellcheck="false" aria-label="${E(view.path)}">${E(editing.was)}</textarea><div class="act"><button class="btn go" id="keep">Save</button><button class="btn quiet" id="unedit">Cancel</button></div>`);
     const tabs = [...(view.path.endsWith(".md") ? ["Preview"] : []), ...(shown.note ? [] : ["Text"]), ...(shown.diff ? ["Changes"] : [])];
     if (!tabs.includes(how)) how = tabs[0] === "Text" && shown.diff ? "Changes" : tabs[0] ?? "";
     if (tabs.length === 1 && how !== "Changes") tabs.length = 0;
     const html = how === "Changes" ? diff(shown.diff) : shown.note ? `<p class="meta">${E(shown.note)}</p>` : how === "Preview" ? `<div class="md">${md(shown.text, view.note ? notes() : new Set())}</div>` : `<pre>${E(shown.text)}</pre>`;
-    return sheet(view.path, tabs, html);
+    return sheet(view.path, tabs, html, shown.note ? "" : '<button id="edit-it" data-k="edit-it">Edit</button>');
   }
   const { x, repo, k } = view;
   const state = k === "pr" ? `<p class="meta">${x.isDraft ? "Draft, " : ""}<span class="${x.checks === "checks failed" ? "bad" : ""}">${E(x.checks)}</span>${x.conflict ? ", conflicts with its base branch" : ""}</p>` : "";
-  sheet(repo, [], `<h1>${E(x.title)}</h1>${state}<div class="md">${x.body?.trim() ? md(x.body, new Set()) : '<p class="meta">Nothing written.</p>'}</div><div class="act"><button class="btn go" id="give">${k === "pr" ? "Ask Mazu to review" : "Give to Mazu"}</button><button class="btn quiet" data-url="${E(x.url)}">Open on GitHub</button></div>`);
+  sheet(`${repo} #${x.number}`, [], `<h1>${E(x.title)}</h1>${state}<div class="md">${x.body?.trim() ? md(x.body, new Set()) : '<p class="meta">Nothing written.</p>'}</div><div class="act"><button class="btn go" id="give">${k === "pr" ? "Ask Mazu to review" : "Give to Mazu"}</button><button class="btn quiet" data-url="${E(x.url)}">Open on GitHub</button></div>`);
 }
 
 async function openFile(path, note, move = true) {
-  view = { k: "file", path, note };
+  if (editing && editing.now !== editing.was && !(await ask({ title: "Leave without saving?", text: `Your changes to ${view.path} aren't saved.`, yes: "Leave", no: "Stay", bad: true }))) return;
+  editing = null;
+  view = { path, note };
   shown = null;
+  if (right !== "files" || move) side("files");
   const want = view, id = cur, r = await call("read_file", { id, note, path });
   if (view !== want || id !== cur) return;
   shown = r ?? { text: "", note: "Mazu couldn't open this file.", diff: null };
   body();
-  if (move) { $("#body").scrollTop = 0; see(); }
+  if (move) $("#body").scrollTop = 0;
 }
 
 /// Read the lists again while agents work, and the open file with them.
@@ -306,25 +363,46 @@ async function refreshFiles() {
   const id = cur, l = id && (await call("list_files", { id }));
   if (!l || id !== cur) return;
   listing = l;
+  $("#n-changed").textContent = l.changed.length || "";
+  if (right === "changes") return readWork();
+  if (right !== "files") return;
   if (!view && l.notes.length) return openFile(l.notes[0], true, false);
-  if (view?.k === "file") {
+  if (view && !view.k && !editing) {
     const want = view, r = await invoke("read_file", { id, note: view.note, path: view.path }).catch(() => null);
-    if (r && view === want && id === cur) shown = r;
+    if (r && view === want && id === cur && !editing) shown = r;
   }
   body();
 }
 
-let plugins = null;
-async function openPlugins() {
-  plugins = await call("list_plugins");
-  if (!plugins) return;
-  view = { k: "plugins" };
-  body();
-  see();
+// What the session changed, and what you can do with it.
+async function readWork() {
+  const id = cur, w = id ? await call("changes", { id }) : null;
+  if (id !== cur || w === undefined) return;
+  work = w;
+  if (right === "changes") changes();
 }
-function drawPlugins() {
-  const line = { new: "Not approved. It can't load.", changed: "Its files changed since you approved it, so it can't load." };
-  put($("#body"), `<div class="plug"><p>A plugin can do anything you can do on this computer, so read it before you approve it. Mazu loads only approved ones, and only while their files stay exactly the same.</p><p class="note">Put a plugin's folder in ${E(plugins.folder)}</p>${plugins.plugins.map((p) => `<article><div><h3>${E(p.name)}</h3>${p.about ? `<p>${E(p.about)}</p>` : ""}<p class="${p.state === "changed" ? "bad" : ""}">${line[p.state] ?? `Approved ${day(p.at).toLowerCase()}${p.on ? "" : ", turned off"}`}</p></div>${p.state === "approved" ? `<button class="btn quiet" data-turn="${E(p.name)}" data-on="${p.on ? "" : 1}" data-k="t ${E(p.name)}">Turn ${p.on ? "off" : "on"}</button>` : `<button class="btn quiet" data-approve="${E(p.name)}" data-k="a ${E(p.name)}">Approve</button>`}</article>`).join("")}</div>`);
+function changes() {
+  if (!work) return put($("#body"), `<p class="note" id="empty">${cur ? (inProject(session()?.project)?.git ? "Nothing has changed yet. Agents work in a copy of the project, and what they change shows up here." : "This folder isn't in git, so Mazu can't show what changed.") : "Pick a session to see what it changed."}</p>`);
+  const w = work, parts = w.diff.split(/^(?=diff --git )/m).filter(Boolean), of = (p) => parts.find((t) => t.includes(`\n+++ b/${p}`) || t.includes(`\n--- a/${p}`)) ?? "";
+  const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+  const state = [w.loose ? `${many(w.loose, "file", "files")} not committed` : "", w.ahead ? `${many(w.ahead, "commit", "commits")} not in ${w.into || "your branch"} yet` : "", w.pushed ? "pushed" : ""].filter(Boolean).join(", ") || "Nothing left to do";
+  put($("#body"), `<div class="work"><p class="meta">${E(state[0].toUpperCase() + state.slice(1))}. <span title="${E(w.branch)}">Branch ${E(w.branch)}</span></p>
+    <div class="act">${w.loose ? '<button class="btn go" data-git="commit" data-k="g-commit">Commit</button>' : ""}${w.ahead && w.into && !w.loose ? `<button class="btn go" data-git="merge" data-k="g-merge">Bring into ${E(w.into)}</button>` : ""}${w.remote && w.ahead && !w.pushed && !w.loose ? '<button class="btn quiet" data-git="push" data-k="g-push">Push</button>' : ""}${w.remote && w.ahead && !w.loose ? '<button class="btn quiet" data-git="pr" data-k="g-pr">Open a pull request</button>' : ""}</div>
+    ${w.files.map((f) => `<details data-k="d ${E(f.path)}"${w.files.length < 5 ? " open" : ""}><summary><span>${E(f.path)}</span><i><b class="good">+${f.added}</b> <b class="bad">−${f.removed}</b></i></summary>${of(f.path) ? diff(of(f.path)) : '<p class="meta">There is no text to show.</p>'}<p class="after"><button class="link" data-f="${E(f.path)}" data-note="">Open</button><button class="link danger" data-undo="${E(f.path)}">Undo these changes</button></p></details>`).join("")}</div>`);
+}
+async function gitDo(what) {
+  const s = session(), w = work;
+  const v = await ask({
+    commit: { title: "Commit the changes", text: `They are saved on ${w.branch}. Nothing leaves this computer.`, fields: [{ name: "text", label: "What changed", value: s.title, need: true }], yes: "Commit" },
+    merge: { title: `Bring this work into ${w.into}?`, text: `The commits go into ${w.into} in your own folder. Nothing is pushed.`, yes: `Bring into ${w.into}` },
+    push: { title: "Push this branch?", text: `${w.branch} goes to GitHub, where others may see it.`, yes: "Push" },
+    pr: { title: "Open a pull request", text: "This pushes the branch and opens the pull request on GitHub, under your name.", fields: [{ name: "text", label: "Title", value: s.title, need: true }], yes: "Open it" },
+  }[what]);
+  if (!v) return;
+  const r = await call("git", { id: s.id, what, text: v.text ?? "" });
+  if (r === undefined) return;
+  toast({ commit: "Committed.", merge: `The work is in ${w.into} now.`, push: "Pushed.", pr: "Opened the pull request." }[what]);
+  readWork();
 }
 
 // ---- GitHub and usage
@@ -340,12 +418,16 @@ async function openList(kind, force = false) {
   put(el, (all.length ? all.map((r, i) => `<h3>${E(r.repo)}</h3>${r.error ? `<p class="note">${E(r.error)}</p>` : ""}${r.items.map((x, j) => `<button class="row" data-gh="${kind} ${i} ${j}" data-k="g ${i} ${x.number}"><span class="wrap">${E(x.title)}</span><i class="${bad(x) ? "n" : ""}">${E(status(x))}</i></button>`).join("") || (r.error ? "" : `<p class="note">No open ${kind === "pr" ? "pull requests" : "issues"}.</p>`)}${r.items.length === 100 ? '<p class="note">These are the newest 100.</p>' : ""}`).join("") : '<p class="note">None of your projects are on GitHub yet.</p>') + (all.length ? `<p class="note"><button class="link" data-again="${kind}">Read again</button></p>` : ""));
 }
 
-async function openUsage() {
-  const u = await call("usage", { days: 7 });
+/// Two things only: how much of each plan is used, and what API keys cost.
+async function openUsage(fresh = false) {
+  const el = $("#p-usage");
+  if (!el.textContent) put(el, '<p class="note">Asking your plans.</p>');
+  const u = await call("usage", { fresh });
   if (!u) return;
-  const list = (t, l) => (l.length ? `<h2>${t}</h2>` + l.map((x) => `<div class="row" title="${x.input} read, ${x.output} written, ${x.cached} from cache"><span>${E(x.name)}</span><i>${big(x.input + x.output)}</i></div>`).join("") : "");
-  const cost = u.projects.reduce((n, p) => n + p.cost, 0);
-  put($("#p-usage"), u.projects.length ? `<p class="note">New tokens in the last 7 days.</p>${list("By project", u.projects)}${list("By agent", u.agents)}${list("By model", u.models)}<p class="note">At API prices this comes to $${cost.toFixed(2)}. On a ChatGPT or Grok plan it counts toward the plan instead.</p>` : '<p class="note">No tokens used in the last 7 days.</p>');
+  const when = (m) => (m.when ? `starts again ${m.when}` : m.resets ? `starts again ${dayIn(m.resets)}, ${clock(m.resets)}` : "");
+  const plan = (p) => `<section class="plan"><h3>${E(p.name)}${p.tier ? ` <small>${E(p.tier)}</small>` : ""}</h3>${p.meters.map((m) => { const n = Math.round(m.used), id = E(`${p.key}-${m.name}`.replace(/\W+/g, "-")); return `<div class="meter${n >= 85 ? " bad" : ""}"><label for="${id}">${E(m.name)}</label><b>${n}% used</b><progress id="${id}" max="100" value="${Math.min(100, n)}"></progress><small>${E(when(m))}</small></div>`; }).join("")}${p.extra ? `<p class="meta">$${p.extra.toFixed(2)} on top of the plan.</p>` : ""}${p.meters.length || p.problem ? "" : `<p class="meta">This plan has no meter Mazu can read. Mazu used ${big(p.tokens ?? 0)} tokens of it in 30 days.</p>`}${p.problem ? `<p class="meta">${E(p.problem)}${p.meters.length ? ` This is from ${ago(p.at)}${ago(p.at) === "now" ? "" : " ago"}.` : ""}</p>` : ""}</section>`;
+  const names = Object.fromEntries((Object.values(pi)[0]?.providers ?? []).map((p) => [p.id, p.name]));
+  put(el, `<h2>Plans</h2>${u.plans.length ? u.plans.map(plan).join("") : '<p class="note">No plan found. Sign in to Claude Code, Codex, Grok or OpenCode on this computer and its limits show up here.</p>'}<h2>API keys, last 30 days</h2>${u.keys.length ? u.keys.map((k) => `<div class="row"><span>${E(names[k.provider] ?? k.provider)}</span><i>$${k.cost.toFixed(2)}</i></div>`).join("") + (u.keys.length > 1 ? `<div class="row sum"><span>Together</span><i>$${u.total.toFixed(2)}</i></div>` : "") : '<p class="note">Mazu spent nothing on API keys.</p>'}<p class="note"><button class="link" id="usage-again" data-k="usage-again">Read again</button></p>`);
 }
 
 // ---- moving around
@@ -361,34 +443,44 @@ function see() {
 function label() {
   $("#show").textContent = wide() && !("nofiles" in panes.dataset) ? "Hide files" : "Files";
   $("#swap").textContent = "swap" in panes.dataset ? "Swap back" : "Swap with chat";
+  box.placeholder = innerWidth < 640 ? "Tell Mazu what you want" : "Tell Mazu what you want. Type / for commands, @ for files";
 }
 
-async function pick(id) {
+export async function pick(id) {
+  if (editing && editing.now !== editing.was && !(await ask({ title: "Leave without saving?", text: `Your changes to ${view.path} aren't saved.`, yes: "Leave", no: "Stay", bad: true }))) return;
+  if (isOpen()) closeSetup();
   draft[cur ?? ""] = box.value;
   cur = id;
   box.value = draft[id ?? ""] ?? "";
   size();
-  view = shown = found = null;
-  how = $("#hunt-file").value = "";
-  chat = { from: 0, items: [] };
+  thumbs();
+  view = shown = found = editing = work = null;
+  how = $("#hunt-file").value = $("#n-changed").textContent = "";
+  chat = { from: 0, items: [], marks: [] };
   listing = { notes: [], changed: [], folder: "" };
+  if (right !== "changes") right = "files";
+  termGone();
+  side(right);
+  if (!wide()) go("chat");
   left();
   if (!id) {
     fresh();
     body();
     go("chat");
+    readPi();
     return box.focus();
   }
   const [page, l] = await Promise.all([call("chat", { id }), call("list_files", { id })]);
   if (cur !== id) return;
-  if (page) chat = { from: page[0], items: page[1] };
-  if (l) listing = l;
+  if (page) chat = page;
+  if (l) { listing = l; $("#n-changed").textContent = l.changed.length || ""; }
   drawChat();
   tail();
   go("chat");
   newMessages(); // anything said while this was loading
+  readPi();
   const first = session()?.asks.find((a) => a.file)?.file ?? listing.notes[0];
-  if (first) await openFile(first, true, false);
+  if (first && right === "files") await openFile(first, true, false);
   else body();
 }
 
@@ -400,25 +492,33 @@ const size = () => {
 
 async function send() {
   const text = box.value.trim(), id = cur;
-  if (!text) return;
-  if (!id && !project) return toast("Add a project first, so Mazu knows where to work.");
-  $("#send").disabled = true;
-  const done = id ? (await call("say", { id, text })) !== undefined : await call("new_session", { project, text });
-  $("#send").disabled = false;
-  if (!done) return;
+  if (text === "/" || runOwn(text)) { box.value = ""; return size(); }
+  const pictures = takePics();
+  if (!text && !pictures.length) return;
+  if (!id && !project) { givePics(pictures); return toast("Add a project first, so Mazu knows where to work."); }
+  if (!id && text.startsWith("!")) { givePics(pictures); return side("term", text.slice(1).trim()); }
   box.value = draft[id ?? ""] = "";
   size();
+  $("#send").disabled = true;
+  const line = text.startsWith("!") && text.slice(1).trim();
+  const done = line ? (call("run", { id, line }), true) : id ? await did("say", { id, text, pictures }) : await call("new_session", { project, text: text || "Look at this picture", start: { ...starting(), pictures } });
+  $("#send").disabled = false;
+  if (!done) { if (cur === id && !box.value) { box.value = text; size(); } return givePics(pictures); }
   if (id) return void (log.scrollTop = log.scrollHeight);
   V = (await call("view")) ?? V;
   cur = null;
   pick(done);
 }
 
-const start = (id, text) => {
-  project = id ?? project;
-  pick(null);
-  if (text) { box.value = text; size(); }
+export const start = (id, text) => {
+  project = id || project;
+  pick(null).then(() => { if (text) { box.value = text; size(); } });
 };
+export async function addProject() {
+  const p = await call("add_project");
+  if (p) { project = p.id; await refreshNow(); }
+  return p;
+}
 
 const dirty = new Set();
 const refresh = calm(async () => {
@@ -428,68 +528,128 @@ const refresh = calm(async () => {
   if (mine) await newMessages();
   left();
   sky();
+  if (cur && !session()) cur = null; // deleted from somewhere else
   if (cur) tail(); else fresh();
+  redraw();
 }, 80);
 const refreshSlowly = calm(refreshFiles, 900);
 const streamed = calm(tail, 60);
 
 const clicks = {
+  sm: (d, el) => sessionMenu(d.sm, el),
+  pm: (d, el) => projectMenu(d.pm, el),
   s: (d) => pick(d.s),
-  new: () => start(null),
-  p: (d) => { project = d.p; fresh(); box.focus(); },
+  new: (d) => start(d.new),
+  p: (d) => { project = d.p; fresh(); readPi(); if (right === "term") side("term"); box.focus(); },
   f: (d) => openFile(d.f, d.note === undefined || d.note === "1"),
-  yes: (d) => call("answer", { id: cur, ask: d.yes, yes: true }),
-  no: (d) => call("answer", { id: cur, ask: d.no, yes: false }),
+  pic: (d) => openFile(d.pic, true),
+  yes: (d) => call("answer", { id: cur, ask: d.yes, yes: true, text: d.text ?? document.getElementById("field-" + d.yes)?.value ?? null }),
+  no: (d) => call("answer", { id: cur, ask: d.no, yes: false, text: null }),
+  copy: (d) => copy(chat.items[d.copy - chat.from].text),
+  back: async (d) => {
+    const m = chat.items[d.back - chat.from], old = cur;
+    if (!(await ask({ title: "Go back to here?", text: "You get a new session that ends just before this message, with the files as they were then. This one is settled and stays as it is.", yes: "Go back" }))) return;
+    if (!(await act.fork(old, +d.back))) return;
+    box.value = m.text;
+    size();
+    call("settle", { id: old, on: true });
+  },
+  undo: async (d) => { if ((await ask({ title: `Undo the changes to ${d.undo}?`, text: "The file goes back to how it was when this session began.", yes: "Undo them", no: "Keep them", bad: true })) && (await did("git", { id: cur, what: "discard", text: d.undo }))) readWork(); },
+  git: (d) => gitDo(d.git),
   how: (d) => { how = d.how; body(); },
+  side: (d) => side(d.side),
   go: (d) => go(d.go),
   again: (d) => openList(d.again, true),
   url: (d) => call("open_link", { url: d.url }),
-  approve: async (d) => { await call("approve_plugin", { name: d.approve }); openPlugins(); },
-  turn: async (d) => { await call("turn_plugin", { name: d.turn, on: !!d.on }); openPlugins(); },
   gh: (d) => {
     const [k, i, j] = d.gh.split(" "), r = github[k][i];
     view = { k, repo: r.repo, x: r.items[j] };
-    body();
+    side("gh");
     $("#body").scrollTop = 0;
-    see();
   },
 };
 const buttons = {
   older: () => { older = true; left(); },
-  add: async () => { const p = await call("add_project"); if (p) { V = (await call("view")) ?? V; start(p.id); } },
+  add: async () => { const p = await addProject(); if (p) start(p.id); },
   again: async () => { missing = (await call("ready")) ?? []; fresh(); },
   give: () => {
     const { k, x, repo } = view;
     start(V.projects.find((p) => p.repo === repo)?.id, `${k === "pr" ? "Review pull request" : "Take on issue"} #${x.number}: ${x.title}\n${x.url}`);
   },
-  plug: openPlugins,
-  back: () => { const f = listing.notes[0]; view = null; if (f) openFile(f, true); else body(); },
-  stop: () => call("stop", { id: cur }),
-  settle: async () => {
-    const id = cur;
-    if ((await call("settle", { id, on: true })) === undefined) return;
-    V = (await call("view")) ?? V;
-    pick(V.sessions.find((s) => !s.settled)?.id ?? null);
-    toast("Settled. Writing in it brings it back.", async () => { await call("settle", { id, on: false }); V = (await call("view")) ?? V; pick(id); });
+  plus,
+  "b-mode": pickMode,
+  "b-model": pickModel,
+  "b-full": tidy,
+  "usage-again": () => openUsage(true),
+  "edit-it": () => { editing = { was: shown.text, now: shown.text }; body(); $("#editor").focus(); },
+  unedit: () => { editing = null; body(); },
+  keep: async () => {
+    if (!(await did("save_file", { id: cur, note: view.note, path: view.path, was: editing.was, text: editing.now }))) return;
+    editing = null;
+    toast("Saved.");
+    openFile(view.path, view.note, false);
   },
-  undo: () => { $("#toast").hidden = true; undo?.(); },
+  "open-setup": () => (isOpen() ? closeSetup() : openSetup()),
+  more: (el) => sessionMenu(cur, el),
+  stop: () => call("stop", { id: cur }),
+  settle: () => act.settle(cur),
+  undo: undoIt,
   now: () => log.scrollTo({ top: log.scrollHeight, behavior: "smooth" }),
   show: () => { if (wide()) { panes.toggleAttribute("data-nofiles"); label(); } else go("files"); },
   swap: () => {
     const f = () => { panes.toggleAttribute("data-swap"); label(); log.scrollTop = log.scrollHeight; };
     if (document.startViewTransition && !matchMedia("(prefers-reduced-motion:reduce)").matches) document.startViewTransition(f); else f();
   },
-  mode: () => { const m = root.dataset.mode === "night" ? "day" : "night"; localStorage.setItem("mode", m); light(m); },
+  mode: () => { light(root.dataset.mode === "night" ? "day" : "night"); redraw(); },
 };
-const light = (m) => { root.dataset.mode = m; $("#mode").textContent = m === "night" ? "Day" : "Night"; };
+const dark = matchMedia("(prefers-color-scheme:dark)");
+export const look = () => localStorage.getItem("mode") ?? "";
+/// "day", "night", or "" to follow the computer.
+export function light(m) {
+  if (m) localStorage.setItem("mode", m); else localStorage.removeItem("mode");
+  const now = m || (dark.matches ? "night" : "day");
+  root.dataset.mode = now;
+  $("#mode").textContent = now === "night" ? "Day" : "Night";
+}
+dark.addEventListener("change", () => light(look()));
+
+// ---- keys
+
+function step(n) {
+  const l = V.sessions.filter((s) => !s.settled), i = l.findIndex((s) => s.id === cur);
+  if (l.length) pick(l[(i + n + l.length) % l.length].id);
+}
+const keys = {
+  k: centre, l: () => { if (isOpen()) closeSetup(); pickModel(); }, n: () => start(null), ",": () => (isOpen() ? closeSetup() : openSetup()), b: () => buttons.show(),
+  e: () => { const s = session(); if (s && !s.settled) act.settle(cur); }, "`": () => (right === "term" && !isOpen() ? (side("files"), box.focus()) : side("term")),
+};
+// By place on the keyboard: on a Mac, Option changes the letter.
+const alts = { ArrowUp: () => step(-1), ArrowDown: () => step(1), KeyT: cycleThinking, KeyM: cycleMode, Digit1: () => side("files"), Digit2: () => side("changes"), Digit3: () => side("term") };
+addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
+  const ctrl = e.ctrlKey || e.metaKey;
+  // In the terminal, Ctrl and a letter belong to the shell.
+  const shell = document.activeElement?.id === "term-keys" && !e.metaKey;
+  const f = ctrl && !e.altKey && !e.shiftKey ? keys[e.key.toLowerCase()] : e.altKey && !ctrl ? alts[e.code] : null;
+  if (!f || (shell && e.key !== "`")) return;
+  e.preventDefault();
+  f();
+});
 
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button,.boat");
-  if (!b) return;
-  if (buttons[b.id]) return buttons[b.id]();
+  if (!b || b.closest("#setup,#pop,dialog")) return;
+  if (buttons[b.id]) return buttons[b.id](b);
   const k = Object.keys(clicks).find((k) => k in b.dataset);
-  if (k) clicks[k](b.dataset);
+  if (k) clicks[k](b.dataset, b);
 });
+$("#inbox").addEventListener("contextmenu", (e) => {
+  const d = e.target.closest(".line")?.querySelector("[data-sm],[data-pm]");
+  if (!d) return;
+  e.preventDefault();
+  d.click();
+});
+$("#body").addEventListener("input", (e) => { if (e.target.id === "editor") editing.now = e.target.value; });
 $("#water").addEventListener("keydown", (e) => {
   if (e.key !== "Enter" && e.key !== " ") return;
   e.preventDefault();
@@ -498,6 +658,7 @@ $("#water").addEventListener("keydown", (e) => {
 $("#say").addEventListener("submit", (e) => { e.preventDefault(); send(); });
 box.addEventListener("input", size);
 box.addEventListener("keydown", (e) => {
+  if (boxKey(e)) return;
   // keyCode 229 is Enter while typing Chinese, Japanese or Korean: it picks a word, it doesn't send.
   if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
   e.preventDefault();
@@ -526,7 +687,7 @@ $("#hunt-file").addEventListener("input", calm(async () => {
   files();
 }, 150));
 
-const tabs = $$("[role=tab]");
+const tabs = $$(".left [role=tab]"), rtabs = $$(".right [role=tab]");
 function tab(t) {
   for (const b of tabs) {
     const on = b === t;
@@ -538,26 +699,31 @@ function tab(t) {
   if (k === "usage") openUsage();
   else if (k !== "inbox") openList(k);
 }
-tabs.forEach((b, i) => {
-  b.addEventListener("click", () => tab(b));
-  b.addEventListener("keydown", (e) => {
-    const n = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (!n) return;
-    const t = tabs[(i + n + tabs.length) % tabs.length];
-    tab(t);
-    t.focus();
+for (const [l, f] of [[tabs, tab], [rtabs, (b) => side(b.dataset.side)]]) {
+  l.forEach((b, i) => {
+    if (l === tabs) b.addEventListener("click", () => { if (isOpen()) closeSetup(); if (!wide()) go(innerWidth < 640 ? "inbox" : panes.dataset.pane); tab(b); });
+    b.addEventListener("keydown", (e) => {
+      const n = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (!n) return;
+      const t = l[(i + n + l.length) % l.length];
+      f(t);
+      t.focus();
+    });
   });
-});
+}
 
 // ---- begin
 
 $("#scene").innerHTML = scene;
-light(localStorage.getItem("mode") ?? (matchMedia("(prefers-color-scheme:dark)").matches ? "night" : "day"));
+light(look());
 addEventListener("resize", label);
 label();
 try {
   V = await invoke("view");
   await listen("mazu", ({ payload: p }) => {
+    if (p.type === "term") return termEvent(p.id);
+    if (p.type === "desk") return deskEvent(p);
+    if (p.type === "notice") return;
     if (p.type === "text") {
       live[p.session] = (live[p.session] ?? "") + p.delta;
       if (p.session === cur) streamed();

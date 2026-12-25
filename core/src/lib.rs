@@ -147,6 +147,8 @@ pub struct Mazu {
     desk: Mutex<Option<Arc<AtomicBool>>>,
     terms: Mutex<BTreeMap<String, Arc<term::Term>>>,
     schedule_lock: Mutex<()>,
+    /// Reading and changing Pi happens one at a time, so two changes can never undo each other.
+    pi_lock: Mutex<()>,
     closing: AtomicBool,
     _lock: std::fs::File,
 }
@@ -190,6 +192,7 @@ impl Mazu {
             desk: Mutex::default(),
             terms: Mutex::default(),
             schedule_lock: Mutex::default(),
+            pi_lock: Mutex::default(),
             home: home.to_path_buf(),
             db: Mutex::new(db),
             book: Mutex::new(book),
@@ -681,7 +684,14 @@ impl Mazu {
     fn show(&self, id: &str, r: &Value) {
         let s = |k: &str| pi::plain(r[k].as_str().unwrap_or_default());
         let (key, text) = match r["method"].as_str() {
-            Some("notify") if !s("message").is_empty() => return self.write_chat(id, "note", &s("message")),
+            Some("notify") if !s("message").is_empty() => {
+                // Pi starts fresh every turn, so a plugin says the same thing each time. Once is enough.
+                let text = pi::brief(&s("message"));
+                if !self.chat(id, None).1.iter().any(|m| m.who == "note" && m.text == text) {
+                    self.write_chat(id, "note", &text);
+                }
+                return;
+            }
             Some("setStatus") => (s("statusKey"), s("statusText")),
             Some("setWidget") => (s("widgetKey"), r["widgetLines"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).map(pi::plain).collect::<Vec<_>>().join("\n")),
             _ => return,
