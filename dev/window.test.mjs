@@ -27,7 +27,8 @@ writeFileSync(at("repo/README.md"), "# Tide Clock\n"); git("add", "-A"); git("co
 const now = Math.floor(Date.now() / 1000);
 json("mazu/sessions/tide-1/session.json", { id: "tide-1", project: "clock", title: "Moon phases on the dial", created: now - 9e5, updated: now - 7200, settled: false, asks: [], run: null, base: null, pending: [] });
 writeFileSync(at("mazu/sessions/tide-1/chat.jsonl"), Array.from({ length: 130 }, (_, i) => JSON.stringify({ at: now - 7200 - (130 - i) * 5000, who: i % 2 ? "mazu" : "you", text: i % 2 ? `Answer ${i}. I wrote it in goal.md, and \`cargo test\` passes.` : `Question ${i} <img src=x onerror="window.hacked=1">` })).join("\n") + "\n");
-writeFileSync(at("mazu/sessions/tide-1/goal.md"), "# Moon phases\n\n- [x] Right for the next ten years\n- [ ] Readable from across the room\n\nSee [the almanac](https://example.com/almanac?a=1&b=\"2\") and [this](javascript:alert(1)).\n\n| Phase | Days |\n|---|---|\n| New | 0 |\n| Full | 15 |\n");
+writeFileSync(at("mazu/sessions/tide-1/goal.md"), "# Moon phases\n\n- [x] Right for the next ten years\n- [ ] Readable from across the room\n\nSee [the almanac](https://example.com/almanac?a=1&b=\"2\") and [this](javascript:alert(1)).\n\nThe days come from [`evidence/moon.md`](evidence/moon.md), drawn by [`dial.rs`](dial.rs).\n\n| Phase | Days |\n|---|---|\n| New | 0 |\n| Full | 15 |\n");
+mkdirSync(at("mazu/sessions/tide-1/evidence")); writeFileSync(at("mazu/sessions/tide-1/evidence/moon.md"), "# Moon\n");
 const pr = { number: 7, title: "Draw the second hand", body: "It **ticks** now.", url: "https://github.com/someone/tide-clock/pull/7", updatedAt: "", isDraft: false, mergeable: "MERGEABLE", statusCheckRollup: [{ conclusion: "FAILURE" }] };
 writeFileSync(at("bin/gh"), `#!/bin/sh\ncase "$1" in issue) printf %s '${JSON.stringify([{ number: 12, title: "Low tide is an hour late", body: "Since the clocks changed.\n\n- [ ] summer\n- [x] winter", url: "https://github.com/someone/tide-clock/issues/12", updatedAt: "" }])}';; pr) printf %s '${JSON.stringify([pr])}';; *) echo gh;; esac\n`, { mode: 0o755 });
 
@@ -95,6 +96,7 @@ assert.ok(await js("const l = document.querySelector('#log'); return l.scrollHei
 assert.equal(await js("return document.fonts.check('500 20px Alegreya') && document.fonts.check('17px \"Alegreya Sans\"')"), true);
 await has(".doc table", "Full");
 assert.deepEqual(await js("return [...document.querySelectorAll('.doc [data-url]')].map(e => e.textContent + ' ' + e.dataset.url)"), ["the almanac https://example.com/almanac?a=1&b=\"2\""], "only web links become links");
+assert.equal(await js("return [...document.querySelectorAll('.doc p')].map(e => e.innerHTML)[1]"), 'The days come from <button class="link" data-f="evidence/moon.md">evidence/moon.md</button>, drawn by dial.rs.', "a link to a note opens the note");
 await shot("1-session");
 
 // ---- panes that resize and move
