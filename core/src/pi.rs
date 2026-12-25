@@ -128,6 +128,21 @@ pub fn plan_by_key(provider: &str) -> bool {
     matches!(provider, "github-copilot" | "kimi-coding" | "opencode-go" | "zai" | "zai-coding-cn") || provider.starts_with("qwen-token-plan") || provider.starts_with("xiaomi-token-plan")
 }
 
+/// What an agent wants to do, with every character that hides, moves or turns around the others made visible.
+pub fn seen(s: &str) -> String {
+    s.replace("\r\n", "\n").chars().fold(String::new(), |mut out, c| {
+        let hides = matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}');
+        if hides || (c.is_control() && c != '\n' && c != '\t') { out += &format!("\\u{{{:x}}}", c as u32) } else { out.push(c) }
+        out
+    })
+}
+
+#[test]
+fn nothing_hides_in_a_command() {
+    assert_eq!(seen("git log\r\n\techo a"), "git log\n\techo a");
+    assert_eq!(seen("ls \u{202e}x\u{200b} \u{1b}[2K\r"), "ls \\u{202e}x\\u{200b} \\u{1b}[2K\\u{d}");
+}
+
 /// Plugins write for a terminal. Take out its colour codes.
 pub fn plain(s: &str) -> String {
     let (mut out, mut c) = (String::new(), s.chars().peekable());
