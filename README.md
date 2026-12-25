@@ -128,4 +128,4 @@ bash dev/checks.sh                 # every check but the window's
 
 ## Licence
 
-[MIT](LICENSE). The type is Alegreya and Alegreya Sans, under the SIL Open Font License. The brush strokes of the Chinese characters come from Make Me a Hanzi, under the Arphic Public License. `app/THIRD-PARTY.txt` lists everything else that ships with Lala.
+[MIT](LICENSE). The type is Alegreya and Alegreya Sans, under the SIL Open Font License. The brush strokes of 喜, 妳, 嫁, 我 and 麼 come from Make Me a Hanzi, under the Arphic Public License; 拉 is our own. `app/THIRD-PARTY.txt` lists everything else that ships with Lala.

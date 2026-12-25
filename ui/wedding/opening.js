@@ -7,6 +7,7 @@ import { Dice, Sheet, hex, lerp, loop, mix, oval, pt, sat, sin, step } from "./b
 import * as lake from "./lake.js";
 import { LOOKS, Rig, lean, paint, scarf } from "./women.js";
 import { write } from "./hanzi.js";
+import { BAND, WORDS, knot, silkHeart } from "./heart.js";
 
 const { DECK, HIGH, SHORE, WIDE } = lake;
 /// The lead stands in the middle, before the moon gate. Eight more stand behind, in the gaps.
@@ -22,8 +23,9 @@ const SAYS = [
   [10.3, 12.2, "Mid-wedding, back to work."],
 ];
 const WRITES = [[3.05, 4, 4.9, "妳嫁我麼"], [5.25, 6, 7.3, "我嫁妳"]];
-/// When they bow, and when the lanterns rise. Once you know the story you only see the end of it, without words.
-const STORY = { from: 0, bow: 7.5, joy: 8.1, end: 12.2 }, AGAIN = { from: 5.1, bow: 5.7, joy: 6.3, end: 8 };
+/// When they bow, when the lanterns rise, and when the silk leaves their hands and ties itself into a heart. That is the
+/// last picture. Once you know the story you only see the end of it, without words.
+const STORY = { from: 0, bow: 7.5, joy: 8.1, tie: 11.1, end: 13.7 }, AGAIN = { from: 5.1, bow: 5.7, joy: 6.3, tie: 6.9, end: 9.5 };
 
 export const mode = () => localStorage.getItem("wedding");
 export const wanted = () => mode() !== "off" && !matchMedia("(prefers-reduced-motion:reduce)").matches;
@@ -107,6 +109,7 @@ async function play(box, film, says, all, over) {
     const now = all && SAYS.find(([a, b]) => t >= a && t < b), said = now ? now[2] : "";
     if (said !== line) { line = said; if (said) says.textContent = said; says.classList.toggle("on", !!said); }
     draw(g, view, place, t, t - when.from, when);
+    if (t > when.tie + 1.7) box.dataset.last = ""; // the last picture is whole
     await frame();
   }
   says.classList.remove("on");
@@ -140,8 +143,10 @@ function draw(g, view, { far, water, hills, women }, t, open, when) {
   lights(g, t);
   if (joy > 0) lamps(g, t - when.joy);
   for (const q of women) her(g, q, t, when);
-  ribbon(g, women.filter((q) => !q.back), t);
+  const free = t - when.tie, silken = women.filter((q) => !q.back);
+  if (free <= 0) ribbon(g, silken, t);
   petals(g, view, t, joy);
+  if (free > 0) heart(g, view, silken, t, free);
   // what they said, written above the roof
   depth(0);
   for (const [a, b, z, words] of WRITES) if (when === STORY && t > a && t < z + 0.3) brushed(g, view, words, sat((t - a) / (b - a)), 1 - step(z, z + 0.3, t));
@@ -208,17 +213,45 @@ function crane(g, x, y, s, beat) {
 }
 
 /// One length of red silk through nine pairs of hands.
+const held = (women) => women.sort((a, b) => a.i - b.i).map(({ rig }) => rig.at(47, -141));
+const lengths = (hands, t) => hands.slice(1).map((q, i) => {
+  const p = hands[i], c = [], sag = 17 + Math.abs(q.x - p.x) * 0.13;
+  for (let k = 0; k <= 24; k++) { const u = k / 24, dip = 4 * u * (1 - u); c.push(pt(lerp(p.x, q.x, u), lerp(p.y, q.y, u) + sag * dip + sin(u * 7 - t * 1.5 + i) * 3.4 * dip)); }
+  return c;
+});
 function ribbon(g, women, t) {
-  const hands = women.sort((a, b) => a.i - b.i).map(({ rig }) => rig.at(47, -141));
-  hands.slice(1).forEach((q, i) => {
-    const p = hands[i], c = [], sag = 17 + Math.abs(q.x - p.x) * 0.13;
-    for (let k = 0; k <= 24; k++) { const u = k / 24, dip = 4 * u * (1 - u); c.push(pt(lerp(p.x, q.x, u), lerp(p.y, q.y, u) + sag * dip + sin(u * 7 - t * 1.5 + i) * 3.4 * dip)); }
-    cloth(g, c, 6.4, t);
-  });
+  const hands = held(women);
+  for (const c of lengths(hands, t)) cloth(g, c, 6.4, t);
   hands.forEach((p, i) => {
     for (const side of [-1, 1]) g.stroke([p, pt(p.x + side * 4, p.y + 17), pt(p.x + side * 2.5 + sin(t * 1.3 + i) * 2.5, p.y + 37)], { w: 6, tail: 0.5 }, hex(side < 0 ? 0xb01f28 : 0xd9302c));
     g.dab(p.x, p.y, 6.4, hex(0xc42a2a));
     g.dab(p.x - 1.4, p.y - 1.7, 2.5, hex(0xff8c6e).fade(0.8));
+  });
+}
+/// The silk rises from their hands, its middle first, and becomes a heart. `u` is the time since it left them.
+function heart(g, view, women, t, u) {
+  const { c } = g, size = Math.min(view.h * 0.59, view.w * 0.78), x = view.x + view.w / 2, y = view.y + view.h * 0.39, full = step(0.75, 1.2, u);
+  c.fillStyle = hex(0x1d1230).fade(0.5 * step(0, 1.1, u));
+  c.fillRect(view.x - 80, view.y - 80, view.w + 160, view.h + 160);
+  g.light(x, y, size * 0.95, size * 0.85, hex(0xff9a58).fade(0.34 * full));
+  if (full > 0) {
+    c.globalAlpha = full;
+    silkHeart(g, x, y, size);
+    c.globalAlpha = 1;
+  }
+  const line = lengths(held(women), t).flat(), n = BAND.length - 1, w = lerp(6.4, size * 0.017, step(0, 1, u));
+  if (line.length) cloth(g, BAND.map((to, i) => {
+    const k = i / n, from = line[Math.round(k * (line.length - 1))], go = step(0, 1, (u - 0.32 * Math.abs(k - 0.5) * 2) / 0.72);
+    return pt(lerp(from.x, x + to.x * size, go), lerp(from.y, y + to.y * size, go) + sin(k * 9 - t * 1.5) * 7 * go * (1 - go));
+  }), w, t);
+  c.globalAlpha = full;
+  knot(g, x, y, size);
+  c.globalAlpha = 1;
+  WORDS.x.forEach((at, i) => {
+    const done = sat((u - 1.05) / 0.32 - i);
+    if (done <= 0) return;
+    write(c, "拉", x + at * size + size * 0.009, y + WORDS.y * size + size * 0.009, WORDS.size * size, hex(0x4a0a18), done);
+    write(c, "拉", x + at * size, y + WORDS.y * size, WORDS.size * size, GOLD, done);
   });
 }
 /// A band of cloth along a line, with a fold of shadow and a line of shine.

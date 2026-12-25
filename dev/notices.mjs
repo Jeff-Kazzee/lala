@@ -48,7 +48,7 @@ const text = [
   `Lala is under this licence. The parts below it were written by others.\n\n${tidy(readFileSync("LICENSE", "utf8"))}`,
   `${used.length} Rust libraries:\n\n` + used.map((p) => `${p.name} ${p.version}, ${p.license ?? "see its text below"}, ${p.repository ?? `https://crates.io/crates/${p.name}`}`).join("\n"),
   `These are under the Mozilla Public License 2.0 and used unchanged. Their source is at https://crates.io/crates/ followed by the name:\n\n` + mpl.map((p) => `${p.name} ${p.version}`).join("\n"),
-  `${line}\nThe brush strokes of five Chinese characters in ui/wedding/hanzi.js, from Make Me a Hanzi (https://github.com/skishore/makemeahanzi),\nwhich took them from Arphic PL KaitiM and UKai\n${line}\n\n${tidy(readFileSync("dev/licences/strokes.txt", "utf8"))}`,
+  `${line}\nThe brush strokes of the Chinese characters 喜, 妳, 嫁, 我 and 麼 in ui/wedding/hanzi.js (拉 is our own), from Make Me a Hanzi (https://github.com/skishore/makemeahanzi),\nwhich took them from Arphic PL KaitiM and UKai\n${line}\n\n${tidy(readFileSync("dev/licences/strokes.txt", "utf8"))}`,
   ...fonts.map(([n, t]) => `${line}\nThe font ${n}\n${line}\n\n${t}`),
   ...[...texts].map(([t, who]) => `${line}\n${who.join(", ")}\n${line}\n\n${t}`),
 ].join("\n\n") + "\n";

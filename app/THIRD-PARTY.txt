@@ -451,7 +451,7 @@ option-ext 0.2.0
 selectors 0.36.1
 
 ================================================================================
-The brush strokes of five Chinese characters in ui/wedding/hanzi.js, from Make Me a Hanzi (https://github.com/skishore/makemeahanzi),
+The brush strokes of the Chinese characters 喜, 妳, 嫁, 我 and 麼 in ui/wedding/hanzi.js (拉 is our own), from Make Me a Hanzi (https://github.com/skishore/makemeahanzi),
 which took them from Arphic PL KaitiM and UKai
 ================================================================================
 

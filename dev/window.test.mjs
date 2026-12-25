@@ -62,7 +62,7 @@ const find = (css) => wd("POST", `/session/${id}/element`, { using: "css selecto
 const click = async (css) => wd("POST", `/session/${id}/element/${await find(css)}/click`, {});
 const type = async (css, text) => wd("POST", `/session/${id}/element/${await find(css)}/value`, { text });
 const has = (css, words) => until(`"${words}" in ${css}`, `return [...document.querySelectorAll(arguments_css)].some(e => e.getClientRects().length && e.textContent.includes(arguments_words))`.replace("arguments_css", JSON.stringify(css)).replace("arguments_words", JSON.stringify(words)));
-const shot = async (name) => { await sleep(250); writeFileSync(`${shots}/${name}.png`, Buffer.from(await wd("GET", `/session/${id}/screenshot`), "base64")); };
+const shot = async (name, wait = 250) => { await sleep(wait); writeFileSync(`${shots}/${name}.png`, Buffer.from(await wd("GET", `/session/${id}/screenshot`), "base64")); };
 const press = (css, words) => until(`"${words}" to press in ${css}`, "const e = [...document.querySelectorAll(arguments[0])].find(e => e.getClientRects().length && e.textContent.includes(arguments[1])); e?.click(); return !!e", css, words);
 const pickIn = (css, value) => js("const s = document.querySelector(arguments[0]); s.value = arguments[1]; s.dispatchEvent(new Event('change', { bubbles: true }))", css, value);
 const key = (k, o = {}) => js("(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: arguments[0], code: arguments[1].code, ctrlKey: !!arguments[1].ctrl, altKey: !!arguments[1].alt, bubbles: true, cancelable: true }))", k, o);
@@ -105,7 +105,13 @@ await shot("0-bow");
 await caption("Mid-wedding, back to work.");
 await sleep(400);
 await shot("0-wed");
-await until("the wedding to end by itself", "return !document.querySelector('#wedding')");
+const last = async (name) => {
+  await until("the heart, whole", "return !!document.querySelector('#wedding[data-last]')");
+  await shot(`0-heart-${name}`, 0);
+  await until("the wedding to end by itself", "return !document.querySelector('#wedding')");
+  await shot(`0-after-${name}`);
+};
+await last("day");
 assert.equal(await js("return localStorage.getItem('wedding')"), "seen", "and it is remembered");
 await js("document.querySelector('#m').focus()");
 await wd("POST", `/session/${id}/refresh`, {});
@@ -115,8 +121,12 @@ assert.equal(await js("return document.querySelector('#wedding p').textContent")
 await key("x");
 await until("any key to end it", "return !document.querySelector('#wedding')");
 assert.equal(await js("return document.querySelector('#m').value"), "", "the key that ends it goes nowhere else");
-await js("localStorage.setItem('wedding', 'off')");
-done("a wedding, once in full, and any key ends it");
+await js("localStorage.setItem('mode', 'night')");
+await wd("POST", `/session/${id}/refresh`, {});
+await watch();
+await last("night");
+await js("localStorage.setItem('wedding', 'off'); document.querySelector('#mode').click()");
+done("a wedding, once in full, it ends with a heart both times, and any key ends it");
 
 await has(".msg", "Answer 129");
 assert.equal(await js("return document.querySelectorAll('.msg').length"), 40);
