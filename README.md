@@ -59,6 +59,8 @@ Our own code paints every picture. Lala has nothing to do with OpenAI.
 3. Windows and macOS warn about an unsigned app the first time. On Windows choose *More info*, then *Run anyway*. On a Mac try to open it once, then choose *Open Anyway* in System Settings, Privacy & Security.
 4. Sign in under Setup, Models and accounts, or in Pi with `/login`.
 
+The [guides](docs/README.md) walk you through a first change, and help when something doesn't work.
+
 ## How it works
 
 - **Project.** A folder on your computer.

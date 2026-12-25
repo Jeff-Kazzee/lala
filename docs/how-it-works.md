@@ -18,15 +18,15 @@ When the first crew starts, Lala asks Git for a separate working folder on a bra
 2. A separate checker starts with fresh memory. It gets the task, the summary and access to the files. It gives a verdict and says what it checked.
 3. Lala writes the result under **Files → Notes**. Look for `evidence/round-1.md` on the first run. If the work fails, the worker gets the findings and tries again. It remembers earlier rounds in this run.
 
-A missing verdict, an empty list of checks or a change Lala detects in the project during checking fails the round. Avoid editing the copy while the checker works. The comparison uses Git and can miss changes, including ignored files.
+A failed check, a missing verdict, an empty list of checks or a change Lala detects in the project during checking fails the round. Avoid editing the copy while the checker works. The comparison uses Git and can miss changes, including ignored files.
 
-**See evidence** opens the round's record. Read each check. In 0.1.0 the overall verdict can say “Passed” even if one check is marked false. The evidence records what agents reported. Verify important results yourself.
+**See evidence** opens the round's record. Read each check. One failed check fails the round, even if the checker says the work passed. The worker is told which check failed. The evidence records what agents reported. Verify important results yourself.
 
 ## When the crew finishes
 
 - **Build** asks **Accept what Build did?** Choose **Accept it** to have Lala commit pending changes in the copy. Review all of **Changes** first. This includes edits you made there too. [Merge separately](get-started.md#check-the-work-and-bring-it-home).
 - **Not yet** ends that run and leaves the files as they are. Send the lead a correction, such as “Keep the first paragraph and change only the title.”
-- **Research** asks for a report with sources in `evidence/report.md`. Its agents have a shell and can change files. On a pass, Lala can commit any pending edits in the copy without asking. Review **Changes** before starting Research in a session with unfinished work.
+- **Research** asks for a report with sources in `evidence/report.md`. It finishes without asking. Its agents have a shell and can change files. Lala doesn't commit what is pending in the copy after Research. It says in the chat that the changes aren't saved. Review them in **Changes**.
 
 When a crew finishes, the lead can report back or send more work if the goal still needs it.
 

@@ -51,7 +51,7 @@ All fields below are required except `model` and `thinking`. Extra fields fail v
 | `name` | Name shown in the window. |
 | `about` | What the lead sees beside the ID when choosing a crew. Say when to use it. |
 | `steps` | Exactly three labels for work, check and decision. Changing the labels leaves the order alone. |
-| `ask_at_end` | `true` offers **Accept it** and **Not yet** after a pass. With `false`, Lala finishes automatically and can commit any pending changes in the copy. |
+| `ask_at_end` | `true` offers **Accept it** and **Not yet** after a pass. With `false`, Lala finishes without asking. It then commits pending changes in the copy only if the worker has `edit` or `write` among its `tools`. |
 | `[limits]` → `rounds` | Number of attempts, each with a worker and a checker. |
 | `minutes` | Working time shared by both agents. |
 | `tokens` | New tokens shared by both agents, including calls to the judge. |
