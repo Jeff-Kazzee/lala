@@ -157,6 +157,8 @@ json(join(pi, "models.json"), { providers: { fake: { baseUrl: `http://127.0.0.1:
 const kept = existsSync(join(pi, "settings.json")) ? JSON.parse(readFileSync(join(pi, "settings.json"), "utf8")) : {};
 json(join(pi, "settings.json"), { ...kept, defaultProvider: "fake", defaultModel: "fake-1" });
 record();
+// The recorder has to notice a program that does go outside, started by the one it watches, as WebView2 and Pi are.
+const control = spawn(join(win, "System32/cmd.exe"), ["/c", "curl.exe -s -o NUL https://github.com"], { stdio: "ignore" });
 await open(bare);
 await skip();
 await press(".left .foot .link");
@@ -172,7 +174,9 @@ await sleep(60 * (process.env.IDLE ?? 5));
 const pid = lala.pid;
 await close();
 model.kill();
-const seen = recorded([pid])[pid];
+const all = recorded([pid, control.pid]), seen = all[pid], caught = Object.keys(all[control.pid]).join("\n");
+assert.ok(/^curl\.exe > looked up github\.com/m.test(caught) && /^curl\.exe > [\d.:a-f]+ port 443/m.test(caught), "the recorder notices a lookup and a connection to the outside: " + caught);
+console.log("     on purpose: " + caught.replaceAll("\n", ", "));
 for (const [what, times] of Object.entries(seen)) console.log(`     ${what}, ${times} times`);
 assert.ok(Object.keys(seen).some((k) => k.startsWith("node.exe > 127.0.0.1")), "the recorder saw Pi talk to the pretend model");
 const out = Object.keys(seen).filter((k) => !here.test(k));
