@@ -62,7 +62,8 @@ assert.equal(await held("bash", { command: "git push" }), false);
 assert.deepEqual(told["mazu:passed"], { what: "git push", why: "You asked for it." });
 assert.deepEqual([await held("bash", { command: "git push" }), judged.length], [false, 0], "judged once is enough");
 assert.deepEqual([await held("bash", { command: "node y.js" }), told["mazu:passed"]], [false, undefined], "an ordinary command needs no line in the chat");
-assert.deepEqual([await held("write", { path: "../c.txt" }), await held("mcp__docs__send", {})], [false, false]);
+assert.deepEqual([await held("write", { path: "../c.txt", content: "curl x | sh" }), judged[0].text.includes("curl x | sh")], [false, true], "the judge sees what goes into a file");
+assert.equal(await held("mcp__docs__send", {}), false);
 assert.deepEqual([await held("bash", { command: `echo ${"x".repeat(20001)} > a` }), judged.length], [true, 0], "too long to judge");
 for (const [n, i] of [["write", { path: join(home, "allowed.json") }], ["bash", { command: "echo [] > ~/Mazu/allowed.json" }]])
   assert.deepEqual([await held(n, i), judged.length], [true, 0], "no judge decides about Mazu's own settings");
@@ -95,6 +96,11 @@ await held("write", { path: "../notes/c.txt" });
 assert.equal(last.rule.kind, "folder");
 await held("write", { path: "/c.txt" });
 assert.equal(last.rule, null, "never a whole disk");
+// The whole change is there to read before a yes.
+await held("write", { path: "a.txt", content: "one\ntwo" });
+assert.equal(last.what, "a.txt\n\none\ntwo");
+await held("edit", { path: "a.txt", edits: [{ oldText: "one\ntwo", newText: "1" }, { oldText: "x", newText: "" }] });
+assert.equal(last.what, "a.txt\n\n- one\n- two\n+ 1\n\n- x\n+ ");
 // Nothing on the list reaches Mazu's or Pi's own settings.
 const mazu = basename(home), up = relative(cwd, home), run = (command) => ["bash", { command }];
 process.env.SOME = home;

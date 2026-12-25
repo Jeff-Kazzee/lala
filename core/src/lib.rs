@@ -661,7 +661,11 @@ impl Mazu {
     /// Hold a tool call until the user answers. Stopping counts as no.
     fn gate(&self, id: &str, who: &str, g: &Value, stop: &AtomicBool) -> bool {
         let always = serde_json::from_value::<Rule>(g["rule"].clone()).ok().map(|r| Rule { project: self.get(id).ok().map(|s| s.project), ..r });
-        let why = g["what"].as_str().unwrap_or_default().into();
+        let what = g["what"].as_str().unwrap_or_default();
+        let why = match what.char_indices().nth(20_000) {
+            Some((at, _)) => format!("{}\n\nThere is more: {} characters in all.", &what[..at], what.chars().count()),
+            None => what.into(),
+        };
         self.hold_for(id, Ask { who: who.into(), q: format!("Let {who} do this? It {}.", g["why"].as_str().unwrap_or_default()), why, yes: "Allow once".into(), no: "Don't allow".into(), note: g["note"].as_str().unwrap_or_default().into(), always, ..ask(Kind::Gate) }, stop).0
     }
 

@@ -153,6 +153,7 @@ button.row:hover{background:var(--panel)}
 .ask{background:var(--callbg);border-radius:10px;padding:15px 18px 17px;margin-bottom:16px;overflow-wrap:anywhere}
 .ask h3{font-size:22px;line-height:1.2;margin-bottom:5px}
 .ask p,.ask pre{margin:0 0 13px}
+.ask pre{max-height:40vh;overflow:auto}
 .ask div{display:flex;gap:10px 14px;flex-wrap:wrap;align-items:center}
 .ask .go{background:var(--call);color:var(--on-call)}
 .ask .field{flex-basis:100%}

@@ -156,7 +156,7 @@ fn in_auto_a_judge_answers_first() {
     m.set(Mode::Ask, false, None).unwrap();
     let id = m.new_run(&p, "build", "push, you may push case-judge-off").unwrap();
     let q = asked(&m, &id, Kind::Gate);
-    assert_eq!((q.why.as_str(), q.note.as_str()), ("hello.txt", ""));
+    assert_eq!((q.why.as_str(), q.note.as_str()), ("hello.txt\n\nhello 1\n", ""));
 }
 
 #[test]

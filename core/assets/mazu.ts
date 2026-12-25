@@ -91,6 +91,10 @@ const offer = (c: string) => {
   return m && !/[|;&<>`$(){}\r\n]/.test(c) && !wraps.test(m[1].split("/").at(-1)!) ? `${m[1]} ${m[2]} *` : c;
 };
 
+/// What a file tool would do, as the user and the judge get to see it.
+const change = ({ path, content, edits, ...rest }: any) => [String(path ?? ""), typeof content === "string" ? content
+  : Array.isArray(edits) ? edits.map((x: any) => [["-", x.oldText], ["+", x.newText]].map(([sign, t]) => String(t ?? "").replace(/^/gm, `${sign} `)).join("\n")).join("\n\n") : JSON.stringify(rest)].join("\n\n");
+
 /// What stands in the way of a call. `kind` and `text` are what the list is asked about, `rule` is what it would get.
 /// `loud` is worth a line in the chat when the judge lets it go.
 type Held = { why: string; what: string; kind?: string; text?: string; rule?: string; hit?: RegExp; loud?: boolean };
@@ -242,9 +246,9 @@ export default function (pi: any) {
     // The other tools only read, and Mazu has no say over what is read, except for this.
     if ((e.toolName === "read" || e.toolName === "grep") && [e.input.path ?? ".", join(e.input.path ?? ".", "_")].some((p) => isKey(at(cwd, p)))) return { why: "opens sign-ins or keys", what: String(e.input.path) };
     if (e.toolName === "write" || e.toolName === "edit") {
-      const what = String(e.input.path ?? ""), place = real(at(cwd, what)), text = dirname(place);
+      const what = change(e.input), place = real(at(cwd, String(e.input.path ?? ""))), text = dirname(place);
       if (ours(place, trusted)) return { why: "changes Mazu's or Pi's own settings", what };
-      if (outside(cwd, what)) {
+      if (outside(cwd, place)) {
         return { why: "changes a file outside this project", what, loud: true, kind: "folder", text, rule: text === dirname(text) || text === homedir() ? undefined : text };
       }
       if (mode === "ask") return { why: "changes a file", what, kind: "folder", text: ".", rule: "." };
