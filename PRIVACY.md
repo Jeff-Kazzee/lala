@@ -1,6 +1,6 @@
 # Privacy
 
-Lala collects nothing. It has no account, no tracking, no crash reports and no update check, and the people who make it never hear from it. Your chats, notes and settings are plain files in `~/Lala` on your computer.
+Lala collects nothing. It has no account, no tracking and no update check, it sends no crash reports of its own, and the people who make it never hear from it. Your chats, notes and settings are plain files in `~/Lala` on your computer.
 
 Agents need a model, though, and you may connect other services. This is what leaves the computer, when, and who gets it. We measured it on Linux and Windows, and not yet on a Mac.
 
@@ -12,6 +12,7 @@ Agents need a model, though, and you may connect other services. This is what le
 | Your sign-in | When you add an account | That provider |
 | The words you search for | When you search for a plugin | npm |
 | Which package you want. It is downloaded from there | When you add or update a plugin | npm |
+| Which version of Pi and its plugins you have, to download newer ones | When you press *Update Pi and its plugins* in Setup | pi.dev and npm, or wherever a plugin comes from |
 | Which repositories you ask about | When you open Issues or Pull requests, with a project that is on GitHub | GitHub, through the `gh` program and your sign-in there |
 | A branch, or a pull request | When you press the button for it | GitHub, or wherever your project is kept |
 | A question about how much of your plan is used | When you open Usage | Anthropic, OpenAI, xAI or OpenCode, through their own programs, and only the ones you have installed |
@@ -22,7 +23,7 @@ A link you click opens in your browser, so that site knows you came.
 
 ## Pi
 
-Pi in a terminal asks pi.dev for its newest version and its list of models, and it can download two small search tools from GitHub. Lala starts Pi with all of that switched off. It stays on when you run `pi` yourself, and `PI_OFFLINE=1` turns it off there. *Update Pi and its plugins* in Setup runs `pi update`, which needs the internet.
+Pi in a terminal asks pi.dev for its newest version and its list of models, and it can download two small search tools from GitHub. Lala starts Pi with all of that switched off. It stays on when you run `pi` yourself, and `PI_OFFLINE=1` turns it off there.
 
 Pi has a setting to send usage statistics to its makers. It is off unless you turn it on, under Setup, Behaviour.
 
