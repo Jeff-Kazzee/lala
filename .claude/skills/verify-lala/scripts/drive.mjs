@@ -86,6 +86,10 @@ async function serve(world) {
     if (!id) throw new Error("The app didn't open.");
     // The page takes this off itself, so it stays when a script of the page didn't even load.
     if (!(await until(20000, () => js("return !document.body.classList.contains('wait')")))) throw new Error("The page never got ready. One of its scripts may be broken.");
+    // Then Lala has to answer. Only after that the page has a title, and without an answer it says so and hides the box you write in.
+    const first = await until(20000, () => js("const t = document.querySelector('#title').textContent; return t && { t, why: document.querySelector('#tail').innerText, failed: document.querySelector('#say').hidden }"));
+    if (!first) throw new Error("The page is there, but Lala never answered it.");
+    if (first.failed) throw new Error(`The window says "${first.t}": ${first.why}`);
     await js("if (!window.wrong) { window.wrong = []; addEventListener('error', e => wrong.push(e.message)); addEventListener('unhandledrejection', e => wrong.push(String(e.reason))); addEventListener('securitypolicyviolation', e => wrong.push('blocked ' + e.blockedURI)); }");
   };
   const pageLives = () => { try { return !!execFileSync("pgrep", ["-f", "WebKitWebProcess"]).length; } catch { return false; } };
