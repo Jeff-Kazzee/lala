@@ -202,12 +202,19 @@ impl Mazu {
             }
         }
         let _ = std::fs::remove_dir_all(self.own(id));
+        let mut b = hold(&self.book);
+        // A message may have woken it in the meantime.
+        if b.active.keys().any(|(x, _)| x == id) {
+            drop(b);
+            return self.delete(id);
+        }
         // What it cost stays true after it is gone.
         for u in store::read_lines::<Used>(&self.dir(id).join("usage.jsonl")) {
             store::append(&self.home.join("usage.jsonl"), &u).map_err(|e| e.to_string())?;
         }
         std::fs::remove_dir_all(self.dir(id)).map_err(|e| format!("Couldn't delete it: {e}"))?;
-        hold(&self.book).sessions.remove(id);
+        b.sessions.remove(id);
+        drop(b);
         let _ = hold(&self.db).execute("DELETE FROM chat WHERE session = ?1", [id]);
         self.changed(id);
         Ok(())

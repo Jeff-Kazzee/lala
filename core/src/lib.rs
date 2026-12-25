@@ -287,8 +287,9 @@ impl Mazu {
 
     fn write_with(&self, id: &str, who: &str, text: &str, pictures: Vec<String>) {
         let m = Message { at: now(), who: who.into(), text: text.into(), pictures };
-        let _ = store::append(&self.dir(id).join("chat.jsonl"), &m);
-        store::add_text(&hold(&self.db), id, text);
+        if store::append(&self.dir(id).join("chat.jsonl"), &m).is_ok() {
+            store::add_text(&hold(&self.db), id, text);
+        }
         self.changed(id);
     }
 
@@ -764,8 +765,9 @@ impl Mazu {
         let stop = Arc::new(AtomicBool::new(false));
         {
             let mut b = hold(&self.book);
-            if b.active.contains_key(&key) {
-                return; // it will see the new state when this turn ends
+            // A turn that is running sees the new state when it ends. A session that was just deleted gets no turn.
+            if b.active.contains_key(&key) || !b.sessions.contains_key(id) {
+                return;
             }
             b.active.insert(key.clone(), Active { stop: stop.clone(), ..Default::default() });
         }
