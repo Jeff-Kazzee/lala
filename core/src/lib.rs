@@ -1,12 +1,16 @@
 //! Mazu's core: one lead agent per session, ensembles that loop until their checks pass, and limits that
 //! are enforced here in code rather than asked for in a prompt.
+pub mod clock;
+pub mod desk;
 pub mod ensemble;
 pub mod files;
 pub mod github;
+pub mod limits;
 pub mod pi;
-pub mod plugins;
 pub mod store;
+pub mod term;
 pub mod tools;
+pub mod work;
 
 use ensemble::Ensemble;
 use pi::{Fail, Spec};
@@ -17,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
-use store::{Ask, Kind, Message, Phase, Project, Run, Session, Used, new_id, now};
+use store::{Ask, Choice, Kind, Message, Mode, Phase, Project, Run, Session, Used, new_id, now};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -26,15 +30,31 @@ pub enum Event {
     Changed { session: String },
     /// More of the message the lead is writing.
     Text { session: String, delta: String },
+    /// Worth a notice from the system when nobody is looking at the window.
+    Notice { session: String, title: String, text: String },
+    /// Setup is talking to Pi: a question, a page to open, or a line of progress.
+    Desk { what: &'static str, id: String, body: Value },
+    /// A terminal has something new to show.
+    Term { id: String },
 }
 
-#[derive(Serialize, Deserialize, Default, Clone)]
+/// Mazu's own settings. Models, thinking, skills, plugins and accounts are Pi's, and stay in Pi.
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Settings {
-    /// provider/model for every agent, unless its ensemble names one. Empty means Pi's own default.
-    pub model: Option<String>,
-    /// Where Pi keeps its sign-in. Empty means Pi's own folder.
+    /// What a new session starts with.
+    pub mode: Mode,
+    /// Tell the user when something needs them and the window is in the background.
+    pub notify: bool,
+    /// Where Pi keeps its settings and sign-ins. Empty means Pi's own folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pi_dir: Option<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { mode: Mode::Auto, notify: true, pi_dir: None }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -43,11 +63,15 @@ enum Lane {
     Ensemble,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Active {
     stop: Arc<AtomicBool>,
     who: String,
     doing: String,
+    /// How many waiting messages this turn already took.
+    taken: usize,
+    /// What the user wants the lead to hear right now.
+    steer: Vec<String>,
 }
 
 #[derive(Default)]
@@ -76,6 +100,7 @@ pub struct ProjectView {
 
 #[derive(Serialize)]
 pub struct View {
+    pub settings: Settings,
     pub projects: Vec<ProjectView>,
     pub sessions: Vec<SessionView>,
     pub agents: Vec<Agent>,
@@ -88,6 +113,10 @@ pub struct SessionView {
     /// "needs", "working" or ""
     pub state: &'static str,
     pub ensemble: Option<EnsembleView>,
+    /// Messages that wait for the lead to finish its turn.
+    pub queued: Vec<String>,
+    /// Lines that plugins show while an agent runs.
+    pub lines: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -108,10 +137,16 @@ pub struct Mazu {
     pub home: PathBuf,
     db: Mutex<rusqlite::Connection>,
     book: Mutex<Book>,
-    answers: Mutex<HashMap<String, bool>>,
+    /// Whether it was a yes, and what was typed or picked.
+    answers: Mutex<HashMap<String, (bool, Option<String>)>>,
     answered: Condvar,
     listener: Mutex<Option<Arc<Listener>>>,
-    settings: Settings,
+    settings: Mutex<Settings>,
+    /// What plugins show, by session and key.
+    lines: Mutex<BTreeMap<(String, String), String>>,
+    desk: Mutex<Option<Arc<AtomicBool>>>,
+    terms: Mutex<BTreeMap<String, Arc<term::Term>>>,
+    schedule_lock: Mutex<()>,
     closing: AtomicBool,
     _lock: std::fs::File,
 }
@@ -130,14 +165,14 @@ impl Mazu {
         let lock = std::fs::File::create(home.join("mazu.lock")).map_err(|e| e.to_string())?;
         lock.try_lock().map_err(|_| format!("Mazu is already open with {}.", home.display()))?;
         store::write(&home.join("mazu.ts"), include_str!("../assets/mazu.ts"))?;
+        store::write(&home.join("setup.ts"), include_str!("../assets/setup.ts"))?;
         ensemble::install(&home.join("ensembles"))?;
-        std::fs::create_dir_all(home.join("plugins")).map_err(|e| e.to_string())?;
         let (db, fresh) = store::open_db(&home.join("mazu.db"))?;
         let mut book = Book { projects: store::read_json(&home.join("projects.json")).unwrap_or_default(), ..Default::default() };
         for d in std::fs::read_dir(home.join("sessions")).into_iter().flatten().flatten() {
             let Some(mut s) = store::read_json::<Session>(&d.path().join("session.json")) else { continue };
             // A held tool call died with the last process. Its agent will ask again.
-            s.asks.retain(|a| a.kind != Kind::Gate);
+            s.asks.retain(|a| !matches!(a.kind, Kind::Gate | Kind::Plugin));
             if let Some(r) = &mut s.run
                 && matches!(r.phase, Phase::Work | Phase::Check)
             {
@@ -150,7 +185,11 @@ impl Mazu {
             book.sessions.insert(s.id.clone(), s);
         }
         Ok(Arc::new(Mazu {
-            settings: store::read_json(&home.join("settings.json")).unwrap_or_default(),
+            settings: Mutex::new(store::read_json(&home.join("settings.json")).unwrap_or_default()),
+            lines: Mutex::default(),
+            desk: Mutex::default(),
+            terms: Mutex::default(),
+            schedule_lock: Mutex::default(),
             home: home.to_path_buf(),
             db: Mutex::new(db),
             book: Mutex::new(book),
@@ -190,6 +229,16 @@ impl Mazu {
         self.tell(Event::Changed { session: id.into() });
     }
 
+    pub fn settings(&self) -> Settings {
+        hold(&self.settings).clone()
+    }
+
+    pub fn set(&self, mode: Mode, notify: bool) -> Result<(), String> {
+        let mut s = hold(&self.settings);
+        (s.mode, s.notify) = (mode, notify);
+        store::write_json(&self.home.join("settings.json"), &*s)
+    }
+
     pub fn dir(&self, id: &str) -> PathBuf {
         self.home.join("sessions").join(id)
     }
@@ -213,7 +262,11 @@ impl Mazu {
     }
 
     fn write_chat(&self, id: &str, who: &str, text: &str) {
-        let m = Message { at: now(), who: who.into(), text: text.into() };
+        self.write_with(id, who, text, vec![]);
+    }
+
+    fn write_with(&self, id: &str, who: &str, text: &str, pictures: Vec<String>) {
+        let m = Message { at: now(), who: who.into(), text: text.into(), pictures };
         let _ = store::append(&self.dir(id).join("chat.jsonl"), &m);
         store::add_text(&hold(&self.db), id, text);
         self.changed(id);
@@ -236,10 +289,20 @@ impl Mazu {
             return Ok(p.clone());
         }
         let name = full.file_name().map_or_else(|| shown.clone(), |n| n.to_string_lossy().into_owned());
-        let p = Project { id: format!("{}-{}", store::slug(&name, 24), &new_id()[4..]), name, repo: tools::github_repo(&full), path: shown };
+        let p = Project { id: format!("{}-{}", store::slug(&name, 24), &new_id()[4..]), name, repo: tools::github_repo(&full), path: shown, trusted: false };
         b.projects.push(p.clone());
         store::write_json(&self.home.join("projects.json"), &b.projects)?;
         Ok(p)
+    }
+
+    pub fn rename_project(&self, id: &str, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("A project needs a name.".into());
+        }
+        let mut b = hold(&self.book);
+        b.projects.iter_mut().find(|p| p.id == id).ok_or("That project is not in Mazu.")?.name = name.into();
+        store::write_json(&self.home.join("projects.json"), &b.projects)
     }
 
     pub fn projects(&self) -> Vec<Project> {
@@ -250,7 +313,7 @@ impl Mazu {
         hold(&self.book).projects.iter().find(|p| p.id == id).cloned().ok_or_else(|| "That project is not in Mazu.".into())
     }
 
-    fn create(&self, project: &str, text: &str) -> Result<String, String> {
+    fn create(&self, project: &str, text: &str, start: &Start) -> Result<String, String> {
         self.project(project)?;
         // The first sentence. A dot inside a name like hello.txt doesn't end it.
         let line = text.trim().lines().next().unwrap_or_default();
@@ -271,7 +334,7 @@ impl Mazu {
             return Err("Say what you want first.".into());
         }
         let id = format!("{}-{}", store::slug(&title, 32), &new_id()[4..]);
-        let s = Session { id: id.clone(), project: project.into(), title, created: now(), updated: now(), settled: false, asks: vec![], run: None, base: None, pending: vec![] };
+        let s = Session { id: id.clone(), project: project.into(), title, created: now(), updated: now(), choice: start.choice.clone(), mode: start.mode.unwrap_or(self.settings().mode), ..Default::default() };
         store::write_json(&self.dir(&id).join("session.json"), &s)?;
         hold(&self.book).sessions.insert(id.clone(), s);
         Ok(id)
@@ -279,30 +342,43 @@ impl Mazu {
 
     /// Start a session by telling the lead what you want.
     pub fn new_session(self: &Arc<Self>, project: &str, text: &str) -> Result<String, String> {
-        let id = self.create(project, text)?;
-        self.say(&id, text)?;
+        self.new_with(project, text, &Start::default())
+    }
+
+    pub fn new_with(self: &Arc<Self>, project: &str, text: &str, start: &Start) -> Result<String, String> {
+        let id = self.create(project, text, start)?;
+        self.say_with(&id, text, &start.pictures)?;
         Ok(id)
     }
 
     /// Start a session that sends one ensemble straight away, without the lead.
     pub fn new_run(self: &Arc<Self>, project: &str, ensemble: &str, task: &str) -> Result<String, String> {
         ensemble::load(&self.home.join("ensembles"), ensemble)?;
-        let id = self.create(project, task)?;
+        let id = self.create(project, task, &Start { mode: Some(Mode::Auto), ..Default::default() })?;
         self.write_chat(&id, "you", task);
         self.send_ensemble(&id, ensemble, task)?;
         Ok(id)
     }
 
     pub fn say(self: &Arc<Self>, id: &str, text: &str) -> Result<(), String> {
+        self.say_with(id, text, &[])
+    }
+
+    /// `pictures` are data URLs, the way the window reads a pasted or dropped file.
+    pub fn say_with(self: &Arc<Self>, id: &str, text: &str, pictures: &[String]) -> Result<(), String> {
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && pictures.is_empty() {
             return Ok(());
         }
         self.get(id)?;
-        self.write_chat(id, "you", text);
+        let saved = files::keep_pictures(&self.dir(id), pictures)?;
+        self.write_with(id, "you", text, saved.clone());
         // Writing back is an answer too, so the lead's own question closes.
-        self.edit(id, |s| s.asks.retain(|a| a.kind != Kind::Lead))?;
-        self.wake(id, text)
+        self.edit(id, |s| {
+            s.asks.retain(|a| !matches!(a.kind, Kind::Lead | Kind::Plan));
+            s.pictures.extend(saved);
+        })?;
+        self.wake(id, if text.is_empty() { "Look at the picture." } else { text })
     }
 
     fn wake(self: &Arc<Self>, id: &str, prompt: &str) -> Result<(), String> {
@@ -314,6 +390,42 @@ impl Mazu {
         Ok(())
     }
 
+    /// Deal with a message that is waiting for the lead: hand it over in the middle of its turn, or drop it.
+    pub fn unqueue(&self, id: &str, n: usize, now: bool) -> Result<(), String> {
+        let mut b = hold(&self.book);
+        let key = (id.to_string(), Lane::Lead);
+        let taken = b.active.get(&key).map_or(0, |a| a.taken);
+        let s = b.sessions.get_mut(id).ok_or("That session no longer exists.")?;
+        if taken + n >= s.pending.len() {
+            return Err("Mazu already has that message.".into());
+        }
+        let text = s.pending.remove(taken + n);
+        store::write_json(&self.dir(id).join("session.json"), s)?;
+        if let Some(a) = b.active.get_mut(&key).filter(|_| now) {
+            a.steer.push(text);
+        }
+        drop(b);
+        self.changed(id);
+        Ok(())
+    }
+
+    /// The model, how hard it thinks, and how much agents may do in this session from the next turn on.
+    pub fn choose(&self, id: &str, choice: Choice, mode: Mode) -> Result<(), String> {
+        self.edit(id, |s| (s.choice, s.mode) = (choice, mode))
+    }
+
+    pub fn rename(&self, id: &str, title: &str) -> Result<(), String> {
+        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
+        if title.is_empty() {
+            return Err("A session needs a name.".into());
+        }
+        self.edit(id, |s| s.title = title)
+    }
+
+    pub fn pin(&self, id: &str, on: bool) -> Result<(), String> {
+        self.edit(id, |s| s.pinned = on)
+    }
+
     pub fn settle(&self, id: &str, on: bool) -> Result<(), String> {
         if on && hold(&self.book).active.keys().any(|(s, _)| s == id) {
             return Err("Agents are still working on this one. Stop them first.".into());
@@ -323,6 +435,9 @@ impl Mazu {
         }
         // The branch keeps the work, so a clean copy is only taking up space. Git refuses if anything is unsaved.
         let own = self.own(id);
+        if on {
+            self.term_close(id);
+        }
         if on && own.is_dir() {
             let p = PathBuf::from(self.project(&self.get(id)?.project)?.path);
             let _ = tools::git(&p, &["worktree", "remove", &files::plain(&own)]);
@@ -330,7 +445,10 @@ impl Mazu {
         if !on {
             self.bring_back(&self.get(id)?);
         }
-        self.edit(id, |s| s.settled = on)
+        self.edit(id, |s| {
+            s.settled = on;
+            s.pinned &= !on;
+        })
     }
 
     /// Settling removes a session's clean copy. Make it again from the session's branch.
@@ -362,6 +480,8 @@ impl Mazu {
     /// Stop the agents without giving up on their work. The next start carries on from here.
     pub fn close(&self) {
         self.closing.store(true, Ordering::Relaxed);
+        self.close_terms();
+        self.desk_stop();
         self.stop_all();
         for _ in 0..50 {
             if !self.busy() {
@@ -372,6 +492,7 @@ impl Mazu {
     }
 
     pub fn view(&self) -> View {
+        let lines = hold(&self.lines).clone();
         let b = hold(&self.book);
         let dir = self.home.join("ensembles");
         let mut agents = Vec::new();
@@ -400,11 +521,14 @@ impl Mazu {
                 ensemble = Some(EnsembleView { name: e.name, steps: e.steps, at, line });
             }
             let working = live(Lane::Lead).is_some() || live(Lane::Ensemble).is_some();
-            SessionView { state: if !s.asks.is_empty() { "needs" } else if working { "working" } else { "" }, ensemble, session: s.clone() }
+            let taken = live(Lane::Lead).map_or(0, |a| a.taken);
+            let lines = lines.iter().filter(|((id, _), _)| *id == s.id).map(|(_, l)| l.clone()).collect();
+            SessionView { state: if !s.asks.is_empty() { "needs" } else if working { "working" } else { "" }, ensemble, queued: s.pending.iter().skip(taken).filter(|_| taken > 0).cloned().collect(), lines, session: s.clone() }
         }).collect();
         sessions.sort_by_key(|s| std::cmp::Reverse(s.session.updated));
         let projects = b.projects.iter().map(|p| ProjectView { git: Path::new(&p.path).join(".git").exists(), project: p.clone() }).collect();
-        View { projects, sessions, agents }
+        drop(b);
+        View { settings: self.settings(), projects, sessions, agents }
     }
 
     /// One page of chat, newest last. `before` is the index of the first message already shown.
@@ -439,24 +563,41 @@ impl Mazu {
     // ---- questions
 
     fn ask(&self, id: &str, a: Ask) -> Result<(), String> {
-        self.edit(id, |s| {
+        let q = a.q.clone();
+        let title = self.edit(id, |s| {
             s.settled = false;
             s.asks.push(a);
-        })
+            s.title.clone()
+        })?;
+        self.tell(Event::Notice { session: id.into(), title, text: q });
+        Ok(())
     }
 
     pub fn answer(self: &Arc<Self>, id: &str, ask: &str, yes: bool) -> Result<(), String> {
+        self.answer_with(id, ask, yes, None)
+    }
+
+    pub fn answer_with(self: &Arc<Self>, id: &str, ask: &str, yes: bool, text: Option<String>) -> Result<(), String> {
         let a = self.edit(id, |s| s.asks.iter().position(|a| a.id == ask).map(|i| s.asks.remove(i)))?.ok_or("That question was already answered.")?;
-        let label = if yes { &a.yes } else { &a.no };
+        let label = match &text {
+            Some(t) if yes && !t.trim().is_empty() => t,
+            _ if yes => &a.yes,
+            _ => &a.no,
+        };
         // Keep the question in the chat, so the answer still makes sense later.
         let what = if a.kind == Kind::Gate { format!(" `{}`", a.why.lines().next().unwrap_or_default().chars().take(300).collect::<String>()) } else { String::new() };
         self.write_chat(id, "note", &format!("{}{what}", a.q));
         self.write_chat(id, "you", label);
         match a.kind {
-            Kind::Gate => {
-                hold(&self.answers).insert(a.id, yes);
+            Kind::Gate | Kind::Plugin => {
+                hold(&self.answers).insert(a.id, (yes, text));
                 self.answered.notify_all();
             }
+            Kind::Plan if yes => {
+                self.edit(id, |s| s.mode = Mode::Auto)?;
+                self.wake(id, "The user said yes to plan.md. Carry it out: write goal.md from it, then send the first ensemble.")?;
+            }
+            Kind::Plan => self.write_chat(id, "mazu", "Okay. Tell me what should be different and I'll change the plan."),
             Kind::Lead => self.wake(id, &format!("You asked: {}\nThe user chose: {label}", a.q))?,
             Kind::End if yes => self.finish(id)?,
             Kind::End => {
@@ -490,24 +631,66 @@ impl Mazu {
 
     /// Hold a tool call until the user answers. Stopping counts as no.
     fn gate(&self, id: &str, who: &str, why: &str, what: &str, stop: &AtomicBool) -> bool {
-        let a = Ask { id: new_id(), kind: Kind::Gate, who: who.into(), q: format!("Let {who} do this? It {why}."), why: what.into(), yes: "Allow once".into(), no: "Don't allow".into(), file: None };
+        self.hold_for(id, Ask { kind: Kind::Gate, who: who.into(), q: format!("Let {who} do this? It {why}."), why: what.into(), yes: "Allow once".into(), no: "Don't allow".into(), ..ask(Kind::Gate) }, stop).0
+    }
+
+    /// Put a question in the session and wait here for the answer.
+    fn hold_for(&self, id: &str, a: Ask, stop: &AtomicBool) -> (bool, Option<String>) {
         let ask = a.id.clone();
         if self.ask(id, a).is_err() {
-            return false;
+            return (false, None);
         }
+        let got = self.wait_for(&ask, stop);
+        if got.is_none() {
+            let _ = self.edit(id, |s| s.asks.retain(|a| a.id != ask));
+        }
+        got.unwrap_or((false, None))
+    }
+
+    fn wait_for(&self, ask: &str, stop: &AtomicBool) -> Option<(bool, Option<String>)> {
         let mut m = hold(&self.answers);
         loop {
-            if let Some(yes) = m.remove(&ask) {
-                return yes;
+            if let Some(got) = m.remove(ask) {
+                return Some(got);
             }
             if stop.load(Ordering::Relaxed) {
-                break;
+                return None;
             }
             m = self.answered.wait_timeout(m, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
         }
-        drop(m);
-        let _ = self.edit(id, |s| s.asks.retain(|a| a.id != ask));
-        false
+    }
+
+    /// A plugin asks something in the middle of an agent's turn. It becomes a question in the session.
+    fn form(&self, id: &str, who: &str, r: &Value, stop: &AtomicBool) -> Value {
+        let s = |k: &str| pi::plain(r[k].as_str().unwrap_or_default());
+        let mut a = Ask { who: who.into(), q: s("title"), why: s("message"), yes: "OK".into(), no: "Cancel".into(), ..ask(Kind::Plugin) };
+        match r["method"].as_str() {
+            Some("select") => a.options = r["options"].as_array().into_iter().flatten().filter_map(|o| o.as_str().map(String::from)).collect(),
+            Some("confirm") => (a.yes, a.no) = ("Yes".into(), "No".into()),
+            _ => a.field = Some(r["prefill"].as_str().unwrap_or_default().into()),
+        }
+        let confirm = r["method"] == "confirm";
+        match self.hold_for(id, a, stop) {
+            (yes, _) if confirm => json!({"confirmed": yes}),
+            (true, Some(t)) => json!({"value": t}),
+            _ => json!({"cancelled": true}),
+        }
+    }
+
+    /// A plugin shows a line. Notices stay in the chat, the rest lasts as long as the turn.
+    fn show(&self, id: &str, r: &Value) {
+        let s = |k: &str| pi::plain(r[k].as_str().unwrap_or_default());
+        let (key, text) = match r["method"].as_str() {
+            Some("notify") if !s("message").is_empty() => return self.write_chat(id, "note", &s("message")),
+            Some("setStatus") => (s("statusKey"), s("statusText")),
+            Some("setWidget") => (s("widgetKey"), r["widgetLines"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).map(pi::plain).collect::<Vec<_>>().join("\n")),
+            _ => return,
+        };
+        let at = (id.to_string(), key);
+        let mut l = hold(&self.lines);
+        if text.is_empty() { l.remove(&at); } else { l.insert(at, text); }
+        drop(l);
+        self.changed(id);
     }
 
     // ---- the two lanes: the lead talks while an ensemble works
@@ -520,7 +703,7 @@ impl Mazu {
             if b.active.contains_key(&key) {
                 return; // it will see the new state when this turn ends
             }
-            b.active.insert(key.clone(), Active { stop: stop.clone(), who: String::new(), doing: String::new() });
+            b.active.insert(key.clone(), Active { stop: stop.clone(), ..Default::default() });
         }
         self.changed(id);
         let me = self.clone();
@@ -542,7 +725,12 @@ impl Mazu {
                     break;
                 }
             }
+            hold(&me.lines).retain(|(s, _), _| *s != id);
             me.changed(&id);
+            let idle = me.get(&id).ok().filter(|s| lane == Lane::Lead && s.asks.is_empty() && !hold(&me.book).active.keys().any(|(s, _)| *s == id));
+            if let Some(s) = idle {
+                me.tell(Event::Notice { session: id, title: s.title, text: "Mazu is done for now.".into() });
+            }
         });
     }
 
@@ -568,62 +756,98 @@ impl Mazu {
         if t.input + t.cached + t.output == 0 {
             return;
         }
-        let u = Used { at: now(), project: s.project.clone(), session: s.id.clone(), who: who.into(), model: t.model.clone(), input: t.input, cached: t.cached, output: t.output, cost: t.cost };
+        let u = Used { at: now(), project: s.project.clone(), session: s.id.clone(), who: who.into(), provider: t.provider.clone(), model: t.model.clone(), plan: t.plan, input: t.input, cached: t.cached, output: t.output, cost: t.cost };
         let _ = store::append(&self.dir(&s.id).join("usage.jsonl"), &u);
         store::add_usage(&hold(&self.db), &u);
+        if let Some(l) = &t.limits {
+            self.cache("limits:chatgpt", &l.to_string());
+        }
     }
 
-    fn extensions(&self) -> Vec<PathBuf> {
-        // Mazu's own comes last, so its gate sees a tool call after any plugin has changed it.
-        let mut v = plugins::allowed(&self.home.join("plugins"));
-        v.push(self.home.join("mazu.ts"));
-        v
+    /// Everything an agent's process has in common. `member` is the ensemble's own choice of model, which wins.
+    fn spec(&self, s: &Session, member: Option<&Choice>) -> Result<Spec<'static>, String> {
+        let one = |f: fn(&Choice) -> &Option<String>| member.and_then(|c| f(c).clone()).or_else(|| f(&s.choice).clone());
+        Ok(Spec {
+            cwd: self.place(s)?,
+            memory: Some(self.dir(&s.id).join("agents")),
+            extension: self.home.join("mazu.ts"),
+            trusted: self.project(&s.project)?.trusted,
+            mode: s.mode.word(),
+            hooks: self.home.join("hooks.json"),
+            model: one(|c| &c.model),
+            thinking: one(|c| &c.thinking),
+            agent_dir: self.settings().pi_dir,
+            ..Default::default()
+        })
     }
 
     // ---- the lead
 
+    fn lead_spec(&self, s: &Session) -> Result<Spec<'static>, String> {
+        let dir = self.home.join("ensembles");
+        let plan = s.mode == Mode::Plan;
+        let kinds: Vec<String> = ensemble::ids(&dir).iter().filter_map(|i| Some(format!("- {i}: {}", ensemble::load(&dir, i).ok()?.about))).collect();
+        let known = std::fs::read_to_string(self.home.join("memory.md")).unwrap_or_default();
+        let mut system = format!("{}\nThe ensembles you can send:\n{}\n\nThe session folder is {}. The project is in the current folder.\n{RECORD}\n", include_str!("../assets/lead.md"), kinds.join("\n"), files::plain(&self.dir(&s.id)));
+        if !known.trim().is_empty() {
+            system += &format!("\nWhat you remember from earlier sessions:\n{}\n", known.trim());
+        }
+        if plan {
+            system += "\nThis session is in plan mode. You can't send an ensemble yet. Read what you need, ask if one fact is missing, then call propose_plan.\n";
+        }
+        let tools = ["read", "grep", "find", "ls", "ask_user", "write_note", "remember", if plan { "propose_plan" } else { "start_ensemble" }];
+        Ok(Spec { role: "lead", id: "lead", system, tools: tools.map(String::from).to_vec(), time: Duration::from_secs(30 * 60), tokens: 1_000_000, ..self.spec(s, None)? })
+    }
+
     fn lead(self: &Arc<Self>, id: &str, stop: &AtomicBool) -> Result<(), String> {
         let s = self.get(id)?;
-        let n = s.pending.len();
-        if n == 0 {
-            return Ok(());
+        // A command goes to Pi alone and exactly as typed. Anything else that is waiting goes together.
+        let command = |t: &String| t.starts_with('/');
+        let n = match s.pending.first() {
+            None => return Ok(()),
+            Some(t) if command(t) => 1,
+            Some(_) => s.pending.iter().take_while(|t| !command(t)).count(),
+        };
+        if let Some(a) = hold(&self.book).active.get_mut(&(id.to_string(), Lane::Lead)) {
+            a.taken = n;
         }
         self.doing(id, Lane::Lead, "Mazu", "thinking");
         self.bring_back(&s);
-        let dir = self.home.join("ensembles");
-        let kinds: Vec<String> = ensemble::ids(&dir).iter().filter_map(|i| Some(format!("- {i}: {}", ensemble::load(&dir, i).ok()?.about))).collect();
-        let system = format!("{}\nThe ensembles you can send:\n{}\n\nThe session folder is {}. The project is in the current folder.\n{RECORD}\n", include_str!("../assets/lead.md"), kinds.join("\n"), files::plain(&self.dir(id)));
-        let spec = Spec {
-            role: "lead",
-            cwd: self.place(&s)?,
-            memory: self.dir(id).join("agents"),
-            id: "lead",
-            system,
-            tools: ["read", "grep", "find", "ls", "start_ensemble", "ask_user", "write_note"].map(String::from).to_vec(),
-            extensions: self.extensions(),
-            model: self.settings.model.clone(),
-            agent_dir: self.settings.pi_dir.clone(),
-            time: Duration::from_secs(30 * 60),
-            tokens: 1_000_000,
-        };
+        self.mark(&s);
+        let spec = self.lead_spec(&s)?;
         let host = LeadHost { m: self, id, stop };
-        let mut prompt = s.pending.join("\n\n");
-        if let Some(r) = &s.run {
-            let how = match r.phase {
-                Phase::Work | Phase::Check => "working",
-                Phase::Decide => "waiting for the user to accept its work",
-                Phase::Done => "finished, and its work was accepted",
-                Phase::Stopped => "stopped without being accepted",
-            };
-            prompt += &format!("\n\n(Mazu's note: the last ensemble, {}, is {how}. Round {}. Evidence is in the session folder.)", r.ensemble, r.round);
+        let mut prompt = s.pending[..n].join("\n\n");
+        let pictures = files::read_pictures(&self.dir(id), &s.pictures);
+        if !command(&prompt) {
+            if !s.pictures.is_empty() {
+                let all: Vec<String> = s.pictures.iter().map(|p| files::plain(&self.dir(id).join(p))).collect();
+                prompt += &format!("\n\n(Mazu's note: the pictures are saved as {}. Name these files if an ensemble needs to see them.)", all.join(", "));
+            }
+            if let Some(r) = &s.run {
+                let how = match r.phase {
+                    Phase::Work | Phase::Check => "working",
+                    Phase::Decide => "waiting for the user to accept its work",
+                    Phase::Done => "finished, and its work was accepted",
+                    Phase::Stopped => "stopped without being accepted",
+                };
+                prompt += &format!("\n\n(Mazu's note: the last ensemble, {}, is {how}. Round {}. Evidence is in the session folder.)", r.ensemble, r.round);
+            }
         }
-        let (turn, end) = pi::turn(&spec, &prompt, &host, stop);
+        let (turn, end) = pi::turn(&spec, &prompt, &pictures, &host, stop);
         self.spend(&s, "Mazu", &turn);
         if end == Err(Fail::Stopped) && self.closing.load(Ordering::Relaxed) {
             return Ok(());
         }
+        // Told to pass something on right as the turn ended: it goes back to the front of the line.
+        let late = hold(&self.book).active.get_mut(&(id.to_string(), Lane::Lead)).map(|a| std::mem::take(&mut a.steer)).unwrap_or_default();
         // Done with these, whatever happened: a message that breaks the lead must not break it forever.
-        self.edit(id, |s| drop(s.pending.drain(..n)))?;
+        self.edit(id, |x| {
+            x.pending.splice(..n, late);
+            x.pictures.drain(..s.pictures.len());
+            if turn.context > 0 {
+                x.context = turn.context;
+            }
+        })?;
         match end {
             Ok(()) => Ok(()),
             Err(Fail::Stopped) => Err("Stopped.".into()),
@@ -649,6 +873,9 @@ impl Mazu {
             }
         }
         let s = self.get(id)?;
+        if s.mode == Mode::Plan {
+            return Err("This session is in plan mode. The user has to say yes to a plan first.".into());
+        }
         // Each session gets its own copy of the project, so two sessions never trip over each other.
         let project = PathBuf::from(self.project(&s.project)?.path);
         let own = self.own(id);
@@ -727,7 +954,7 @@ impl Mazu {
                 Err(Fail::Broken(x)) => {
                     self.edit(id, |s| if let Some(r) = &mut s.run { r.resume = true })?;
                     let who = if working { &e.worker.name } else { &e.checker.name };
-                    return self.ask(id, Ask { id: new_id(), kind: Kind::More, who: who.clone(), q: format!("{who} ran into a problem. Try again?"), why: x, yes: "Try again".into(), no: "Stop here".into(), file: None });
+                    return self.ask(id, Ask { who: who.clone(), q: format!("{who} ran into a problem. Try again?"), why: x, yes: "Try again".into(), no: "Stop here".into(), ..ask(Kind::More) });
                 }
                 Err(Fail::OutOfTime | Fail::OutOfTokens) => {
                     self.edit(id, |s| if let Some(r) = &mut s.run { r.resume = true })?;
@@ -774,9 +1001,9 @@ impl Mazu {
                 return self.finish(id);
             }
             return self.ask(id, Ask {
-                id: new_id(), kind: Kind::End, who: e.checker.name.clone(),
+                who: e.checker.name.clone(),
                 q: format!("Accept what {} did?", e.name), why: format!("{} {} passed.", short(&r.summary, 320), if checks.len() == 1 { "The one check".into() } else { format!("All {} checks", checks.len()) }),
-                yes: "Accept it".into(), no: "Not yet".into(), file: Some(file),
+                yes: "Accept it".into(), no: "Not yet".into(), file: Some(file), ..ask(Kind::End)
             });
         }
     }
@@ -805,12 +1032,12 @@ impl Mazu {
         let (mut seconds, mut tokens) = (r.seconds, r.tokens);
         for nudge in [false, true] {
             let spec = Spec {
-                role, cwd: place.into(), memory: self.dir(&s.id).join("agents"), id: &memory, system: system.clone(), tools: tools.clone(),
-                extensions: self.extensions(), model: m.model.clone().or_else(|| self.settings.model.clone()), agent_dir: self.settings.pi_dir.clone(),
+                role, id: &memory, system: system.clone(), tools: tools.clone(),
                 time: Duration::from_secs(r.seconds_allowed.saturating_sub(seconds)), tokens: r.tokens_allowed.saturating_sub(tokens),
+                ..self.spec(s, Some(&m.choice())).map_err(Fail::Broken)?
             };
             let host = MemberHost { m: self, id: &s.id, who: &m.name, tool, got, stop };
-            let (turn, end) = pi::turn(&spec, &prompt, &host, stop);
+            let (turn, end) = pi::turn(&spec, &prompt, &[], &host, stop);
             self.spend(s, &m.name, &turn);
             seconds += turn.worked.as_secs();
             tokens += turn.input + turn.output;
@@ -840,7 +1067,7 @@ impl Mazu {
             (true, Some(f)) => format!("The checks still don't pass. {f}"),
             _ => format!("It has worked for {} minutes and used {} new tokens.", r.seconds / 60, r.tokens),
         };
-        self.ask(id, Ask { id: new_id(), kind: Kind::More, who: e.worker.name.clone(), q: format!("{} used {limit}. Let it go on?", e.name), why, yes: "Let it go on".into(), no: "Stop here".into(), file: has.then_some(last) })
+        self.ask(id, Ask { who: e.worker.name.clone(), q: format!("{} used {limit}. Let it go on?", e.name), why, yes: "Let it go on".into(), no: "Stop here".into(), file: has.then_some(last), ..ask(Kind::More) })
     }
 
     /// The work passed, and the user said yes if this ensemble needs one.
@@ -874,23 +1101,6 @@ impl Mazu {
 
     // ---- lists for the window
 
-    pub fn usage(&self, days: u64) -> Value {
-        let db = hold(&self.db);
-        let since = now().saturating_sub(days * 86_400) as i64;
-        let names: HashMap<String, String> = self.projects().into_iter().map(|p| (p.id, p.name)).collect();
-        let table = |by: &str| -> Vec<Value> {
-            let Ok(mut st) = db.prepare(&format!("SELECT {by}, sum(input), sum(cached), sum(output), sum(cost) FROM usage WHERE at >= ?1 GROUP BY 1 ORDER BY sum(input + output) DESC")) else { return vec![] };
-            st.query_map([since], |r| Ok(json!({"name": r.get::<_, String>(0)?, "input": r.get::<_, i64>(1)?, "cached": r.get::<_, i64>(2)?, "output": r.get::<_, i64>(3)?, "cost": r.get::<_, f64>(4)?})))
-                .map(|x| x.flatten().collect()).unwrap_or_default()
-        };
-        let mut projects = table("project");
-        for p in &mut projects {
-            let n = names.get(p["name"].as_str().unwrap_or_default()).cloned().unwrap_or_else(|| "A removed project".into());
-            p["name"] = n.into();
-        }
-        json!({"days": days, "projects": projects, "agents": table("who"), "models": table("model")})
-    }
-
     pub fn cached(&self, key: &str) -> Option<(u64, String)> {
         hold(&self.db).query_row("SELECT at, body FROM cache WHERE key = ?1", [key], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?))).ok()
     }
@@ -902,6 +1112,21 @@ impl Mazu {
     pub fn session(&self, id: &str) -> Result<Session, String> {
         self.get(id)
     }
+}
+
+/// An empty question to fill in.
+fn ask(kind: Kind) -> Ask {
+    Ask { id: new_id(), kind, who: String::new(), q: String::new(), why: String::new(), yes: String::new(), no: String::new(), file: None, options: vec![], field: None }
+}
+
+/// What a new session starts with.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Start {
+    #[serde(flatten)]
+    pub choice: Choice,
+    pub mode: Option<Mode>,
+    pub pictures: Vec<String>,
 }
 
 fn limit(r: &Run) -> Option<&'static str> {
@@ -982,18 +1207,34 @@ impl pi::Host for LeadHost<'_> {
     fn gate(&self, why: &str, what: &str) -> bool {
         self.m.gate(self.id, "Mazu", why, what, self.stop)
     }
+    fn form(&self, r: &Value) -> Value {
+        self.m.form(self.id, "Mazu", r, self.stop)
+    }
+    fn show(&self, r: &Value) {
+        self.m.show(self.id, r);
+    }
+    fn steer(&self) -> Option<String> {
+        let mut b = hold(&self.m.book);
+        let a = b.active.get_mut(&(self.id.to_string(), Lane::Lead))?;
+        (!a.steer.is_empty()).then(|| a.steer.remove(0))
+    }
     fn call(&self, name: &str, a: Value) -> String {
         let s = |k: &str| a[k].as_str().unwrap_or_default().trim().to_string();
         let done = match name {
             "start_ensemble" => self.m.send_ensemble(self.id, &s("ensemble"), &s("task")),
             "ask_user" if s("question").is_empty() || s("yes").is_empty() || s("no").is_empty() => Err("A question needs question, yes and no.".into()),
             "ask_user" if self.m.get(self.id).is_ok_and(|x| x.asks.iter().any(|a| a.kind == Kind::Lead)) => Err("You already have a question open. Wait for the answer.".into()),
-            "ask_user" => self.m.ask(self.id, Ask { id: new_id(), kind: Kind::Lead, who: "Mazu".into(), q: s("question"), why: s("why"), yes: s("yes"), no: s("no"), file: None }).map(|()| "Asked. The answer will come as a message, so stop here.".into()),
+            "ask_user" => self.m.ask(self.id, Ask { who: "Mazu".into(), q: s("question"), why: s("why"), yes: s("yes"), no: s("no"), ..ask(Kind::Lead) }).map(|()| "Asked. The answer will come as a message, so stop here.".into()),
             "write_note" => {
                 let f = s("file");
                 let ok = f.ends_with(".md") && f.len() < 60 && !f.starts_with('.') && f.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
                 if ok { store::write(&self.m.dir(self.id).join(&f), &format!("{}\n", s("text"))).map(|()| { self.m.changed(self.id); format!("Saved {f}.") }) } else { Err("Use a plain file name that ends in .md.".into()) }
             }
+            "remember" => self.m.remember(&s("fact")).map(|()| "Kept.".into()),
+            "propose_plan" => store::write(&self.m.dir(self.id).join("plan.md"), &format!("{}\n", s("plan")))
+                .and_then(|()| self.m.edit(self.id, |x| x.asks.retain(|a| a.kind != Kind::Plan)))
+                .and_then(|()| self.m.ask(self.id, Ask { who: "Mazu".into(), q: "Go ahead with this plan?".into(), why: "It is in plan.md. Yes also turns plan mode off for this session.".into(), yes: "Go ahead".into(), no: "Not yet".into(), file: Some("plan.md".into()), ..ask(Kind::Plan) }))
+                .map(|()| "The user is reading it.".into()),
             _ => Err("Mazu doesn't know that tool.".into()),
         };
         done.unwrap_or_else(|e| format!("That didn't work. {e}"))
@@ -1017,6 +1258,12 @@ impl pi::Host for MemberHost<'_> {
     }
     fn gate(&self, why: &str, what: &str) -> bool {
         self.m.gate(self.id, self.who, why, what, self.stop)
+    }
+    fn form(&self, r: &Value) -> Value {
+        self.m.form(self.id, self.who, r, self.stop)
+    }
+    fn show(&self, r: &Value) {
+        self.m.show(self.id, r);
     }
     fn call(&self, name: &str, args: Value) -> String {
         if name != self.tool {

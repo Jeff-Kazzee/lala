@@ -11,6 +11,9 @@ pub struct Project {
     pub name: String,
     pub path: String,
     pub repo: Option<String>,
+    /// Pi trusts this project's own skills, plugins and MCP servers. Pi keeps the decision; this is a copy.
+    #[serde(default)]
+    pub trusted: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -24,6 +27,36 @@ pub enum Kind {
     More,
     /// The lead asked something.
     Lead,
+    /// A plugin asked something. Like a held tool call, it dies with the process.
+    Plugin,
+    /// The lead wrote a plan and wants a yes before anyone starts.
+    Plan,
+}
+
+/// How much agents may do without asking.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Every change and every command that isn't plainly reading waits for a yes.
+    Ask,
+    /// Risky things wait for a yes.
+    #[default]
+    Auto,
+    /// Nobody changes anything. The lead writes a plan first.
+    Plan,
+    /// Nothing waits.
+    Full,
+}
+
+impl Mode {
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::Ask => "ask",
+            Mode::Auto => "auto",
+            Mode::Plan => "plan",
+            Mode::Full => "full",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -36,6 +69,12 @@ pub struct Ask {
     pub yes: String,
     pub no: String,
     pub file: Option<String>,
+    /// Choices to pick one from, instead of yes and no.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// Set when the answer is typed. It holds the text to start from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -66,7 +105,7 @@ pub struct Run {
     pub resume: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Session {
     pub id: String,
     pub project: String,
@@ -80,14 +119,50 @@ pub struct Session {
     pub base: Option<String>,
     /// Messages the lead has not dealt with yet.
     pub pending: Vec<String>,
+    /// Pictures that go with them, as files in the session folder.
+    #[serde(default)]
+    pub pictures: Vec<String>,
+    #[serde(default, flatten)]
+    pub choice: Choice,
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub pinned: bool,
+    /// How many tokens the lead's memory holds.
+    #[serde(default)]
+    pub context: u64,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+/// Which model, and how hard it thinks. Empty means Pi's own default.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Choice {
+    /// provider/model
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub thinking: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Message {
     pub at: u64,
-    /// "you", "mazu", or "note" for things Mazu's code did.
+    /// "you", "mazu", "note" for things Mazu's code did, or "run" for a command the user ran.
     pub who: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<String>,
+}
+
+/// Where a session stood when the lead began a turn, so the user can go back to it.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Mark {
+    /// How many messages the chat had, up to and without the ones this turn answers.
+    pub chat: usize,
+    /// The last entry in the lead's memory.
+    pub memory: Option<String>,
+    /// A commit that holds the session's files as they were.
+    pub files: Option<String>,
+    pub run: Option<Run>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -96,7 +171,12 @@ pub struct Used {
     pub project: String,
     pub session: String,
     pub who: String,
+    #[serde(default)]
+    pub provider: String,
     pub model: String,
+    /// A subscription paid for it, so the cost is only what an API key would have been charged.
+    #[serde(default)]
+    pub plan: bool,
     pub input: u64,
     pub cached: u64,
     pub output: u64,
@@ -165,18 +245,25 @@ pub fn read_lines<T: DeserializeOwned>(path: &Path) -> Vec<T> {
     std::fs::read_to_string(path).unwrap_or_default().split('\n').filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
+/// Raise this when the tables change. They are only copies, so they are made again from the files.
+const SHAPE: i64 = 2;
+
 pub fn open_db(path: &Path) -> Result<(Connection, bool), String> {
     let open = || -> rusqlite::Result<(Connection, bool)> {
         let c = Connection::open(path)?;
         c.pragma_update(None, "journal_mode", "WAL")?;
-        let fresh: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'usage'", [], |r| r.get(0))?;
-        c.execute_batch(
-            "CREATE TABLE IF NOT EXISTS usage(at INTEGER, project TEXT, session TEXT, who TEXT, model TEXT, input INTEGER, cached INTEGER, output INTEGER, cost REAL);
-             CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
-             CREATE TABLE IF NOT EXISTS cache(key TEXT PRIMARY KEY, at INTEGER, body TEXT);
-             CREATE VIRTUAL TABLE IF NOT EXISTS chat USING fts5(session UNINDEXED, text, tokenize='porter unicode61');",
-        )?;
-        Ok((c, fresh == 0))
+        let shape: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if shape != SHAPE {
+            c.execute_batch(&format!(
+                "DROP TABLE IF EXISTS usage; DROP TABLE IF EXISTS cache; DROP TABLE IF EXISTS chat;
+                 CREATE TABLE usage(at INTEGER, project TEXT, session TEXT, who TEXT, provider TEXT, model TEXT, plan INTEGER, input INTEGER, cached INTEGER, output INTEGER, cost REAL);
+                 CREATE INDEX usage_at ON usage(at);
+                 CREATE TABLE cache(key TEXT PRIMARY KEY, at INTEGER, body TEXT);
+                 CREATE VIRTUAL TABLE chat USING fts5(session UNINDEXED, text, tokenize='porter unicode61');
+                 PRAGMA user_version = {SHAPE};"
+            ))?;
+        }
+        Ok((c, shape != SHAPE))
     };
     // The database only holds copies, so a damaged one is replaced and filled again from the files.
     open().or_else(|_| {
@@ -187,8 +274,8 @@ pub fn open_db(path: &Path) -> Result<(Connection, bool), String> {
 
 pub fn add_usage(c: &Connection, u: &Used) {
     let _ = c.execute(
-        "INSERT INTO usage VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-        params![u.at as i64, u.project, u.session, u.who, u.model, u.input as i64, u.cached as i64, u.output as i64, u.cost],
+        "INSERT INTO usage VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![u.at as i64, u.project, u.session, u.who, u.provider, u.model, u.plan, u.input as i64, u.cached as i64, u.output as i64, u.cost],
     );
 }
 

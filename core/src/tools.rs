@@ -1,8 +1,10 @@
 //! Finding and running the programs Mazu relies on: Pi, git and gh.
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 pub fn user_home() -> PathBuf {
     std::env::home_dir().unwrap_or_else(|| PathBuf::from("."))
@@ -23,6 +25,8 @@ pub fn search_path() -> &'static OsStr {
             h.join(".bun/bin"),
             h.join(".volta/bin"),
             h.join(".cargo/bin"),
+            h.join(".grok/bin"),
+            h.join(".opencode/bin"),
         ];
         if cfg!(windows) {
             for (var, tail) in [
@@ -88,19 +92,50 @@ pub fn kill_tree(child: &mut Child) {
 
 /// Run a short command and return what it printed, or its error as a plain sentence.
 pub fn output(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
+    output_within(program, args, cwd, 120)
+}
+
+/// The same, for something that may hang.
+pub fn output_within(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64) -> Result<String, String> {
+    output_with(program, args, cwd, seconds, &[])
+}
+
+pub fn output_with(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[(&str, &str)]) -> Result<String, String> {
     let exe = find(program).ok_or_else(|| format!("{program} is not installed, or Mazu can't find it."))?;
     let mut c = command(exe);
     // Never let git or gh stop to ask a question nobody can see.
-    c.args(args).stdin(Stdio::null()).env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").env("GH_PROMPT_DISABLED", "1");
+    c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").env("GH_PROMPT_DISABLED", "1").envs(env.iter().copied());
     if let Some(d) = cwd {
         c.current_dir(d);
     }
-    let o = c.output().map_err(|e| format!("Couldn't start {program}: {e}"))?;
-    if o.status.success() {
-        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    let mut child = c.spawn().map_err(|e| format!("Couldn't start {program}: {e}"))?;
+    let read = |r: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = r.map(|mut r| r.read_to_end(&mut b));
+            String::from_utf8_lossy(&b).into_owned()
+        })
+    };
+    let out = read(child.stdout.take().map(|r| Box::new(r) as _));
+    let err = read(child.stderr.take().map(|r| Box::new(r) as _));
+    let start = Instant::now();
+    let mut pause = 1;
+    let status = loop {
+        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            break s;
+        }
+        if start.elapsed().as_secs() >= seconds {
+            kill_tree(&mut child);
+            return Err(format!("{program} took too long to answer."));
+        }
+        std::thread::sleep(Duration::from_millis(pause));
+        pause = (pause * 2).min(50);
+    };
+    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    if status.success() {
+        Ok(out)
     } else {
-        let e = String::from_utf8_lossy(&o.stderr);
-        Err(e.lines().find(|l| !l.trim().is_empty()).unwrap_or("It failed without saying why.").trim().to_string())
+        Err(err.lines().find(|l| !l.trim().is_empty()).unwrap_or("It failed without saying why.").trim().to_string())
     }
 }
 

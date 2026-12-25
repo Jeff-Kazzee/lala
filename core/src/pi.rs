@@ -1,23 +1,38 @@
-//! One turn of one Pi process, driven over its RPC mode: JSON records, one per line, split on LF only.
+//! Pi processes, driven over Pi's RPC mode: JSON records, one per line, split on LF only.
+//! `turn` runs one agent until it settles. `ask` puts a few questions to Pi and leaves.
 use crate::tools;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+/// Pi's own file and shell tools. A role gets the ones it names and no others.
+const BUILT_IN: [&str; 8] = ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"];
+
+#[derive(Default)]
 pub struct Spec<'a> {
+    /// "lead", "worker", "checker", or "ask" for a process that only answers questions.
     pub role: &'a str,
     pub cwd: PathBuf,
-    /// Pi keeps the conversation here, so a turn can pick up after Mazu itself was closed.
-    pub memory: PathBuf,
+    /// Pi keeps the conversation here, so a turn can pick up after Mazu itself was closed. None keeps nothing.
+    pub memory: Option<PathBuf>,
     pub id: &'a str,
     pub system: String,
     pub tools: Vec<String>,
-    pub extensions: Vec<PathBuf>,
+    /// Mazu's own extension. Everything else Pi loads is up to Pi's settings, which Setup changes.
+    pub extension: PathBuf,
+    /// The project's own Pi files may load: its skills, plugins and MCP servers.
+    pub trusted: bool,
+    /// "ask", "auto", "plan" or "full"
+    pub mode: &'a str,
+    /// Commands of the user's own that run around an agent's work.
+    pub hooks: PathBuf,
     pub model: Option<String>,
+    pub thinking: Option<String>,
     pub agent_dir: Option<PathBuf>,
     /// Working time left. Waiting for the user doesn't count.
     pub time: Duration,
@@ -32,6 +47,14 @@ pub trait Host {
     fn doing(&self, tool: &str, detail: &str);
     fn gate(&self, why: &str, what: &str) -> bool;
     fn call(&self, name: &str, args: Value) -> String;
+    /// A plugin asks the user something. The reply goes back to Pi as it is.
+    fn form(&self, request: &Value) -> Value;
+    /// A plugin shows something and expects no answer.
+    fn show(&self, request: &Value);
+    /// Something the user said that should reach the agent before it finishes.
+    fn steer(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -41,7 +64,14 @@ pub struct Turn {
     pub cached: u64,
     pub output: u64,
     pub cost: f64,
+    pub provider: String,
     pub model: String,
+    /// Paid for by a subscription instead of per token.
+    pub plan: bool,
+    /// How much the model had to read last time: how full this agent's memory is.
+    pub context: u64,
+    /// What the ChatGPT plan reported about its limits.
+    pub limits: Option<Value>,
     pub worked: Duration,
 }
 
@@ -67,37 +97,91 @@ pub fn records(r: impl Read, mut each: impl FnMut(Value) -> bool) {
     }
 }
 
-pub fn turn(spec: &Spec, prompt: &str, host: &dyn Host, stop: &AtomicBool) -> (Turn, Result<(), Fail>) {
-    let mut out = Turn::default();
-    let end = run(spec, prompt, host, stop, &mut out);
-    (out, end)
+/// These plans are paid by subscription but signed in to with a key, so Pi can't tell.
+pub fn plan_by_key(provider: &str) -> bool {
+    matches!(provider, "github-copilot" | "kimi-coding" | "opencode-go" | "zai" | "zai-coding-cn") || provider.starts_with("qwen-token-plan") || provider.starts_with("xiaomi-token-plan")
 }
 
-fn run(spec: &Spec, prompt: &str, host: &dyn Host, stop: &AtomicBool, out: &mut Turn) -> Result<(), Fail> {
-    let broken = |e: String| Fail::Broken(e);
-    let exe = std::env::var_os("MAZU_PI").map(PathBuf::from).or_else(|| tools::find("pi")).ok_or_else(|| {
-        broken("Pi is not installed, or Mazu can't find it. Get it at pi.dev, then sign in by running pi and typing /login.".into())
-    })?;
-    std::fs::create_dir_all(&spec.memory).map_err(|e| broken(e.to_string()))?;
+/// Plugins write for a terminal. Take out its colour codes.
+pub fn plain(s: &str) -> String {
+    let (mut out, mut c) = (String::new(), s.chars().peekable());
+    while let Some(x) = c.next() {
+        if x == '\u{1b}' {
+            if c.next_if_eq(&'[').is_some() {
+                while c.next().is_some_and(|x| !('@'..='~').contains(&x)) {}
+            }
+        } else if x == '\n' || !x.is_control() {
+            out.push(x);
+        }
+    }
+    out.trim().to_string()
+}
+
+/// The file that holds an agent's memory, newest last. Pi keeps one for each folder the agent worked in.
+pub fn memories(dir: &Path, id: &str) -> Vec<PathBuf> {
+    let end = format!("_{id}.jsonl");
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().ends_with(&end)).collect();
+    v.sort();
+    v
+}
+
+/// Pi looks for a memory by folder too. When a session gets its own copy of the project the folder changes, and
+/// the agent would forget everything. This finds the memory to carry over, or None when Pi will find one itself.
+fn moved(dir: &Path, id: &str, cwd: &Path) -> Option<PathBuf> {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let all = memories(dir, id);
+    let here = all.iter().any(|f| {
+        let mut line = String::new();
+        std::fs::File::open(f).is_ok_and(|f| BufReader::new(f).read_line(&mut line).is_ok())
+            && serde_json::from_str::<Value>(&line).is_ok_and(|v| v["cwd"].as_str().is_some_and(|c| real(Path::new(c)) == real(cwd)))
+    });
+    if here { None } else { all.into_iter().next_back() }
+}
+
+struct Live {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    rx: Receiver<Value>,
+    errors: JoinHandle<String>,
+}
+
+fn start(spec: &Spec) -> Result<Live, String> {
+    let exe = std::env::var_os("MAZU_PI").map(PathBuf::from).or_else(|| tools::find("pi"))
+        .ok_or("Pi is not installed, or Mazu can't find it. Get it at pi.dev, then sign in by running pi and typing /login.")?;
     // A .js path runs with node. That is how the tests point at one exact Pi version.
     let mut c = if exe.extension().is_some_and(|e| e == "js") {
-        let mut c = tools::command(tools::find("node").ok_or_else(|| broken("Node.js is not installed.".into()))?);
+        let mut c = tools::command(tools::find("node").ok_or("Node.js is not installed.")?);
         c.arg(exe);
         c
     } else {
         tools::command(exe)
     };
-    let system = spec.memory.join(format!("{}.md", spec.id));
-    std::fs::write(&system, &spec.system).map_err(|e| broken(e.to_string()))?;
-    c.args(["--mode", "rpc", "--offline", "--no-extensions", "--no-skills", "--no-approve"])
-        .args(["--session-id", spec.id, "--tools", &spec.tools.join(",")])
-        .arg("--session-dir").arg(&spec.memory)
-        .arg("--append-system-prompt").arg(&system);
-    for e in &spec.extensions {
-        c.arg("-e").arg(e);
+    c.args(["--mode", "rpc", "--offline", if spec.trusted { "--approve" } else { "--no-approve" }]);
+    match &spec.memory {
+        Some(dir) => {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            if let Some(old) = moved(dir, spec.id, &spec.cwd) {
+                c.arg("--fork").arg(old);
+            }
+            c.args(["--session-id", spec.id]).arg("--session-dir").arg(dir);
+            if !spec.system.is_empty() {
+                let system = dir.join(format!("{}.md", spec.id));
+                std::fs::write(&system, &spec.system).map_err(|e| e.to_string())?;
+                c.arg("--append-system-prompt").arg(&system);
+            }
+        }
+        None => {
+            c.arg("--no-session");
+        }
     }
+    let kept: Vec<&str> = BUILT_IN.into_iter().filter(|t| !spec.tools.iter().any(|w| w == t)).collect();
+    c.args(["--exclude-tools", &kept.join(",")]).env("MAZU_TOOLS", spec.tools.join(","));
+    c.arg("-e").arg(&spec.extension).env("MAZU_MODE", spec.mode).env("MAZU_HOOKS", &spec.hooks);
     if let Some(m) = &spec.model {
         c.args(["--model", m]);
+    }
+    if let Some(t) = &spec.thinking {
+        c.args(["--thinking", t]);
     }
     if let Some(d) = &spec.agent_dir {
         c.env("PI_CODING_AGENT_DIR", d);
@@ -106,8 +190,7 @@ fn run(spec: &Spec, prompt: &str, host: &dyn Host, stop: &AtomicBool, out: &mut 
         .env("MAZU_ROLE", spec.role)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = c.spawn().map_err(|e| broken(format!("Couldn't start Pi: {e}")))?;
-
+    let mut child = c.spawn().map_err(|e| format!("Couldn't start Pi: {e}"))?;
     let (tx, rx) = mpsc::channel();
     let stdout = child.stdout.take().expect("piped");
     std::thread::spawn(move || records(stdout, |v| tx.send(v).is_ok()));
@@ -117,15 +200,109 @@ fn run(spec: &Spec, prompt: &str, host: &dyn Host, stop: &AtomicBool, out: &mut 
         let _ = stderr.read_to_end(&mut s);
         String::from_utf8_lossy(&s).into_owned()
     });
-    let mut stdin = child.stdin.take();
-    let mut send = |v: Value| {
-        stdin.as_mut().is_some_and(|w| w.write_all(format!("{v}\n").as_bytes()).and_then(|()| w.flush()).is_ok())
-    };
+    Ok(Live { stdin: child.stdin.take(), child, rx, errors })
+}
 
-    send(json!({"id": "go", "type": "prompt", "message": prompt}));
+impl Live {
+    fn send(&mut self, v: &Value) {
+        if let Some(w) = &mut self.stdin {
+            let _ = w.write_all(format!("{v}\n").as_bytes()).and_then(|()| w.flush());
+        }
+    }
+
+    /// Closing stdin asks Pi to finish saving and leave. Give it a moment before insisting. Returns why it broke, if it did.
+    fn finish(mut self, patience: u32, broke: bool) -> String {
+        drop(self.stdin.take());
+        for _ in 0..patience {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        tools::kill_tree(&mut self.child);
+        if !broke {
+            return String::new();
+        }
+        let all = self.errors.join().unwrap_or_default();
+        let last = all.lines().rfind(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
+        format!("Pi stopped early. {last}")
+    }
+}
+
+/// Send commands one after the other and collect what they return. `on` sees everything Pi shows or asks on the way
+/// and may answer it. A prompt here is always one for Mazu's own `/mazu` command, which answers with a status.
+pub fn ask(spec: &Spec, commands: &[Value], on: &mut dyn FnMut(&Value) -> Option<Value>, stop: &AtomicBool) -> Result<Vec<Value>, String> {
+    let mut live = start(spec)?;
+    let (mut out, start, mut waited) = (Vec::new(), Instant::now(), Duration::ZERO);
+    let end = loop {
+        let Some(next) = commands.get(out.len()) else { break Ok(()) };
+        let (mut next, prompt) = (next.clone(), next["type"] == "prompt");
+        next["id"] = out.len().to_string().into();
+        live.send(&next);
+        let got = loop {
+            if stop.load(Ordering::Relaxed) {
+                break Err("Stopped.".to_string());
+            }
+            if start.elapsed().saturating_sub(waited) > spec.time {
+                break Err("Pi took too long to answer.".to_string());
+            }
+            match live.rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(v) if v["type"] == "response" && v["id"] == next["id"] => {
+                    if v["success"] == false {
+                        break Err(v["error"].as_str().unwrap_or("Pi said no.").to_string());
+                    }
+                    if !prompt {
+                        break Ok(v["data"].clone());
+                    }
+                }
+                Ok(v) if v["statusKey"] == "mazu:answer" && prompt => {
+                    let a: Value = serde_json::from_str(v["statusText"].as_str().unwrap_or_default()).unwrap_or_default();
+                    break a["error"].as_str().map_or(Ok(a["ok"].clone()), |e| Err(e.to_string()));
+                }
+                Ok(v) if v["type"] == "extension_ui_request" => {
+                    let t = Instant::now();
+                    let reply = on(&v);
+                    waited += t.elapsed();
+                    if matches!(v["method"].as_str(), Some("select" | "confirm" | "input" | "editor")) {
+                        let mut r = json!({"type": "extension_ui_response", "id": v["id"]});
+                        r.as_object_mut().expect("object").extend(reply.unwrap_or_else(|| json!({"cancelled": true})).as_object().expect("object").clone());
+                        live.send(&r);
+                    }
+                }
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break Err(String::new()),
+            }
+        };
+        match got {
+            Ok(v) => out.push(v),
+            Err(e) => break Err(e),
+        }
+    };
+    let broke = end.as_ref().is_err_and(String::is_empty);
+    let why = live.finish(if end.is_ok() { 50 } else { 5 }, broke);
+    end.map(|()| out).map_err(|e| if e.is_empty() { why } else { e })
+}
+
+/// `pictures` are ready to send: {type, data, mimeType}.
+pub fn turn(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &AtomicBool) -> (Turn, Result<(), Fail>) {
+    let mut out = Turn::default();
+    let end = run(spec, prompt, pictures, host, stop, &mut out);
+    (out, end)
+}
+
+fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &AtomicBool, out: &mut Turn) -> Result<(), Fail> {
+    let mut live = start(spec).map_err(Fail::Broken)?;
+    let mut first = json!({"id": "go", "type": "prompt", "message": prompt});
+    if !pictures.is_empty() {
+        first["images"] = pictures.into();
+    }
+    live.send(&first);
     let start = Instant::now();
     let mut waited = Duration::ZERO;
+    let mut plans = Value::Null;
     let mut failed: Option<String> = None;
+    // A plugin's command answers without a run, but it may start one just after.
+    let mut handled: Option<Instant> = None;
     let end = loop {
         if stop.load(Ordering::Relaxed) {
             break Err(Fail::Stopped);
@@ -136,15 +313,22 @@ fn run(spec: &Spec, prompt: &str, host: &dyn Host, stop: &AtomicBool, out: &mut 
         if out.input + out.output > spec.tokens {
             break Err(Fail::OutOfTokens);
         }
-        let v = match rx.recv_timeout(Duration::from_millis(150)) {
+        if handled.is_some_and(|t| t.elapsed() > Duration::from_millis(700)) {
+            break Ok(());
+        }
+        if let Some(text) = host.steer() {
+            live.send(&json!({"type": "steer", "message": text}));
+        }
+        let v = match live.rx.recv_timeout(Duration::from_millis(150)) {
             Ok(v) => v,
             Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => break Err(broken(String::new())),
+            Err(RecvTimeoutError::Disconnected) => break Err(Fail::Broken(String::new())),
         };
         let s = |k: &str| v[k].as_str().unwrap_or_default();
         match s("type") {
-            "response" if v["success"] == false => break Err(broken(s("error").to_string())),
-            "response" if v["data"]["disposition"] == "handled" => break Ok(()),
+            "response" if v["success"] == false => break Err(Fail::Broken(s("error").to_string())),
+            "response" if v["data"]["disposition"] == "handled" => handled = Some(Instant::now()),
+            "agent_start" => handled = None,
             "message_update" if v["assistantMessageEvent"]["type"] == "text_delta" => {
                 host.text(v["assistantMessageEvent"]["delta"].as_str().unwrap_or_default());
             }
@@ -155,7 +339,13 @@ fn run(spec: &Spec, prompt: &str, host: &dyn Host, stop: &AtomicBool, out: &mut 
                 out.cached += n("cacheRead");
                 out.output += n("output");
                 out.cost += m["usage"]["cost"]["total"].as_f64().unwrap_or(0.0);
+                out.provider = m["provider"].as_str().unwrap_or_default().to_string();
                 out.model = m["model"].as_str().unwrap_or_default().to_string();
+                out.plan = plan_by_key(&out.provider) || plans.as_array().is_some_and(|p| p.iter().any(|x| *x == out.provider.as_str()));
+                let full = n("input") + n("cacheWrite") + n("cacheRead") + n("output");
+                if full > 0 {
+                    out.context = full;
+                }
                 failed = (m["stopReason"] == "error").then(|| m["errorMessage"].as_str().unwrap_or("The model stopped with an error.").to_string());
                 let t: String = m["content"].as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()).collect();
                 if !t.trim().is_empty() {
@@ -170,6 +360,7 @@ fn run(spec: &Spec, prompt: &str, host: &dyn Host, stop: &AtomicBool, out: &mut 
             }
             "extension_ui_request" => {
                 let t = Instant::now();
+                let told = || serde_json::from_str::<Value>(s("statusText")).unwrap_or_default();
                 let reply = match (s("method"), s("title")) {
                     ("confirm", "mazu:gate") => {
                         let g: Value = serde_json::from_str(s("message")).unwrap_or_default();
@@ -178,36 +369,35 @@ fn run(spec: &Spec, prompt: &str, host: &dyn Host, stop: &AtomicBool, out: &mut 
                     ("input", title) if title.starts_with("mazu:") => {
                         json!({"value": host.call(&title[5..], serde_json::from_str(s("placeholder")).unwrap_or_default())})
                     }
-                    // A plugin wants an answer Mazu has no screen for yet. No is the safe one.
-                    ("confirm" | "input" | "select" | "editor", _) => json!({"cancelled": true}),
-                    _ => continue,
+                    ("confirm" | "input" | "select" | "editor", _) => host.form(&v),
+                    ("setStatus", _) if s("statusKey") == "mazu:facts" => {
+                        plans = told()["plans"].clone();
+                        continue;
+                    }
+                    ("setStatus", _) if s("statusKey") == "mazu:limits" => {
+                        out.limits = Some(told());
+                        continue;
+                    }
+                    _ => {
+                        host.show(&v);
+                        continue;
+                    }
                 };
                 waited += t.elapsed();
+                // Its time ran on while the user was thinking.
+                if let Some(h) = &mut handled {
+                    *h = Instant::now();
+                }
                 let mut r = json!({"type": "extension_ui_response", "id": v["id"]});
                 r.as_object_mut().expect("object").extend(reply.as_object().expect("object").clone());
-                send(r);
+                live.send(&r);
             }
-            "agent_settled" => break failed.take().map_or(Ok(()), |e| Err(broken(e))),
+            "agent_settled" => break failed.take().map_or(Ok(()), |e| Err(Fail::Broken(e))),
             _ => {}
         }
     };
     out.worked = start.elapsed().saturating_sub(waited);
-    // Closing stdin asks Pi to finish saving and leave. Give it a moment before insisting.
-    drop(stdin);
-    let patience = if end.is_ok() { 50 } else { 5 };
-    for _ in 0..patience {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    tools::kill_tree(&mut child);
-    match end {
-        Err(Fail::Broken(e)) if e.is_empty() => {
-            let all = errors.join().unwrap_or_default();
-            let last: Vec<_> = all.lines().filter(|l| !l.trim().is_empty()).collect();
-            Err(broken(format!("Pi stopped early. {}", last.last().unwrap_or(&""))))
-        }
-        e => e,
-    }
+    let broke = matches!(&end, Err(Fail::Broken(e)) if e.is_empty());
+    let why = live.finish(if end.is_ok() { 50 } else { 5 }, broke);
+    if broke { Err(Fail::Broken(why)) } else { end }
 }

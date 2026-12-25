@@ -12,7 +12,7 @@ mazu run <folder> <ensemble> \"<task>\"   send one ensemble, for example build
 mazu say <session> \"<message>\"          carry on with a session
 mazu open <session>                     come back to a session and answer what it asked
 mazu list                               show sessions
-mazu usage                              show tokens for the last 7 days
+mazu usage                              show how much of your plans is used, and what API keys cost
 
 Mazu keeps everything in ~/Mazu. Set MAZU_HOME to use another folder.";
 
@@ -59,8 +59,19 @@ fn go(a: &[&str]) -> Result<(), String> {
             return Ok(());
         }
         _ => {
-            for p in m.usage(7)["projects"].as_array().into_iter().flatten() {
-                println!("{:<24} {:>10} in {:>10} cached {:>9} out  ${:.2}", p["name"].as_str().unwrap_or_default(), p["input"], p["cached"], p["output"], p["cost"].as_f64().unwrap_or(0.0));
+            let u = m.usage(false);
+            for p in u["plans"].as_array().into_iter().flatten() {
+                println!("{}", p["name"].as_str().unwrap_or_default());
+                for x in p["meters"].as_array().into_iter().flatten() {
+                    println!("  {:<24} {:>3.0}% used", x["name"].as_str().unwrap_or_default(), x["used"].as_f64().unwrap_or(0.0));
+                }
+                if let Some(e) = p["problem"].as_str() {
+                    println!("  {e}");
+                }
+            }
+            println!("API keys, last 30 days    ${:.2}", u["total"].as_f64().unwrap_or(0.0));
+            for p in u["keys"].as_array().into_iter().flatten() {
+                println!("  {:<24} ${:.2}", p["provider"].as_str().unwrap_or_default(), p["cost"].as_f64().unwrap_or(0.0));
             }
             return Ok(());
         }

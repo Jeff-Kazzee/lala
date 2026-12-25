@@ -1,31 +1,11 @@
-use mazu_core::{Mazu, pi, plugins, store};
+use mazu_core::{Mazu, ensemble, limits, pi, store};
+use serde_json::{Value, json};
 
 #[test]
 fn records_split_on_lf_only() {
     let mut got = vec![];
     pi::records("{\"a\":\"x\u{2028}y\"}\r\nnot json\n{\"a\":\"z\"}".as_bytes(), |v| { got.push(v["a"].as_str().unwrap().to_string()); true });
     assert_eq!(got, ["x\u{2028}y", "z"]);
-}
-
-#[test]
-fn only_approved_unchanged_plugins_load() {
-    let d = tempfile::tempdir().unwrap();
-    let p = d.path().join("hello");
-    std::fs::create_dir_all(p.join("lib")).unwrap();
-    std::fs::write(p.join("index.ts"), "export default () => {}").unwrap();
-    std::fs::write(p.join("lib/a.ts"), "1").unwrap();
-    assert_eq!(plugins::list(d.path())[0].state, "new");
-    assert!(plugins::allowed(d.path()).is_empty(), "an unlisted plugin must not load");
-    assert!(plugins::turn(d.path(), "hello", true).is_err());
-    plugins::approve(d.path(), "hello").unwrap();
-    assert_eq!(plugins::allowed(d.path()).len(), 1);
-    std::fs::write(p.join("lib/a.ts"), "2").unwrap();
-    assert_eq!(plugins::list(d.path())[0].state, "changed");
-    assert!(plugins::allowed(d.path()).is_empty(), "a changed plugin must not load");
-    plugins::approve(d.path(), "hello").unwrap();
-    plugins::turn(d.path(), "hello", false).unwrap();
-    assert!(plugins::allowed(d.path()).is_empty(), "a plugin turned off must not load");
-    assert!(plugins::approve(d.path(), "../hello").is_err());
 }
 
 #[test]
@@ -43,9 +23,9 @@ fn reading_stays_inside_the_project() {
     let m = Mazu::open(&home).unwrap();
     let p = m.add_project(&repo).unwrap();
     drop(m);
-    let s = store::Session { id: "s".into(), project: p.id, title: "T".into(), created: 0, updated: 0, settled: false, asks: vec![], run: None, base: None, pending: vec![] };
+    let s = store::Session { id: "s".into(), project: p.id, title: "T".into(), ..Default::default() };
     store::write_json(&home.join("sessions/s/session.json"), &s).unwrap();
-    store::append(&home.join("sessions/s/chat.jsonl"), &store::Message { at: 1, who: "you".into(), text: "find the pagoda".into() }).unwrap();
+    store::append(&home.join("sessions/s/chat.jsonl"), &store::Message { at: 1, who: "you".into(), text: "find the pagoda".into(), pictures: vec![] }).unwrap();
     std::fs::remove_file(home.join("mazu.db")).unwrap();
     let m = Mazu::open(&home).unwrap();
     assert_eq!(m.search("pagoda"), ["s"], "a lost database is filled again from the files");
@@ -56,4 +36,53 @@ fn reading_stays_inside_the_project() {
         assert!(m.read("s", false, bad).is_err(), "{bad} must not be readable");
     }
     assert!(m.read("s", true, "../../mazu.db").is_err());
+    m.save("s", false, "src/a.txt", "hello", "bye").unwrap();
+    assert!(m.save("s", false, "src/a.txt", "hello", "again").is_err(), "a file that changed meanwhile is not overwritten");
+    assert_eq!(m.read("s", false, "src/a.txt").unwrap().text, "bye");
+    assert!(m.save("s", false, "../secret.txt", "secret", "x").is_err());
+}
+
+#[test]
+fn plan_limits_are_read_from_what_each_program_prints() {
+    let c = limits::read_claude("You are using your subscription.\n\nCurrent session: 12% used · resets 4pm (America/Denver)\nCurrent week (all models): 3% used · day 1 of 7 · resets Dec 31, 10am (America/Denver)\n");
+    assert_eq!(c, [json!({"name": "Session", "used": 12.0, "when": "4pm"}), json!({"name": "Week (all models)", "used": 3.0, "when": "Dec 31, 10am"})]);
+    let want = json!({"tier": "pro", "meters": [{"name": "5 hours", "used": 7.0, "resets": 100}, {"name": "This week", "used": 41.0, "resets": 200}]});
+    assert_eq!(limits::read_chatgpt(&json!({"rateLimits": {"planType": "pro", "primary": {"usedPercent": 7, "windowDurationMins": 300, "resetsAt": 100}, "secondary": {"usedPercent": 41, "windowDurationMins": 10080, "resetsAt": 200}}})), want);
+    assert_eq!(limits::read_chatgpt(&json!({"plan_type": "pro", "rate_limits": {"primary": {"used_percent": 7, "window_minutes": 300, "reset_at": 100}, "secondary": {"used_percent": 41, "window_minutes": 10080, "reset_at": 200}}})), want);
+    let g = limits::read_grok(&json!({"plan": "SuperGrok", "period": "weekly", "usedPercent": 9, "resetsAt": "2026-12-31T00:00:00Z", "payAsYouGo": {"mode": "off", "usedCents": 0}}));
+    assert_eq!((&g["meters"][0]["used"], &g["meters"][0]["resets"], &g["extra"]), (&json!(9.0), &json!(1_798_675_200), &Value::Null));
+    let o = limits::read_opencode(&json!({"data": {"go": {"rolling": {"percent": 1, "resetsAt": 5000}, "weekly": {"percent": 2}, "monthly": {}}}}));
+    assert_eq!(o["meters"], json!([{"name": "5 hours", "used": 1.0, "resets": 5}, {"name": "This week", "used": 2.0, "resets": null}]));
+}
+
+#[test]
+fn choosing_a_model_only_touches_its_own_lines() {
+    let d = tempfile::tempdir().unwrap();
+    ensemble::install(d.path()).unwrap();
+    let text = || std::fs::read_to_string(d.path().join("build.toml")).unwrap();
+    let old = text();
+    let pick = |m: Option<&str>, t: Option<&str>| store::Choice { model: m.map(Into::into), thinking: t.map(Into::into) };
+    ensemble::choose(d.path(), "build", true, &pick(Some("a/b"), Some("high"))).unwrap();
+    let e = ensemble::load(d.path(), "build").unwrap();
+    assert_eq!((e.checker.model.as_deref(), e.checker.thinking.as_deref(), e.worker.model), (Some("a/b"), Some("high"), None));
+    ensemble::choose(d.path(), "build", true, &pick(Some("c/d"), None)).unwrap();
+    assert_eq!(ensemble::load(d.path(), "build").unwrap().checker.model.as_deref(), Some("c/d"));
+    ensemble::choose(d.path(), "build", true, &pick(None, None)).unwrap();
+    assert_eq!(text(), old);
+}
+
+#[test]
+fn colours_are_taken_out_of_what_plugins_say() {
+    assert_eq!(pi::plain("\u{1b}[31mred\u{1b}[0m\u{7} <b>\n"), "red <b>");
+}
+
+#[test]
+fn picked_plugins_are_pinned() {
+    let d = tempfile::tempdir().unwrap();
+    for p in Mazu::open(d.path()).unwrap().picks().as_array().unwrap() {
+        for k in ["name", "version", "integrity", "about"] {
+            assert!(p[k].as_str().is_some_and(|x| !x.is_empty()), "{p}");
+        }
+        assert!(p["integrity"].as_str().unwrap().starts_with("sha512-"));
+    }
 }

@@ -1,12 +1,16 @@
 // Which commands wait for a yes. Run by dev/test.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-const { default: load } = await import(pathToFileURL(process.argv[2]));
 let hook;
-load({ registerTool() {}, on: (n, f) => n === "tool_call" && (hook = f) });
+const start = async (mode, hooks) => {
+  Object.assign(process.env, { MAZU_MODE: mode, MAZU_ROLE: "worker", MAZU_HOOKS: hooks ?? "" });
+  const { default: load } = await import(`${pathToFileURL(process.argv[2])}?${mode}${hooks ? 1 : 0}`);
+  load({ registerTool() {}, getAllTools: () => [{ name: "mcp__docs__read", annotations: { readOnlyHint: true } }, { name: "mcp__docs__send" }], on: (n, f) => n === "tool_call" && (hook = f) });
+};
+await start("auto");
 const cwd = mkdtempSync(join(tmpdir(), "gate-"));
 mkdirSync(join(cwd, "in"));
 symlinkSync(tmpdir(), join(cwd, "link"));
@@ -16,10 +20,30 @@ const held = async (toolName, input) => {
   assert.equal(asked, r?.block === true);
   return asked;
 };
-for (const c of ["git push", "git -C x push --force", "cd a && git push origin HEAD", "npm publish", "pnpm -r publish", "gh pr merge 3", "gh pr create", "gh api -X DELETE /x", "gh release create v1", "npx vercel --prod", "wrangler deploy", "rm -rf build", "rm -f x", "rm -r -f x", "Remove-Item x", "del /q x", "find . -name x -delete", "git reset --hard", "git clean -fd", "sudo ls", "ssh box ls", "curl -X POST http://x", "curl http://x -d a=1"])
+for (const c of ["git push", "git -C x push --force", "cd a && git push origin HEAD", "npm publish", "pnpm -r publish", "gh pr merge 3", "gh pr create", "gh api -X DELETE /x", "gh release create v1", "npx vercel --prod", "wrangler deploy", "rm -rf build", "rm -f x", "rm -r -f x", "Remove-Item x", "del /q x", "find . -name x -delete", "git reset --hard", "git clean -fd", "sudo ls", "ssh box ls", "curl -X POST http://x", "curl http://x -d a=1", "claude -p hi", "cd a && pi --mode json x"])
   assert.equal(await held("bash", { command: c }), true, `should wait: ${c}`);
-for (const c of ["git status", "git commit -m 'push the button'", "git diff", "npm test", "npm run build", "gh pr view 3", "gh issue list", "gh api repos/a/b", "ls -la", "rg publish", "cargo test", "curl https://example.com", "cat push.md", "git log --oneline"])
+for (const c of ["git status", "git commit -m 'push the button'", "git diff", "npm test", "npm run build", "gh pr view 3", "gh issue list", "gh api repos/a/b", "ls -la", "rg publish", "cargo test", "curl https://example.com", "cat push.md", "git log --oneline", "pi --version", "cat pi.md"])
   assert.equal(await held("bash", { command: c }), false, `should not wait: ${c}`);
 for (const [p, x] of [["a.txt", false], ["in/new/deep.txt", false], [join(cwd, "b.txt"), false], ["../c.txt", true], ["/etc/hosts", true], ["link/d.txt", true]])
   assert.equal(await held("write", { path: p }), x, `write ${p}`);
+for (const [n, x] of [["mcp__docs__read", false], ["mcp__docs__send", true], ["subagent", true], ["grep", false], ["web_search", false]])
+  assert.equal(await held(n, {}), x, n);
+
+await start("ask");
+for (const [c, x] of [["ls -la", false], ["git diff", false], ["rg foo src", false], ["npm test", true], ["ls; rm x", true], ["cat a > b", true], ["echo $(rm x)", true], ["git push", true]])
+  assert.equal(await held("bash", { command: c }), x, `ask first: ${c}`);
+assert.equal(await held("write", { path: "a.txt" }), true);
+assert.equal(await held("read", { path: "a.txt" }), false);
+
+await start("full");
+assert.equal(await held("bash", { command: "git push" }), false);
+assert.equal(await held("write", { path: "/etc/hosts" }), false);
+
+// The user's own hooks: one that fails stops the tool, in every mode.
+const list = join(cwd, "hooks.json");
+writeFileSync(list, JSON.stringify([{ on: "before", match: "bash", run: "echo not today >&2; exit 1" }, { on: "before", match: "write", run: "exit 1", off: true }]));
+await start("full", list);
+const no = await hook({ toolName: "bash", input: { command: "ls" } }, { cwd, ui: {} });
+assert.ok(no.block && no.reason.includes("not today"), no.reason);
+assert.equal(await hook({ toolName: "write", input: { path: "a" } }, { cwd, ui: {} }), undefined);
 console.log("gate: all commands and paths behave");

@@ -1,0 +1,413 @@
+//! What the user can do to a session besides talking in it: go back, branch off, tidy its memory, look at the
+//! changes and save or share them. Nothing here runs because an agent asked for it.
+use crate::store::{Mark, Message, Phase, Session, new_id, now};
+use crate::{Active, Lane, Mazu, files, hold, pi, store, tools};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+#[derive(Serialize)]
+pub struct Changes {
+    pub branch: String,
+    /// The branch the user's own folder is on.
+    pub into: String,
+    pub files: Vec<Change>,
+    /// Commits on the session's branch that the project doesn't have yet.
+    pub ahead: usize,
+    /// Changes that aren't committed.
+    pub loose: usize,
+    pub remote: bool,
+    pub pushed: bool,
+    pub diff: String,
+}
+
+#[derive(Serialize)]
+pub struct Change {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// Save everything in a working copy as a commit that no branch points to, without touching the copy or its index.
+fn snapshot(dir: &Path) -> Result<String, String> {
+    let index = tools::git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "mazu-index"])?;
+    let real = tools::git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+    let _ = std::fs::copy(real, &index);
+    let git = |args: &[&str]| tools::output_with("git", args, Some(dir), 120, &[("GIT_INDEX_FILE", &index)]).map(|s| s.trim().to_string());
+    let done = git(&["add", "-A"]).and_then(|_| git(&["write-tree"])).and_then(|tree| git(&["-c", "user.name=Mazu", "-c", "user.email=mazu@localhost", "commit-tree", &tree, "-p", "HEAD", "-m", "Mazu's copy of the files"]));
+    let _ = std::fs::remove_file(&index);
+    done
+}
+
+fn last_entry(file: &Path) -> Option<String> {
+    let v = store::read_lines::<Value>(file);
+    v.iter().rev().find_map(|v| Some(v["id"].as_str()?.to_string()))
+}
+
+impl Mazu {
+    /// Remember where the session stands before the lead answers.
+    pub(crate) fn mark(&self, s: &Session) {
+        let dir = self.dir(&s.id);
+        let chat = store::read_lines::<Message>(&dir.join("chat.jsonl"));
+        // Woken by an ensemble, not by the user: there is nothing here to go back to.
+        let Some(at) = chat.iter().rposition(|m| m.who == "you" && s.pending.first().is_some_and(|p| *p == m.text || m.text.is_empty())) else { return };
+        if store::read_lines::<Mark>(&dir.join("marks.jsonl")).last().is_some_and(|m| m.chat >= at) {
+            return;
+        }
+        let own = self.own(&s.id);
+        let files = own.is_dir().then(|| snapshot(&own).ok()).flatten();
+        if let Some(f) = &files {
+            // Git throws away commits that nothing points to.
+            let _ = tools::git(&own, &["update-ref", &format!("refs/mazu/{}/{at}", s.id), f]);
+        }
+        let memory = pi::memories(&dir.join("agents"), "lead").last().and_then(|f| last_entry(f));
+        let _ = store::append(&dir.join("marks.jsonl"), &Mark { chat: at, memory, files, run: s.run.clone() });
+    }
+
+    /// Which chat messages the user can go back to.
+    pub fn marks(&self, id: &str) -> Vec<usize> {
+        store::read_lines::<Mark>(&self.dir(id).join("marks.jsonl")).iter().map(|m| m.chat).collect()
+    }
+
+    /// Make a new session that carries on from this one, or from just before one of its messages. The old session
+    /// stays as it is. Going back is a fork too, so nothing is ever lost by it.
+    pub fn fork(&self, id: &str, at: Option<usize>) -> Result<String, String> {
+        let s = self.session(id)?;
+        if hold(&self.book).active.keys().any(|(x, _)| x == id) {
+            return Err("Agents are still working on this one. Stop them first.".into());
+        }
+        let (old, new) = (self.dir(id), format!("{}-{}", store::slug(&s.title, 32), &new_id()[4..]));
+        let mark = match at {
+            Some(at) => Some(store::read_lines::<Mark>(&old.join("marks.jsonl")).into_iter().find(|m| m.chat == at).ok_or("Mazu didn't keep that point.")?),
+            None => None,
+        };
+        let dir = self.dir(&new);
+        copy(&old, &dir).map_err(|e| format!("Couldn't copy the session: {e}"))?;
+        let mut n = Session { id: new.clone(), created: now(), updated: now(), settled: false, pinned: false, asks: vec![], pending: vec![], pictures: vec![], ..s.clone() };
+        if let Some(m) = &mark {
+            let keep = |f: &str, n: usize| -> Result<(), String> {
+                let t = std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+                store::write(&dir.join(f), &t.split_inclusive('\n').take(n).collect::<String>())
+            };
+            keep("chat.jsonl", m.chat)?;
+            let marks = store::read_lines::<Mark>(&dir.join("marks.jsonl")).iter().take_while(|x| x.chat < m.chat).count();
+            keep("marks.jsonl", marks)?;
+            // The lead forgets what came after. Its memory is only ever added to, so cutting the end is enough.
+            let all = pi::memories(&dir.join("agents"), "lead");
+            for f in &all {
+                let t = std::fs::read_to_string(f).unwrap_or_default();
+                let cut = m.memory.as_ref().and_then(|id| t.split_inclusive('\n').position(|l| serde_json::from_str::<Value>(l).is_ok_and(|v| v["id"] == id.as_str())));
+                match cut {
+                    Some(i) => store::write(f, &t.split_inclusive('\n').take(i + 1).collect::<String>())?,
+                    None => std::fs::remove_file(f).map_err(|e| e.to_string())?,
+                }
+            }
+            n.run = m.run.clone();
+        }
+        // An unfinished run belongs to the old session. Its work comes along, its question doesn't.
+        if let Some(r) = n.run.as_mut().filter(|r| r.phase != Phase::Done) {
+            r.phase = Phase::Stopped;
+        }
+        let _ = std::fs::remove_file(dir.join("usage.jsonl"));
+        let own = self.own(id);
+        self.bring_back(&s);
+        let from = match &mark {
+            Some(m) => m.files.clone(),
+            None => own.is_dir().then(|| snapshot(&own)).transpose()?,
+        };
+        match from {
+            Some(sha) => {
+                let place = self.own(&new);
+                let to = files::plain(&place);
+                tools::git(&own, &["worktree", "add", "-q", "-b", &format!("mazu/{new}"), &to, &format!("{sha}^")])?;
+                tools::git(&place, &["read-tree", "-u", "--reset", &sha])?;
+                tools::git(&place, &["reset", "-q"])?;
+            }
+            None => n.base = None,
+        }
+        store::write_json(&dir.join("session.json"), &n)?;
+        for m in store::read_lines::<Message>(&dir.join("chat.jsonl")) {
+            store::add_text(&hold(&self.db), &new, &m.text);
+        }
+        hold(&self.book).sessions.insert(new.clone(), n);
+        self.changed(&new);
+        Ok(new)
+    }
+
+    /// Work that exists only in this session and would go with it: commits no other branch has, and files nobody committed.
+    pub fn only_here(&self, id: &str) -> Result<(usize, usize), String> {
+        let s = self.session(id)?;
+        let p = self.project(&s.project)?;
+        let (own, branch) = (self.own(id), format!("mazu/{id}"));
+        let commits = tools::git(Path::new(&p.path), &["rev-list", "--count", &branch, "--not", &format!("--exclude={branch}"), "--branches", "--remotes"]).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+        let loose = if own.is_dir() { tools::git(&own, &["status", "--porcelain"]).map_or(0, |t| t.lines().count()) } else { 0 };
+        Ok((commits, loose))
+    }
+
+    /// Delete a session for good: its chat, its notes, its own copy of the project and its branch. The user's own
+    /// folder and anything already pushed stay as they are. Agents that still work on it are stopped first.
+    pub fn delete(&self, id: &str) -> Result<(), String> {
+        let s = self.session(id)?;
+        let busy = || hold(&self.book).active.keys().any(|(x, _)| x == id);
+        self.stop(id);
+        for _ in 0..150 {
+            if !busy() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if busy() {
+            return Err("Its agents didn't stop in time. Try again in a moment.".into());
+        }
+        self.term_close(id);
+        if let Ok(p) = self.project(&s.project) {
+            let p = Path::new(&p.path);
+            let own = self.own(id);
+            // The folder may have been moved or deleted since. Then there is nothing of git's left to tidy.
+            if p.is_dir() {
+                if own.is_dir() {
+                    tools::git(p, &["worktree", "remove", "--force", &files::plain(&own)]).map_err(|e| format!("Couldn't remove its copy of the project, so nothing was deleted: {e}"))?;
+                }
+                let _ = tools::git(p, &["branch", "-D", &format!("mazu/{id}")]);
+                for r in tools::git(p, &["for-each-ref", "--format=%(refname)", &format!("refs/mazu/{id}/")]).unwrap_or_default().lines() {
+                    let _ = tools::git(p, &["update-ref", "-d", r]);
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(self.own(id));
+        std::fs::remove_dir_all(self.dir(id)).map_err(|e| format!("Couldn't delete it: {e}"))?;
+        hold(&self.book).sessions.remove(id);
+        let _ = hold(&self.db).execute("DELETE FROM chat WHERE session = ?1", [id]);
+        self.changed(id);
+        Ok(())
+    }
+
+    /// Delete a project from Mazu with all its sessions and schedules. Its folder is never touched.
+    pub fn delete_project(&self, id: &str) -> Result<(), String> {
+        self.project(id)?;
+        let all: Vec<String> = hold(&self.book).sessions.values().filter(|s| s.project == id).map(|s| s.id.clone()).collect();
+        for s in all {
+            self.delete(&s)?;
+        }
+        self.term_close(id);
+        for s in self.schedules().iter().filter(|s| s.project == id) {
+            self.delete_schedule(&s.id)?;
+        }
+        let mut b = hold(&self.book);
+        b.projects.retain(|p| p.id != id);
+        store::write_json(&self.home.join("projects.json"), &b.projects)?;
+        drop(b);
+        self.changed(id);
+        Ok(())
+    }
+
+    /// Put a few commands to the lead's own Pi while the lead is resting.
+    fn lead_asks(&self, id: &str, what: &str, commands: &[Value], minutes: u64) -> Result<Vec<Value>, String> {
+        let s = self.session(id)?;
+        let (key, stop) = ((id.to_string(), Lane::Lead), Arc::new(AtomicBool::new(false)));
+        {
+            let mut b = hold(&self.book);
+            if b.active.contains_key(&key) {
+                return Err("Mazu is still busy with your last message.".into());
+            }
+            b.active.insert(key.clone(), Active { stop: stop.clone(), who: "Mazu".into(), doing: what.into(), ..Default::default() });
+        }
+        self.changed(id);
+        let got = self.lead_spec(&s).and_then(|spec| pi::ask(&pi::Spec { time: Duration::from_secs(minutes * 60), ..spec }, commands, &mut |r| { self.show(id, r); None }, &stop));
+        hold(&self.book).active.remove(&key);
+        self.changed(id);
+        got
+    }
+
+    /// Shorten the lead's memory to a summary, the way Pi does it.
+    pub fn compact(&self, id: &str, words: &str) -> Result<(), String> {
+        let mut c = json!({"type": "compact"});
+        if !words.trim().is_empty() {
+            c["customInstructions"] = words.trim().into();
+        }
+        let got = self.lead_asks(id, "tidying its memory", &[c, json!({"type": "get_session_stats"})], 10)?;
+        let after = got[1]["contextUsage"]["tokens"].as_u64().or_else(|| got[0]["estimatedTokensAfter"].as_u64()).unwrap_or(0);
+        let before = got[0]["tokensBefore"].as_u64().unwrap_or(0);
+        self.edit(id, |s| s.context = after)?;
+        self.write_chat(id, "note", &format!("Mazu's memory of this session is now a summary. It held {before} tokens."));
+        Ok(())
+    }
+
+    pub fn export(&self, id: &str, to: &Path) -> Result<(), String> {
+        self.lead_asks(id, "saving the conversation", &[json!({"type": "export_html", "outputPath": files::plain(to)})], 2).map(drop)
+    }
+
+    /// Run a command of the user's own in the session's folder. The lead sees it and what it printed.
+    pub fn run(&self, id: &str, line: &str) -> Result<(), String> {
+        let line = line.trim();
+        if line.is_empty() {
+            return Err("Type a command after the !".into());
+        }
+        self.write_chat(id, "you", &format!("!{line}"));
+        let got = self.lead_asks(id, &format!("bash {line}"), &[json!({"type": "bash", "command": line})], 30)?;
+        let code = got[0]["exitCode"].as_i64().unwrap_or(0);
+        let out = pi::plain(got[0]["output"].as_str().unwrap_or_default());
+        let end = if code == 0 { String::new() } else { format!("\n(exit {code})") };
+        self.write_chat(id, "run", &format!("{}{end}", if out.is_empty() { "(no output)" } else { &out }));
+        Ok(())
+    }
+
+    // ---- git
+
+    pub fn changes(&self, id: &str) -> Result<Option<Changes>, String> {
+        let s = self.session(id)?;
+        let own = self.own(id);
+        let Some(base) = s.base.as_ref().filter(|_| own.is_dir()) else { return Ok(None) };
+        let project = self.project(&s.project)?;
+        let now = snapshot(&own)?;
+        let git = |a: &[&str]| tools::git(&own, a);
+        let files = git(&["diff", "--numstat", "--no-renames", "-z", base, &now])?.split('\0').filter_map(|l| {
+            let mut p = l.split('\t');
+            Some(Change { added: p.next()?.parse().unwrap_or(0), removed: p.next()?.parse().unwrap_or(0), path: p.next()?.to_string() })
+        }).collect();
+        let branch = format!("mazu/{id}");
+        let into = tools::git(Path::new(&project.path), &["branch", "--show-current"]).unwrap_or_default();
+        Ok(Some(Changes {
+            files,
+            ahead: git(&["rev-list", "--count", &format!("{into}..HEAD")]).ok().and_then(|n| n.parse().ok()).unwrap_or(0),
+            loose: git(&["status", "--porcelain"])?.lines().count(),
+            remote: git(&["remote", "get-url", "origin"]).is_ok(),
+            pushed: git(&["rev-parse", &format!("refs/remotes/origin/{branch}")]).is_ok_and(|r| git(&["rev-parse", "HEAD"]).is_ok_and(|h| h == r)),
+            diff: git(&["diff", "--no-renames", base, &now])?,
+            branch, into,
+        }))
+    }
+
+    /// The session's own copy, or a plain reason why it can't be changed right now.
+    fn still(&self, id: &str) -> Result<std::path::PathBuf, String> {
+        if hold(&self.book).active.contains_key(&(id.to_string(), Lane::Ensemble)) {
+            return Err("An ensemble is changing these files. Wait for it, or stop it.".into());
+        }
+        let own = self.own(id);
+        if own.is_dir() { Ok(own) } else { Err("This session has no copy of its own yet.".into()) }
+    }
+
+    pub fn commit(&self, id: &str, words: &str) -> Result<(), String> {
+        let own = self.still(id)?;
+        let s = self.session(id)?;
+        let words = if words.trim().is_empty() { s.title.as_str() } else { words.trim() };
+        tools::git(&own, &["add", "-A"])?;
+        let named = tools::git(&own, &["config", "user.email"]).is_ok();
+        let mut args = if named { vec![] } else { vec!["-c", "user.name=Mazu", "-c", "user.email=mazu@localhost"] };
+        args.extend(["commit", "-q", "-m", words]);
+        tools::git(&own, &args)?;
+        self.write_chat(id, "note", &format!("You saved the changes as a commit: {words}"));
+        Ok(())
+    }
+
+    /// Put one file back to how it was when the session began.
+    pub fn discard(&self, id: &str, path: &str) -> Result<(), String> {
+        let own = self.still(id)?;
+        let base = self.session(id)?.base.ok_or("This session has no copy of its own yet.")?;
+        if tools::git(&own, &["cat-file", "-e", &format!("{base}:{path}")]).is_ok() {
+            tools::git(&own, &["checkout", &base, "--", path])?;
+            tools::git(&own, &["reset", "-q", "--", path])?;
+        } else {
+            let real = own.canonicalize().map_err(|e| e.to_string())?;
+            let full = own.join(path).canonicalize().map_err(|_| format!("{path} is not there any more."))?;
+            if !full.starts_with(&real) || !full.is_file() {
+                return Err("That file is outside this project.".into());
+            }
+            std::fs::remove_file(full).map_err(|e| e.to_string())?;
+        }
+        self.changed(id);
+        Ok(())
+    }
+
+    pub fn push(&self, id: &str) -> Result<(), String> {
+        let own = self.still(id)?;
+        tools::git(&own, &["push", "-u", "origin", &format!("mazu/{id}")])?;
+        self.write_chat(id, "note", &format!("You pushed the branch mazu/{id}."));
+        Ok(())
+    }
+
+    /// Push, then open a pull request with what the last ensemble said about its work.
+    pub fn pull_request(&self, id: &str, title: &str) -> Result<String, String> {
+        let s = self.session(id)?;
+        self.push(id)?;
+        let title = if title.trim().is_empty() { &s.title } else { title.trim() };
+        let body = s.run.map(|r| r.summary).unwrap_or_default();
+        let url = tools::output("gh", &["pr", "create", "--head", &format!("mazu/{id}"), "--title", title, "--body", &body], Some(&self.own(id)))?.trim().to_string();
+        self.write_chat(id, "note", &format!("You opened a pull request: {url}"));
+        Ok(url)
+    }
+
+    /// Bring the session's commits into the branch the user's own folder is on.
+    pub fn merge(&self, id: &str) -> Result<(), String> {
+        let own = self.still(id)?;
+        let s = self.session(id)?;
+        let p = self.project(&s.project)?;
+        let dir = Path::new(&p.path);
+        if !tools::git(&own, &["status", "--porcelain"])?.is_empty() {
+            return Err("Commit the changes first.".into());
+        }
+        if !tools::git(dir, &["status", "--porcelain", "-uno"])?.is_empty() {
+            return Err("Your own folder has changes that aren't committed. Commit or put them away first.".into());
+        }
+        let into = tools::git(dir, &["branch", "--show-current"])?;
+        if into.is_empty() {
+            return Err("Your own folder isn't on a branch.".into());
+        }
+        if let Err(e) = tools::git(dir, &["merge", "--no-edit", &format!("mazu/{id}")]) {
+            let _ = tools::git(dir, &["merge", "--abort"]);
+            return Err(format!("The two don't fit together, so nothing was changed. Ask Mazu to bring {into} into this session first. Git said: {e}"));
+        }
+        self.write_chat(id, "note", &format!("You brought this work into {into} in {}.", p.path));
+        Ok(())
+    }
+
+    /// Copies of projects that sessions still keep on disk.
+    pub fn copies(&self) -> Vec<Value> {
+        let b = hold(&self.book).sessions.clone();
+        let mut v: Vec<Value> = std::fs::read_dir(self.home.join("work")).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| {
+            let id = e.file_name().to_string_lossy().into_owned();
+            let s = b.get(&id);
+            json!({"id": id, "title": s.map(|s| s.title.clone()), "settled": s.is_none_or(|s| s.settled), "loose": tools::git(&e.path(), &["status", "--porcelain"]).map_or(0, |t| t.lines().count())})
+        }).collect();
+        v.sort_by_key(|x| x["id"].as_str().map(String::from));
+        v
+    }
+
+    /// Remove a settled session's copy even though it holds changes nobody saved.
+    pub fn drop_copy(&self, id: &str) -> Result<(), String> {
+        let s = self.session(id)?;
+        if !s.settled {
+            return Err("That session is still open.".into());
+        }
+        let p = self.project(&s.project)?;
+        tools::git(Path::new(&p.path), &["worktree", "remove", "--force", &files::plain(&self.own(id))]).map(drop)
+    }
+
+    // ---- memory for every session
+
+    pub(crate) fn remember(&self, fact: &str) -> Result<(), String> {
+        let fact = fact.split_whitespace().collect::<Vec<_>>().join(" ");
+        if fact.is_empty() || fact.len() > 600 {
+            return Err("Keep it to one plain sentence.".into());
+        }
+        let f = self.home.join("memory.md");
+        let old = std::fs::read_to_string(&f).unwrap_or_default();
+        if old.lines().any(|l| l.trim_start_matches("- ") == fact) {
+            return Ok(());
+        }
+        store::write(&f, format!("{}\n- {fact}\n", old.trim_end()).trim_start())
+    }
+}
+
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let t = to.join(e.file_name());
+        if e.file_type()?.is_dir() { copy(&e.path(), &t)? } else { std::fs::copy(e.path(), t).map(drop)? }
+    }
+    Ok(())
+}

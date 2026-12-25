@@ -1,10 +1,13 @@
 //! What the right-hand pane shows: the session's notes and evidence, and the project's files.
-use crate::{Mazu, tools};
+use crate::{Mazu, store, tools};
+use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::Serialize;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 const BIG: u64 = 1_000_000;
+const PICTURE: usize = 8_000_000;
 
 #[derive(Serialize)]
 pub struct Listing {
@@ -20,6 +23,44 @@ pub struct Shown {
     /// Set when there is no text to show, in words for the user.
     pub note: Option<String>,
     pub diff: Option<String>,
+    /// A picture, as a data URL.
+    pub image: Option<String>,
+}
+
+/// The kinds of picture both models and the window understand, by what the file starts with.
+fn picture(b: &[u8]) -> Option<(&'static str, &'static str)> {
+    match b {
+        [0x89, b'P', b'N', b'G', ..] => Some(("image/png", "png")),
+        [0xff, 0xd8, 0xff, ..] => Some(("image/jpeg", "jpg")),
+        [b'G', b'I', b'F', b'8', ..] => Some(("image/gif", "gif")),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some(("image/webp", "webp")),
+        _ => None,
+    }
+}
+
+/// Save pictures from the window in the session folder. Returns their paths inside it.
+pub fn keep_pictures(dir: &Path, urls: &[String]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for u in urls {
+        let body = u.split_once(";base64,").ok_or("Mazu can't read that picture.")?.1;
+        let b = B64.decode(body).map_err(|_| "Mazu can't read that picture.")?;
+        let (_, end) = picture(&b).ok_or("Use a PNG, JPEG, GIF or WebP picture.")?;
+        if b.len() > PICTURE {
+            return Err("That picture is over 8 MB.".into());
+        }
+        let name = format!("pictures/{}.{end}", store::new_id());
+        std::fs::create_dir_all(dir.join("pictures")).and_then(|()| std::fs::write(dir.join(&name), b)).map_err(|e| e.to_string())?;
+        out.push(name);
+    }
+    Ok(out)
+}
+
+/// Pictures the way Pi wants them.
+pub fn read_pictures(dir: &Path, names: &[String]) -> Vec<Value> {
+    names.iter().filter_map(|n| {
+        let b = std::fs::read(dir.join(n)).ok()?;
+        Some(json!({"type": "image", "data": B64.encode(&b), "mimeType": picture(&b)?.0}))
+    }).collect()
 }
 
 /// Windows adds \\?\ to full paths. People, git and Pi all do better without it.
@@ -88,7 +129,11 @@ impl Mazu {
 
     /// Find project files by name.
     pub fn find_files(&self, id: &str, words: &str) -> Result<Vec<String>, String> {
-        let place = self.place(&self.session(id)?)?;
+        // Before a session starts there is only the project to look in.
+        let place = match self.session(id) {
+            Ok(s) => self.place(&s)?,
+            Err(_) => PathBuf::from(self.project(id)?.path),
+        };
         let words: Vec<String> = words.to_lowercase().split_whitespace().map(String::from).collect();
         let hit = |p: &str| { let p = p.to_lowercase(); words.iter().all(|w| p.contains(w)) };
         let mut out: Vec<String> = match tools::git(&place, &["ls-files", "--cached", "--others", "--exclude-standard", "-z"]) {
@@ -105,22 +150,49 @@ impl Mazu {
         let s = self.session(id)?;
         let root = if note { self.dir(id) } else { self.place(&s)? };
         let diff = s.base.as_ref().filter(|_| !note && self.own(id).is_dir()).and_then(|b| tools::git(&root, &["diff", b, "--", path]).ok()).filter(|d| !d.is_empty());
-        let say = |t: &str| Ok(Shown { text: String::new(), note: Some(t.into()), diff: diff.clone() });
-        let real = root.canonicalize().map_err(|e| e.to_string())?;
-        let full: PathBuf = match real.join(path).canonicalize() {
+        let say = |t: &str| Ok(Shown { text: String::new(), note: Some(t.into()), diff: diff.clone(), image: None });
+        let full = match inside(&root, path) {
             Ok(f) => f,
-            Err(_) if diff.is_some() => return say("This file was deleted."),
-            Err(_) => return Err(format!("{path} is not there any more.")),
+            Err(_) if diff.is_some() && !root.join(path).exists() => return say("This file was deleted."),
+            Err(e) => return Err(e),
         };
-        if !full.starts_with(&real) || !full.is_file() {
-            return Err("That file is outside this project.".into());
+        let size = full.metadata().map_err(|e| e.to_string())?.len();
+        if size <= PICTURE as u64 {
+            let mut head = [0; 12];
+            let _ = std::fs::File::open(&full).and_then(|mut f| std::io::Read::read(&mut f, &mut head));
+            if let Some((kind, _)) = picture(&head) {
+                let b = std::fs::read(&full).map_err(|e| e.to_string())?;
+                return Ok(Shown { text: String::new(), note: None, diff: None, image: Some(format!("data:{kind};base64,{}", B64.encode(b))) });
+            }
         }
-        if full.metadata().map_err(|e| e.to_string())?.len() > BIG {
+        if size > BIG {
             return say("This file is too big to show here.");
         }
         match String::from_utf8(std::fs::read(&full).map_err(|e| e.to_string())?) {
-            Ok(text) if !text.contains('\0') => Ok(Shown { text, note: None, diff }),
+            Ok(text) if !text.contains('\0') => Ok(Shown { text, note: None, diff, image: None }),
             _ => say("This isn't a text file."),
         }
     }
+
+    /// Save a text file the user edited. `was` is what they started from, so an agent's change in between isn't lost.
+    pub fn save(&self, id: &str, note: bool, path: &str, was: &str, text: &str) -> Result<(), String> {
+        let s = self.session(id)?;
+        let full = inside(&if note { self.dir(id) } else { self.place(&s)? }, path)?;
+        if std::fs::read_to_string(&full).map_err(|e| e.to_string())? != was {
+            return Err("The file changed while you were editing. Copy your text, open the file again and put it in.".into());
+        }
+        std::fs::write(&full, text).map_err(|e| format!("Couldn't save {path}: {e}"))?;
+        self.changed(id);
+        Ok(())
+    }
+}
+
+/// The real file behind a path that must stay inside `root`, even through a link.
+fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let real = root.canonicalize().map_err(|e| e.to_string())?;
+    let full = real.join(path).canonicalize().map_err(|_| format!("{path} is not there any more."))?;
+    if !full.starts_with(&real) || !full.is_file() {
+        return Err("That file is outside this project.".into());
+    }
+    Ok(full)
 }

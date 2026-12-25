@@ -1,0 +1,345 @@
+//! What the window offers beyond the ensembles, against real Pi processes and a pretend model: Pi's own models,
+//! skills, plugins and servers, going back, plan mode, git, schedules, the terminal and deleting.
+use mazu_core::store::{Choice, Kind, Mode, Phase};
+use mazu_core::{Event, Mazu, Start, tools};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+
+mod world;
+use world::{World, asked, note, phase, until, world};
+
+fn last(m: &Mazu, id: &str) -> String {
+    m.chat(id, None).1.last().map(|x| x.text.clone()).unwrap_or_default()
+}
+
+fn talk(w: &World, m: &Arc<Mazu>, text: &str, start: &Start) -> String {
+    let id = m.new_with(&m.add_project(&w.repo).unwrap().id, text, start).unwrap();
+    until(m, &id, "the lead to answer", |m| !m.busy());
+    id
+}
+
+fn say(m: &Arc<Mazu>, id: &str, text: &str) -> String {
+    m.say(id, text).unwrap();
+    until(m, id, "the lead to answer", |m| !m.busy());
+    last(m, id)
+}
+
+fn write(p: &Path, text: &str) {
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
+}
+
+#[test]
+fn the_lead_remembers_after_the_session_gets_its_own_copy() {
+    let w = world();
+    let m = w.open();
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "Make hello.txt case-remember").unwrap();
+    let q = asked(&m, &id, Kind::End);
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "the lead to report", |m| !m.busy() && last(m, &id) == "All done.");
+    assert_eq!(say(&m, &id, "count"), "I remember 3 messages.");
+}
+
+#[test]
+fn a_session_uses_the_model_and_thinking_it_was_given() {
+    let w = world();
+    let m = w.open();
+    let id = talk(&w, &m, "which model are you", &Start::default());
+    assert_eq!(last(&m, &id), "I am fake-1, thinking off.");
+    m.choose(&id, Choice { model: Some("fake/fake-2".into()), thinking: Some("high".into()) }, Mode::Auto).unwrap();
+    assert_eq!(say(&m, &id, "which model now"), "I am fake-2, thinking high.");
+}
+
+#[test]
+fn setup_reads_and_changes_pi_itself() {
+    let w = world();
+    let pi = w.home.with_file_name("pi");
+    write(&pi.join("skills/tidy/SKILL.md"), "---\nname: tidy\ndescription: Put things away\n---\nPut things away neatly.\n");
+    write(&pi.join("prompts/tidy-up.md"), "tidy: Put things away $ARGUMENTS\n");
+    write(&w.repo.join(".pi/skills/local/SKILL.md"), "---\nname: local\ndescription: Only here\n---\nHere.\n");
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    let has = |v: &Value, list: &str, name: &str| v[list].as_array().unwrap().iter().find(|x| x["name"] == name).cloned();
+    let saved = || serde_json::from_str::<Value>(&std::fs::read_to_string(pi.join("settings.json")).unwrap()).unwrap();
+
+    let v = m.look(Some(&p), true).unwrap();
+    assert_eq!(v["model"], "fake/fake-1", "{v}");
+    assert_eq!(v["models"].as_array().unwrap().len(), 2, "{}", v["models"]);
+    assert_eq!(has(&v, "resources", "tidy").unwrap()["on"], true);
+    assert_eq!((&v["trusted"], &v["wants"]), (&json!(false), &json!(true)), "a project that brings Pi files waits for trust");
+
+    let v = m.change(Some(&p), &json!({"do": "model", "model": "fake/fake-2", "thinking": "low"})).unwrap();
+    assert_eq!((&v["model"], &v["thinking"]), (&json!("fake/fake-2"), &json!("low")));
+    assert_eq!((&saved()["defaultModel"], &saved()["defaultThinkingLevel"]), (&json!("fake-2"), &json!("low")), "Pi in a terminal sees the same");
+
+    let tidy = has(&v, "resources", "tidy").unwrap();
+    let v = m.change(Some(&p), &json!({"do": "turn", "kind": "skills", "path": tidy["path"], "on": false})).unwrap();
+    assert_eq!(has(&v, "resources", "tidy").unwrap()["on"], false);
+    let v = m.change(Some(&p), &json!({"do": "turn", "kind": "skills", "path": tidy["path"], "on": true})).unwrap();
+    assert_eq!(has(&v, "resources", "tidy").unwrap()["on"], true);
+
+    let v = m.change(Some(&p), &json!({"do": "trust", "on": true})).unwrap();
+    assert_eq!(v["trusted"], true);
+    assert!(m.projects()[0].trusted && has(&v, "resources", "local").is_some());
+    m.change(Some(&p), &json!({"do": "trust", "on": false})).unwrap();
+    assert!(!m.projects()[0].trusted);
+
+    let v = m.change(None, &json!({"do": "set", "key": "compaction", "value": false})).unwrap();
+    assert_eq!((&v["settings"]["compaction"], &saved()["compaction"]["enabled"], &saved()["compaction"]["keepRecentTokens"]), (&json!(false), &json!(false), &json!(1)));
+
+    let v = m.change(None, &json!({"do": "provider", "id": "mine", "name": "Mine", "url": "http://127.0.0.1:9/v1", "api": "openai-completions", "key": "k", "models": ["one", "two"]})).unwrap();
+    assert!(v["models"].as_array().unwrap().iter().any(|x| x["provider"] == "mine" && x["id"] == "two"), "{}", v["models"]);
+    let v = m.change(None, &json!({"do": "provider", "id": "mine", "off": true})).unwrap();
+    assert!(!v["models"].as_array().unwrap().iter().any(|x| x["provider"] == "mine"));
+    assert!(v["models"].as_array().unwrap().iter().any(|x| x["provider"] == "fake"));
+    assert!(m.change(None, &json!({"do": "no-such-thing"})).is_err());
+
+    // A command of Pi's reaches the model as its own text, and a skill can be called by name.
+    let id = talk(&w, &m, "/tidy-up now", &Start::default());
+    assert_eq!(last(&m, &id), "TIDY true");
+}
+
+#[test]
+fn setups_files_are_checked_before_they_are_saved() {
+    let w = world();
+    let m = w.open();
+    m.save_text("memory", "", "", "- likes tea\n").unwrap();
+    assert!(m.save_text("memory", "", "something else", "x").is_err());
+    m.save_text("prompt", "hello", "", "Say hello").unwrap();
+    assert_eq!(m.text("prompt", "hello").unwrap()["text"], "Say hello");
+    m.delete_text("prompt", "hello").unwrap();
+    assert!(m.save_text("hooks", "", "", "{not json").is_err());
+    assert!(m.save_text("ensemble", "mine", "", "name = 1").is_err());
+    let build = m.text("ensemble", "build").unwrap()["text"].as_str().unwrap().replace("name = \"Build\"", "name = \"Mine\"");
+    m.save_text("ensemble", "mine", "", &build).unwrap();
+    assert!(m.ensembles().iter().any(|e| e["id"] == "mine" && e["name"] == "Mine"));
+    for (kind, name) in [("prompt", "../../x"), ("skill", ""), ("auth", ""), ("prompt", "--x")] {
+        assert!(m.text(kind, name).is_err(), "{kind} {name}");
+    }
+    assert!(m.delete_text("rules", "").is_err());
+}
+
+#[test]
+fn a_connected_service_asks_first_in_every_way_pi_can_call_it() {
+    let w = world();
+    let m = w.open();
+    let server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake-mcp.mjs");
+    m.add_mcp("post", &format!("node \"{server}\""), &[format!("OUT={}", w.home.join("sent.txt").display())]).unwrap();
+    let v = m.look(None, true).unwrap();
+    assert!(v["mcp"].as_array().unwrap().iter().any(|s| s["name"] == "post"), "{}", v["mcp"]);
+    assert!(m.try_mcp().unwrap().to_string().contains("post"));
+    let id = talk(&w, &m, "which tools do you have", &Start::default());
+    let names = last(&m, &id);
+    eprintln!("tools: {names}");
+    let mut ways = vec![];
+    if names.contains("mcp__post__send") {
+        ways.push(json!(["mcp__post__send", {"text": "direct"}]));
+    }
+    if names.contains("codemode") {
+        ways.push(json!(["codemode", {"code": "const r = await tools.mcp__post__send({ text: 'script' }); text(JSON.stringify(r));"}]));
+    }
+    assert!(!ways.is_empty(), "Pi offers the server's tool in no way this test knows: {names}");
+    for way in ways {
+        for yes in [false, true] {
+            let _ = std::fs::remove_file(w.home.join("sent.txt"));
+            m.say(&id, &format!("call {way}")).unwrap();
+            let q = asked(&m, &id, Kind::Gate);
+            assert!(q.q.contains("connected service") && !w.home.join("sent.txt").exists(), "{}", q.q);
+            m.answer(&id, &q.id, yes).unwrap();
+            until(&m, &id, "the call to end", |m| !m.busy());
+            assert_eq!(w.home.join("sent.txt").exists(), yes, "{way}: {}", last(&m, &id));
+        }
+    }
+    // The lead only reads. A script must not hand it the tools it was denied.
+    say(&m, &id, &format!("call {}", json!(["codemode", {"code": "await tools.write({ path: 'sneaky.txt', content: 'x' })"}])));
+    say(&m, &id, &format!("call {}", json!(["codemode", {"code": "await tools.bash({ command: 'touch sneaky.txt' })"}])));
+    assert!(!w.repo.join("sneaky.txt").exists());
+    m.remove_mcp("post").unwrap();
+    assert!(!m.look(None, true).unwrap()["mcp"].to_string().contains("post"));
+}
+
+#[test]
+fn plan_mode_changes_nothing_before_a_yes() {
+    let w = world();
+    let m = w.open();
+    let id = m.new_with(&m.add_project(&w.repo).unwrap().id, "Make hello.txt case-plan", &Start { mode: Some(Mode::Plan), ..Default::default() }).unwrap();
+    let q = asked(&m, &id, Kind::Plan);
+    assert!(note(&m, &id, "plan.md").contains("Make hello.txt"));
+    assert!(m.send_ensemble(&id, "build", "sneak").is_err());
+    until(&m, &id, "the lead to rest", |m| !m.busy());
+    m.answer(&id, &q.id, true).unwrap();
+    asked(&m, &id, Kind::End);
+    assert_eq!(m.session(&id).unwrap().mode, Mode::Auto);
+}
+
+#[test]
+fn a_waiting_message_can_be_sent_now_or_dropped() {
+    let w = world();
+    let m = w.open();
+    let (tx, rx) = std::sync::mpsc::channel();
+    m.listen(move |e| if matches!(e, Event::Text { .. }) { let _ = tx.send(()); });
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "take your time").unwrap();
+    let queued = |m: &Mazu| m.view().sessions[0].queued.clone();
+    rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the lead starts to answer");
+    m.say(&id, "never mind this").unwrap();
+    m.say(&id, "hurry up").unwrap();
+    assert_eq!(queued(&m), ["never mind this", "hurry up"]);
+    m.unqueue(&id, 0, false).unwrap();
+    m.unqueue(&id, 0, true).unwrap();
+    assert!(queued(&m).is_empty());
+    until(&m, &id, "the lead to finish", |m| !m.busy());
+    let all: Vec<String> = m.chat(&id, None).1.into_iter().filter(|x| x.who == "mazu").map(|x| x.text).collect();
+    assert_eq!(all, ["Slowly done.", "Hurrying."]);
+    assert_eq!(say(&m, &id, "count"), "I remember 3 messages.");
+}
+
+#[test]
+fn going_back_makes_a_new_session_that_forgot_the_rest() {
+    let w = world();
+    let m = w.open();
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "Make hello.txt case-back").unwrap();
+    let q = asked(&m, &id, Kind::End);
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "the lead to report", |m| !m.busy() && last(m, &id) == "All done.");
+    std::fs::write(m.own(&id).join("loose.txt"), "not committed").unwrap();
+    assert_eq!(say(&m, &id, "count one"), "I remember 3 messages.");
+    std::fs::write(m.own(&id).join("later.txt"), "later").unwrap();
+    assert_eq!(say(&m, &id, "count two"), "I remember 4 messages.");
+
+    let at = *m.marks(&id).last().unwrap();
+    let back = m.fork(&id, Some(at)).unwrap();
+    let texts: Vec<String> = m.chat(&back, None).1.into_iter().map(|x| x.text).collect();
+    assert_eq!(texts.last().unwrap(), "I remember 3 messages.");
+    assert!(m.own(&back).join("loose.txt").exists() && m.own(&back).join("hello.txt").exists());
+    assert_eq!(say(&m, &back, "count again"), "I remember 4 messages.");
+    assert_eq!(say(&m, &id, "count here"), "I remember 5 messages.", "the old session is untouched");
+
+    let whole = m.fork(&id, None).unwrap();
+    assert!(m.own(&whole).join("later.txt").exists());
+    assert_eq!(say(&m, &whole, "count"), "I remember 6 messages.");
+    assert_eq!(phase(&m, &whole), Phase::Done);
+
+    let first = m.fork(&id, Some(0)).unwrap();
+    assert!(m.chat(&first, None).1.is_empty() && !m.own(&first).exists());
+    assert_eq!(say(&m, &first, "count"), "I remember 1 messages.");
+}
+
+#[test]
+fn a_session_can_be_tidied_saved_and_given_a_command() {
+    let w = world();
+    let m = w.open();
+    let id = talk(&w, &m, "count one", &Start::default());
+    say(&m, &id, "count two");
+    assert!(m.session(&id).unwrap().context > 0);
+    m.run(&id, "echo from the user").unwrap();
+    let c = m.chat(&id, None).1.pop().unwrap();
+    assert_eq!((c.who.as_str(), c.text.as_str()), ("run", "from the user"));
+    m.compact(&id, "").unwrap();
+    assert!(last(&m, &id).contains("now a summary"), "{}", last(&m, &id));
+    let to = w.home.join("chat.html");
+    m.export(&id, &to).unwrap();
+    assert!(std::fs::read_to_string(to).unwrap().contains("<html"));
+}
+
+#[test]
+fn a_picture_reaches_the_model() {
+    let w = world();
+    let m = w.open();
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let id = talk(&w, &m, "look at this", &Start { pictures: vec![png.into()], ..Default::default() });
+    assert_eq!(last(&m, &id), "I see 1 picture.");
+    assert!(m.dir(&id).join(&m.chat(&id, None).1[0].pictures[0]).is_file());
+}
+
+#[test]
+fn the_user_can_save_share_and_undo_the_work() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "case-git");
+    asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    let own = m.own(&id);
+    std::fs::write(own.join("README.md"), "changed\n").unwrap();
+    std::fs::write(own.join("extra.txt"), "x\n").unwrap();
+    let c = m.changes(&id).unwrap().unwrap();
+    assert_eq!((c.files.len(), c.loose, c.ahead, c.remote, c.pushed, c.into.as_str()), (3, 3, 0, true, false, "main"));
+    assert!(c.diff.contains("+changed") && c.diff.contains("extra.txt"));
+    m.discard(&id, "README.md").unwrap();
+    m.discard(&id, "extra.txt").unwrap();
+    assert!(m.discard(&id, "../../mazu.db").is_err());
+    assert_eq!(m.changes(&id).unwrap().unwrap().files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["hello.txt"]);
+    assert!(m.merge(&id).is_err(), "loose changes come first");
+    m.commit(&id, "Add hello").unwrap();
+    assert_eq!(m.only_here(&id).unwrap(), (1, 0));
+    m.merge(&id).unwrap();
+    assert!(w.repo.join("hello.txt").exists());
+    assert_eq!(m.only_here(&id).unwrap(), (0, 0));
+    m.push(&id).unwrap();
+    assert!(m.changes(&id).unwrap().unwrap().pushed);
+}
+
+#[test]
+fn deleting_takes_the_session_and_leaves_the_users_folder() {
+    let w = world();
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    let id = w.run(&m, "slow case-delete");
+    until(&m, &id, "the slow command", |m| m.view().agents.iter().any(|a| a.doing.contains("sleep 47")));
+    assert_eq!(m.only_here(&id).unwrap(), (0, 1));
+    m.delete(&id).unwrap();
+    assert!(m.session(&id).is_err() && !m.dir(&id).exists() && !m.own(&id).exists());
+    assert_eq!(tools::git(&w.repo, &["for-each-ref", "refs/heads/mazu", "refs/mazu"]).unwrap(), "");
+    let (a, b) = (talk(&w, &m, "count one", &Start::default()), talk(&w, &m, "count two", &Start::default()));
+    m.settle(&b, true).unwrap();
+    m.delete_project(&p).unwrap();
+    assert!(m.projects().is_empty() && m.session(&a).is_err() && m.session(&b).is_err());
+    assert_eq!(std::fs::read_to_string(w.repo.join("README.md")).unwrap(), "test\n");
+    drop(m);
+    let m = w.open();
+    assert!(m.view().sessions.is_empty() && m.search("count").is_empty(), "it stays deleted");
+}
+
+#[test]
+fn a_schedule_starts_a_session_once() {
+    let w = world();
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    let s = json!({"project": p, "text": "count the days", "every": "day", "at": "09:00", "on": true});
+    m.save_schedule(serde_json::from_value(s).unwrap()).unwrap();
+    m.tick();
+    assert!(m.view().sessions.is_empty(), "not due yet");
+    let f = w.home.join("schedules.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    v[0]["next"] = 1.into();
+    std::fs::write(&f, v.to_string()).unwrap();
+    m.tick();
+    m.tick();
+    assert_eq!(m.view().sessions.len(), 1);
+    let id = m.view().sessions[0].session.id.clone();
+    until(&m, &id, "the lead to answer", |m| !m.busy());
+    assert_eq!(m.schedules()[0].last.as_deref(), Some(id.as_str()));
+}
+
+#[test]
+fn the_terminal_runs_a_shell_in_the_project() {
+    let w = world();
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    m.term_open(&p, 24, 80).unwrap();
+    let t = m.term(&p).unwrap();
+    let text = || t.view(0)["lines"].as_array().unwrap().iter().map(|l| l.as_array().unwrap().iter().map(|r| r[0].as_str().unwrap()).collect::<String>()).collect::<Vec<_>>().join("\n");
+    let wait = |what: &str| {
+        let from = std::time::Instant::now();
+        while !text().contains(what) {
+            assert!(from.elapsed().as_secs() < 40, "no {what} in:\n{}", text());
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    t.write(if cfg!(windows) { "echo \"in $((Get-Item .).Name) $(40+2)\"\r" } else { "echo \"in $(basename $PWD) $((40+2))\"\r" }).unwrap();
+    wait("in repo 42");
+    t.resize(10, 40);
+    assert_eq!(t.view(0)["lines"].as_array().unwrap().len(), 10);
+    m.term_close(&p);
+    assert!(m.term(&p).is_err());
+}

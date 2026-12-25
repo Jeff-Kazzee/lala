@@ -1,10 +1,11 @@
-// Loaded into every Pi process Mazu starts. It adds the few tools a role needs and holds risky actions
-// until the user answers. Every question goes to Mazu's Rust core through Pi's dialog protocol.
-import { existsSync, realpathSync } from "node:fs";
+// Loaded into every Pi agent Mazu starts. It adds the few tools a role needs, tells Mazu what this Pi is signed
+// in to, runs the user's hooks, and holds risky actions until the user answers. Everything goes to Mazu's Rust core through Pi's dialogs.
+import { exec } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { Type } from "typebox";
 
-const role = process.env.MAZU_ROLE ?? "";
+const role = process.env.MAZU_ROLE ?? "", mode = process.env.MAZU_MODE ?? "auto";
 const asksFirst: [RegExp, string][] = [
   [/\bgit(\s+-{1,2}\S+(\s+[^-\s]\S*)?)*\s+push\b/i, "sends code to a remote"],
   [/\b(npm|pnpm|yarn|bun|cargo|gem|twine|poetry|uv)\b[^|;&\n]*\bpublish\b/i, "publishes a package"],
@@ -18,8 +19,12 @@ const asksFirst: [RegExp, string][] = [
   [/\bgit\s+(reset\s+--hard|clean\b|checkout\s+--|restore\b|branch\s+-D)/i, "throws away work"],
   [/\b(sudo|doas|runas)\b/i, "uses admin rights"],
   [/\b(ssh|scp|rsync|sftp)\b/i, "reaches another computer"],
+  [/(^|[;&|(]\s*)(pi|claude|codex|grok|opencode|gemini|aider)\s+(?!(-v|--version|-h|--help)\b)/i, "starts another agent, which Mazu can't watch"],
   [/\bcurl\b[^|;\n]*(\s-X\s*(POST|PUT|PATCH|DELETE)|\s(-d|--data\S*|-F|--form|-T|--upload-file)\b)/i, "sends data out"],
 ];
+
+// In "ask" mode only commands that plainly read go ahead: one known program, nothing chained or redirected.
+const reads = /^\s*(ls|dir|pwd|cat|type|head|tail|wc|rg|grep|which|where|echo|git\s+(status|diff|log|show|blame|ls-files|rev-parse)|gh\s+(issue|pr|run|release)\s+(list|view|status|diff|checks))\b[^|;&<>`$\n]*$/i;
 
 const real = (p: string): string => (existsSync(p) ? realpathSync(p) : resolve(real(dirname(p)), relative(dirname(p), p)));
 const outside = (cwd: string, p: string) => {
@@ -37,10 +42,19 @@ export default function (pi: any) {
       },
     });
 
-  if (role === "lead") {
+  if (role === "lead" && mode === "plan") {
+    tool("propose_plan", "Show the user your plan and ask for a yes. Nobody changes anything before that.", Type.Object({
+      plan: Type.String({ description: "The whole plan in Markdown: the goal, the steps, what will change, and how it will be checked" }),
+    }), true);
+  } else if (role === "lead") {
     tool("start_ensemble", "Send an ensemble to do work. It runs on its own and you are told when it is finished.", Type.Object({
       ensemble: Type.String({ description: "The ensemble's id, for example build or research" }),
       task: Type.String({ description: "Everything the ensemble needs: the goal, what done looks like, limits, and files to read. It can't see this chat." }),
+    }));
+  }
+  if (role === "lead") {
+    tool("remember", "Keep one fact for every future session: a preference, a decision or a lesson that will still be true. Never a secret, and nothing the project's files already say.", Type.Object({
+      fact: Type.String({ description: "One plain sentence" }),
     }));
     tool("ask_user", "Ask the user to decide between two things. The answer arrives later as a message.", Type.Object({
       question: Type.String({ description: "One short question" }),
@@ -71,7 +85,34 @@ export default function (pi: any) {
     }), true);
   }
 
+  pi.on("session_start", (_e: any, ctx: any) => {
+    const wanted = (process.env.MAZU_TOOLS ?? "").split(",").filter(Boolean), known = new Set(pi.getAllTools().map((t: any) => t.name));
+    pi.setActiveTools([...new Set([...pi.getActiveTools(), ...wanted])].filter((n) => known.has(n)));
+    const reg = ctx.modelRegistry, plans = new Set<string>();
+    for (const m of reg.getAvailable()) if (reg.isUsingOAuth?.(m) && reg.getProvider?.(m.provider)?.auth?.oauth?.isSubscription !== false) plans.add(m.provider);
+    ctx.ui.setStatus("mazu:facts", JSON.stringify({ plans: [...plans] }));
+  });
+
+  // The ChatGPT plan says how much of it is used with every answer.
+  pi.on("provider_stream_event", (e: any, ctx: any) => {
+    if (e.data?.type === "codex.rate_limits") ctx.ui.setStatus("mazu:limits", JSON.stringify(e.data));
+  });
+
+  // The user's own commands, from hooks.json. One before a tool can stop it by failing.
+  let hooks: any[] = [];
+  try { hooks = JSON.parse(readFileSync(process.env.MAZU_HOOKS ?? "", "utf8")).filter((h: any) => !h.off); } catch { /* none written */ }
+  const run = (on: string, cwd: string, tool = "", input: unknown = {}) => Promise.all(hooks.filter((h) => h.on === on && (!h.match || new RegExp(`^(?:${h.match})$`).test(tool))).map((h) =>
+    new Promise<string>((done) => exec(h.run, { cwd, timeout: 60_000, windowsHide: true, env: { ...process.env, MAZU_EVENT: on, MAZU_TOOL: tool, MAZU_INPUT: JSON.stringify(input).slice(0, 30_000) } }, (err, _out, bad) => done(err ? `${h.run} said no. ${bad.trim().slice(0, 600)}` : "")))));
+  if (hooks.length && role) {
+    pi.on("agent_start", (_e: any, ctx: any) => void run("start", ctx.cwd));
+    pi.on("agent_end", (_e: any, ctx: any) => run("end", ctx.cwd).then(() => undefined));
+    pi.on("tool_result", (e: any, ctx: any) => run("after", ctx.cwd, e.toolName, e.input).then(() => undefined));
+  }
+
   pi.on("tool_call", async (e: any, ctx: any) => {
+    const no = (await run("before", ctx.cwd, e.toolName, e.input)).find(Boolean);
+    if (no) return { block: true, reason: no };
+    if (mode === "full") return;
     const ask = async (why: string, what: string) => {
       const ok = await ctx.ui.confirm("mazu:gate", JSON.stringify({ why, what }));
       if (!ok) return { block: true, reason: "The user said no. Don't try another way around it. Carry on without it, or say what is blocked." };
@@ -80,10 +121,18 @@ export default function (pi: any) {
       const command = String(e.input.command ?? "");
       const hit = asksFirst.find(([r]) => r.test(command));
       if (hit) return ask(hit[1], command);
+      if (mode === "ask" && !reads.test(command)) return ask("runs a command", command);
     }
+    // Another service's tool. Reading is free when the service says a tool only reads.
+    const far = e.toolName.startsWith("mcp__") ? e.toolName.slice(5).replace("__", ": ") : e.toolName === "mcp" && e.input.tool ? String(e.input.tool) : "";
+    if (far && !pi.getAllTools().find((t: any) => t.name === e.toolName)?.annotations?.readOnlyHint) {
+      return ask("uses a connected service", `${far}\n${JSON.stringify(e.toolName === "mcp" ? (e.input.args ?? {}) : e.input, null, 1)}`);
+    }
+    if (/^(sub_?agents?|tasks?|agents?|delegate|spawn)(_|$)/i.test(e.toolName)) return ask("starts another agent, which Mazu can't watch", `${e.toolName}\n${JSON.stringify(e.input, null, 1)}`);
     if (e.toolName === "write" || e.toolName === "edit") {
       const p = String(e.input.path ?? "");
       if (outside(ctx.cwd ?? process.cwd(), p)) return ask("changes a file outside this project", p);
+      if (mode === "ask") return ask("changes a file", p);
     }
   });
 }

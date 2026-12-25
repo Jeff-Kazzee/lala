@@ -1,13 +1,27 @@
 // A pretend model, so the tests run real Pi processes for free. It plays each role from the words in the task.
 import http from "node:http";
 const seen = {};
-const plan = (m, tools) => {
+const plan = (m, tools, ask) => {
   const has = (n) => tools.includes(n);
   const text = (x) => (typeof x.content === "string" ? x.content : (x.content ?? []).map((p) => p.text ?? "").join(""));
   const all = m.filter((x) => x.role === "user").map(text).join("\n");
   const last = m.findLastIndex((x) => x.role === "user");
   const step = m.slice(last + 1).filter((x) => x.role === "tool").length;
   const key = all.match(/case-[\w-]+/)?.[0] ?? "case";
+  const said = text(m[last] ?? {});
+  if (!tools.length) return "A summary of what was said.";
+  if (has("write_note")) {
+    if (said.startsWith("count")) return `I remember ${m.filter((x) => x.role === "user").length} messages.`;
+    if (said.startsWith("which model")) return `I am ${ask.model}, thinking ${ask.reasoning_effort ?? "off"}.`;
+    if (said.startsWith("which tools")) return tools.join(" ");
+    if (said.startsWith("take your time")) return "Slowly done.";
+    if (said.startsWith("hurry")) return "Hurrying.";
+    if (said.startsWith("look at this")) return `I see ${m.flatMap((x) => (Array.isArray(x.content) ? x.content : [])).filter((p) => p.type === "image_url").length} picture.`;
+    if (said.startsWith("tidy")) return "TIDY " + said.includes("Put things away");
+    if (said.startsWith("call ") && step === 0) return JSON.parse(said.slice(5).split("\n\n(Mazu's note")[0]);
+    if (said.startsWith("call ")) return "Tool said: " + text(m.at(-1)).slice(0, 300);
+  }
+  if (has("propose_plan")) return step ? "Read it, please." : ["propose_plan", { plan: "# Plan\n\n1. Make hello.txt" }];
   if (has("start_ensemble")) {
     if (text(m[last]).includes(" finished in ")) return "All done.";
     if (text(m[last]).includes("The user chose:")) return "Noted: " + text(m[last]).match(/chose: (.*)/)[1];
@@ -35,15 +49,20 @@ const s = http.createServer((q, r) => {
   let b = "";
   q.on("data", (d) => (b += d));
   q.on("end", () => {
-    const { messages, tools = [] } = JSON.parse(b);
+    const body = JSON.parse(b), { messages, tools = [] } = body;
     const names = tools.map((t) => t.function.name);
-    const a = plan(messages, names);
+    const a = plan(messages, names, body);
     r.writeHead(200, { "content-type": "text/event-stream" });
     const send = (delta, fin = null, usage) => r.write("data: " + JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 1, model: "fake-1", choices: [{ index: 0, delta, finish_reason: fin }], ...(usage ? { usage } : {}) }) + "\n\n");
     const usage = { prompt_tokens: 900, completion_tokens: 100, total_tokens: 1000 };
-    if (typeof a === "string") { send({ role: "assistant", content: a }); send({}, "stop", usage); }
-    else { send({ role: "assistant", tool_calls: [{ index: 0, id: "c" + Math.random().toString(36).slice(2), type: "function", function: { name: a[0], arguments: JSON.stringify(a[1]) } }] }); send({}, "tool_calls", usage); }
-    r.end("data: [DONE]\n\n");
+    const end = (why) => { send({}, why, usage); r.end("data: [DONE]\n\n"); };
+    if (typeof a !== "string") {
+      send({ role: "assistant", tool_calls: [{ index: 0, id: "c" + Math.random().toString(36).slice(2), type: "function", function: { name: a[0], arguments: JSON.stringify(a[1]) } }] });
+      return end("tool_calls");
+    }
+    // The first word comes at once. A slow answer keeps the rest back.
+    send({ role: "assistant", content: a.slice(0, 4) });
+    setTimeout(() => { send({ content: a.slice(4) }); end("stop"); }, a.startsWith("Slowly") ? 2500 : 0);
   });
 });
 s.listen(0, "127.0.0.1", () => console.log(s.address().port));
