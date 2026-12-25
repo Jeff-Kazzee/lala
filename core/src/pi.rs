@@ -31,6 +31,8 @@ pub struct Spec<'a> {
     pub mode: &'a str,
     /// Commands of the user's own that run around an agent's work.
     pub hooks: PathBuf,
+    /// Where agents may keep a draft without asking.
+    pub drafts: PathBuf,
     /// The model that judges calls in "auto", as "provider/id".
     pub judge: Option<String>,
     pub model: Option<String>,
@@ -231,7 +233,7 @@ fn start(spec: &Spec) -> Result<Live, String> {
     }
     let kept: Vec<&str> = BUILT_IN.into_iter().filter(|t| !spec.tools.iter().any(|w| w == t)).collect();
     c.args(["--exclude-tools", &kept.join(",")]).env("MAZU_TOOLS", spec.tools.join(","));
-    c.arg("-e").arg(&spec.extension).env("MAZU_MODE", spec.mode).env("MAZU_HOOKS", &spec.hooks).env("MAZU_JUDGE", spec.judge.as_deref().unwrap_or_default());
+    c.arg("-e").arg(&spec.extension).env("MAZU_MODE", spec.mode).env("MAZU_HOOKS", &spec.hooks).env("MAZU_DRAFTS", &spec.drafts).env("MAZU_JUDGE", spec.judge.as_deref().unwrap_or_default());
     if let Some(m) = &spec.model {
         c.args(["--model", m]);
     }

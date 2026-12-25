@@ -119,6 +119,19 @@ for (const c of [`cat ${home}/sessions/s1/goal.md | head`, `node ${home}/work/s1
   await held("bash", { command: c });
   assert.equal(last.why, "runs a command", c);
 }
+// A draft beside the project is free, except where the user wants to be asked. A round's report and other notes are not.
+const kept = join(home, "sessions/s1/evidence");
+process.env.MAZU_DRAFTS = kept;
+says = '{"safe": false, "why": "No."}';
+await start("auto", join(home, "hooks2.json"));
+for (const [f, x] of [["post.md", false], ["data.json", false], ["in/deep.md", false], ["round-1.md", true], ["build-2-round-3.md", true], ["../goal.md", true], ["../session.json", true]])
+  assert.deepEqual([await held("write", { path: join(kept, f) }), judged.length], [x, x && !f.endsWith(".json") ? 1 : 0], `draft ${f}`);
+await held("bash", { command: "node y.js" });
+assert.equal(JSON.parse(judged[0].text).drafts, kept);
+await start("ask", join(home, "hooks2.json"));
+assert.deepEqual([await held("write", { path: join(kept, "post.md") }), last.rule], [true, { kind: "folder", text: kept }]);
+delete process.env.MAZU_DRAFTS;
+await start("ask");
 // Pi runs what a trusted project keeps in .pi, so an agent can't put something there by itself.
 for (const [n, i] of [["write", { path: ".pi/extensions/x.ts" }], run("cp x.ts .pi/extensions/"), run("mkdir -p in && cd in && cp ../x ../.pi/settings.json")])
   assert.deepEqual([await held(n, i, ["*", "."], () => true), last?.rule, last?.why.includes("own settings")], [true, null, true], JSON.stringify(i));

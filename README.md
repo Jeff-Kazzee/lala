@@ -65,7 +65,7 @@ It is a model, so it can be wrong, and a script an agent wrote can hide what it 
 
 ## What counts as risky
 
-Pushing, publishing, changing things on GitHub, touching live services, deleting, admin rights, reaching other computers, sending data out, opening sign-ins or keys, starting other agents, using any MCP tool its server does not mark as read-only, and changing files outside the project.
+Pushing, publishing, changing things on GitHub, touching live services, deleting, admin rights, reaching other computers, sending data out, opening sign-ins or keys, starting other agents, using any MCP tool its server does not mark as read-only, and changing files outside the project. Agents may keep drafts in the session's own `evidence` folder, but not touch the reports there.
 
 In Plan these wait for your yes. In Auto they go to the judge, and so does any command Mazu doesn't know. Changing Mazu's or Pi's own settings always asks you, except in YOLO. That goes for the `.pi` folder of a project you trust too, because Pi runs what is in it.
 

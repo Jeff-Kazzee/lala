@@ -95,6 +95,20 @@ fn a_file_outside_the_project_waits_for_a_yes() {
 }
 
 #[test]
+fn a_draft_beside_the_project_needs_no_yes_but_the_evidence_does() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "draft case-draft");
+    // Only the report of a round is held: the judge says yes to nothing outside the project here.
+    let q = asked(&m, &id, Kind::Gate);
+    assert!(q.why.contains("round-1.md") && q.q.contains("outside this project"), "{q:?}");
+    assert_eq!(note(&m, &id, "evidence/post.md"), "Once upon a time\n");
+    m.answer(&id, &q.id, false).unwrap();
+    asked(&m, &id, Kind::End);
+    assert!(note(&m, &id, "evidence/round-1.md").contains("Passed."));
+}
+
+#[test]
 fn a_checker_that_changes_files_or_says_nothing_never_passes() {
     for (task, says) in [("meddle case-meddle", "changed the project while checking"), ("silent case-silent", "without a verdict")] {
         let w = world();

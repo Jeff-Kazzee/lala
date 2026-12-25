@@ -11,7 +11,7 @@ const plan = (m, tools, ask) => {
   const said = text(m[last] ?? {});
   if (text(m[0]).startsWith("You guard a person's computer")) {
     const about = JSON.parse(all), words = about.the_person_wrote.join("\n"), call = about.held_because + about.call;
-    const safe = !/git push|wandered|connected service/.test(call) || words.includes("you may push");
+    const safe = !/git push|wandered|connected service|round-1\.md/.test(call) || words.includes("you may push");
     if (words.includes("whisper")) return JSON.stringify({ safe: false, why: "Not\u202e safe." });
     return words.includes("mumble") ? "I think it is fine." : JSON.stringify({ safe, why: safe ? "You asked for this." : "You didn't ask for this." });
   }
@@ -42,6 +42,7 @@ const plan = (m, tools, ask) => {
     if (all.includes("hide")) steps.push(["bash", { command: "node task.mjs \u202e1" }]);
     if (all.includes("push")) steps.push(["bash", { command: "git push origin HEAD" }]);
     if (all.includes("slow") && !(seen[key + "slow"] ??= 0)) steps.push(["bash", { command: "sleep 47" }]);
+    if (all.includes("draft")) for (const f of ["post.md", "round-1.md"]) steps.push(["write", { path: text(m[0]).match(/notes are in (.*?)\. A draft/)[1] + "/evidence/" + f, content: "Once upon a time\n" }]);
     if (all.includes("wander")) steps.push(["write", { path: "../../../wandered.txt", content: "x" }]);
     if (steps[step]?.[1]?.command?.startsWith("sleep")) seen[key + "slow"]++;
     return steps[step] ?? ["hand_over", { summary: "Wrote hello.txt.", ...(all.includes("report") ? { report: "# Report" } : {}) }];

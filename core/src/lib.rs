@@ -841,6 +841,7 @@ impl Mazu {
             trusted: self.project(&s.project)?.trusted,
             mode: s.mode.word(),
             hooks: self.home.join("hooks.json"),
+            drafts: self.dir(&s.id).join("evidence"),
             judge: self.settings().judge,
             model: one(|c| &c.model),
             thinking: one(|c| &c.thinking),
@@ -1114,7 +1115,7 @@ impl Mazu {
             let other = if working { &e.checker } else { &e.worker };
             format!("The user calls you {} and calls {} {}. These are only names.\n", m.name, other.role, other.name)
         };
-        let system = format!("{}\n{called}Work in {}. It is this session's copy of the project, so use it even if something names another folder. The session's notes are in {}.\n{RECORD}\n", m.prompt, files::plain(place), files::plain(&self.dir(&s.id)));
+        let system = format!("{}\n{called}Work in {}. It is this session's copy of the project, so use it even if something names another folder. The session's notes are in {}. A draft that doesn't belong in the project goes in the evidence folder there.\n{RECORD}\n", m.prompt, files::plain(place), files::plain(&self.dir(&s.id)));
         let (mut seconds, mut tokens) = (r.seconds, r.tokens);
         for nudge in [false, true] {
             let spec = Spec {
