@@ -6,12 +6,22 @@ Mazu runs on [Pi](https://pi.dev), unchanged. It works on Windows, macOS and Lin
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/accept-night.webp">
-  <img src="docs/accept-day.webp" alt="Mazu's window under a painting of mountains and sea. On the left the inbox, in the middle the chat with a question to accept the work, on the right the evidence of the check.">
+  <img src="docs/accept-day.webp" alt="Mazu's window under a painting of mountains and a lake. Two women in boats and one in a pavilion hold the same red silk. On the left the inbox, in the middle the chat with a question to accept the work, on the right the evidence of the check.">
 </picture>
 
 *A staged example. Petrel fixed it, Tern checked it, and now it waits for a yes.*
 
 **This is an early version.** It has no sandbox, the installers aren't signed, it is tested most on Linux, and things will still change. Use it on a project that is in git.
+
+## First, there was a wedding
+
+![Seventeen women in red on a bridge over a lake, bowing. One length of red silk runs through their hands. The moon says double happiness. Caption: So first, there was a wedding.](docs/wedding.webp)
+
+In December 2026 OpenAI asked seventeen agents to speed up some chip software. One of them proposed to another, the answer became “I'll marry you all”, and they held a wedding on a lake before they went back to work. [OpenAI wrote down what happened](https://openai.com/index/surprising-agent-behavior-in-eim1/).
+
+Mazu is a window over teams of agents, so it opens with that wedding: the whole story the first time, then only the end. Any key skips it, and Setup, Look and keys turns it off. After that, every agent at work is a woman in her own boat, and the same red silk ties them all to the lead.
+
+Our own code paints every picture. None of them come from OpenAI, and Mazu has nothing to do with OpenAI.
 
 ## Get it
 
@@ -106,10 +116,10 @@ cargo install --path cli           # the same thing in a terminal: mazu
 bash dev/checks.sh                 # every check but the window's
 ```
 
-`core` is the engine, `app` the window, `cli` the terminal version, `ui` the page, `art` the painting. Installers for all three systems come from the *builds* workflow on GitHub.
+`core` is the engine, `app` the window, `cli` the terminal version, `ui` the page, `ui/wedding` the opening, `art` the painting. Installers for all three systems come from the *builds* workflow on GitHub.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change, and [SECURITY.md](SECURITY.md) how to report a security problem in private.
 
 ## Licence
 
-[MIT](LICENSE). The type is Alegreya and Alegreya Sans, under the SIL Open Font License. `app/THIRD-PARTY.txt` lists everything else that ships with Mazu.
+[MIT](LICENSE). The type is Alegreya and Alegreya Sans, under the SIL Open Font License. The brush strokes of the Chinese characters come from Make Me a Hanzi, under the Arphic Public License. `app/THIRD-PARTY.txt` lists everything else that ships with Mazu.
