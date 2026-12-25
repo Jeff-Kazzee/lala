@@ -7,7 +7,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -s ../
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf file xdg-utils \
     webkit2gtk-driver xvfb xauth dbus-x11 imagemagick xdotool \
-    gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nsis \
+    gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 \
   && rm -rf /var/lib/apt/lists/*
 RUN rustup component add clippy rustfmt && rustup target add x86_64-pc-windows-gnu
 RUN cargo install tauri-cli --version "^2" --locked && cargo install tauri-driver --locked && rm -rf /usr/local/cargo/registry

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build the apps this Linux container can make: Linux packages and a Windows installer. Macs need a Mac.
+# Build what this Linux container can: Linux packages, and a Windows app without an installer.
+# GitHub Actions (builds.yml) makes the real installers for Windows, macOS and Linux.
 cd "$(dirname "$0")/.." && exec dev/run sh -ec '
   export APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1
   cargo tauri build --bundles deb,rpm,appimage
@@ -12,6 +13,7 @@ cd "$(dirname "$0")/.." && exec dev/run sh -ec '
   mkdir -p $win/build/build/webview2-com-sys-link
   ln -sfn "$(dirname "$(dirname "$dll")")" $win/build/build/webview2-com-sys-link/out
   cp "$dll" $win/
-  cargo tauri build --target x86_64-pc-windows-gnu --bundles nsis
-  find target -path "*release/bundle/*" -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.exe" \) -exec ls -la {} +
+  cargo tauri build --target x86_64-pc-windows-gnu --no-bundle
+  find target -path "*release/bundle/*" -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" \) -exec ls -la {} +
+  ls -la $win/mazu-app.exe $win/WebView2Loader.dll
 '
