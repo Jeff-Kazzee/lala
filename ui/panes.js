@@ -29,6 +29,7 @@ export function lay() {
   root.style.setProperty("--paint", at.paint ? between(96, at.paint, innerHeight * 0.4) + "px" : "");
   root.style.setProperty("--list", at.list ? at.list + "px" : "");
   if (innerWidth < 640) return void (box.style.gridTemplateColumns = "");
+  if (!box.clientWidth) return; // Setup is open. Closing it calls this again.
   const s = sizes(), big = main(s.l), row = [];
   let n = 0;
   for (const p of order()) {
@@ -67,13 +68,13 @@ function move(to) {
   if (to.join() === usual.join()) delete at.order;
   keep();
   slide(lay);
-  dispatchEvent(new Event("panes"));
 }
 /// Change the layout and let every pane glide from where it was.
 function slide(change) {
   const from = Object.values(pane).map((e) => [e, e.getBoundingClientRect().left]);
   for (const [e] of from) e.style.translate = "";
   change();
+  dispatchEvent(new Event("panes"));
   if (still.matches) return;
   for (const [e, x] of from) {
     const d = x - e.getBoundingClientRect().left;

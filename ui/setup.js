@@ -3,7 +3,7 @@
 import { E } from "./text.js";
 import { $, ago, ask, busy, call, clock, day, did, invoke, list, put, refill, sw, toast } from "./kit.js";
 import { V, act, addProject, inProject, light, look, pick, refreshNow } from "./app.js";
-import { back, changed } from "./panes.js";
+import { back, changed, lay } from "./panes.js";
 import { at as here, changePi, models, modes, nameOf, pi, readPi } from "./compose.js";
 
 const page = $("#setup"), nav = $("#setup-nav"), main = $("#setup-main");
@@ -28,6 +28,7 @@ export function openSetup(section = on) {
 export function closeSetup() {
   page.hidden = true;
   $(".panes").hidden = false;
+  lay();
   delete document.body.dataset.setup;
   $("#m").focus();
 }
