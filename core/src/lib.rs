@@ -934,6 +934,7 @@ impl Lala {
                 let how = match r.phase {
                     Phase::Work | Phase::Check => "working",
                     Phase::Decide => "waiting for the user to accept its work",
+                    Phase::Done if ensemble::load(&self.home.join("ensembles"), &r.ensemble).is_ok_and(|e| !e.ask_at_end) => "finished, and its check passed",
                     Phase::Done => "finished, and its work was accepted",
                     Phase::Stopped => "stopped without being accepted",
                 };
@@ -1195,7 +1196,11 @@ impl Lala {
         let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?.called(s.crew(&r.ensemble));
         let own = self.own(id);
         let mut line = format!("{} finished in {} {}.", e.name, r.round, if r.round == 1 { "round" } else { "rounds" });
-        if own.is_dir() && !tools::git(&own, &["status", "--porcelain"])?.is_empty() {
+        let loose = own.is_dir() && !tools::git(&own, &["status", "--porcelain"])?.is_empty();
+        // What lies there is not the work of one that only reads. The user may have said no to it.
+        if loose && !e.worker.tools.iter().any(|t| t == "edit" || t == "write") {
+            line += " The session's own copy has changes that are not saved.";
+        } else if loose {
             let title: String = s.title.chars().take(68).collect();
             let named = tools::git(&own, &["config", "user.email"]).is_ok();
             let mut args = if named { vec![] } else { vec!["-c", "user.name=Lala", "-c", "user.email=lala@localhost"] };

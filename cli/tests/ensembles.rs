@@ -42,6 +42,31 @@ fn a_session_goes_from_a_message_to_accepted_work() {
 }
 
 #[test]
+fn refused_work_is_not_saved_by_an_ensemble_that_only_reads() {
+    let w = world();
+    let m = w.open();
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "Make hello.txt. case-refused").unwrap();
+    let q = asked(&m, &id, Kind::End);
+    until(&m, &id, "the lead to rest", |m| !m.busy());
+    m.answer(&id, &q.id, false).unwrap();
+    assert_eq!(phase(&m, &id), Phase::Stopped);
+    let git = |a: &[&str]| tools::git(&m.own(&id), a).unwrap();
+    m.send_ensemble(&id, "research", "Look around. case-look", &[]).unwrap();
+    until(&m, &id, "the lead to hear of it", |m| !m.busy() && m.chat(&id, None).1.last().unwrap().text == "All done.");
+    assert_eq!(phase(&m, &id), Phase::Done);
+    assert_eq!((git(&["log", "--format=%s", "main..HEAD"]).as_str(), git(&["status", "--porcelain"]).as_str()), ("", "?? hello.txt"), "the user said no, so it must not be saved");
+    assert!(m.chat(&id, None).1.iter().any(|c| c.text == "Research finished in 1 round. The session's own copy has changes that are not saved."));
+    let told: String = std::fs::read_dir(m.dir(&id).join("agents")).unwrap().map(|f| f.unwrap().path()).filter(|f| f.to_string_lossy().ends_with("_lead.jsonl")).map(|f| std::fs::read_to_string(f).unwrap()).collect();
+    assert!(told.contains("changes that are not saved") && !told.contains("accepted"), "{told}");
+    // A yes later saves it as always.
+    m.send_ensemble(&id, "build", "Again. case-refused-again", &[]).unwrap();
+    let q = asked(&m, &id, Kind::End);
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    assert_eq!((phase(&m, &id), git(&["log", "--name-only", "--format=", "main..HEAD"]).as_str(), git(&["status", "--porcelain"]).as_str()), (Phase::Done, "hello.txt", ""));
+}
+
+#[test]
 fn a_loop_that_never_passes_stops_and_asks() {
     let w = world();
     let m = w.open();
