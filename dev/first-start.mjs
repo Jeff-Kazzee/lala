@@ -2,7 +2,7 @@
 // machine it may take apart: it hides Git and Node, installs Lala and Pi like a person would, and removes Lala again.
 // node dev/first-start.mjs <installer> <folder for pictures>
 import { spawn, execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync, readFileSync, existsSync, renameSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
@@ -51,13 +51,33 @@ const until = async (what, expression, seconds = 60) => {
 const press = (css) => js(`document.querySelector(${JSON.stringify(css)}).click()`);
 const say = async (text) => { await js("document.querySelector('#m').focus()"); await cdp("Input.insertText", { text }); for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined }); };
 const skip = async () => { await sleep(3); await js("dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))"); await until("the opening to end", "!document.querySelector('#wedding')"); };
-const done = (t) => console.log("ok   " + t);
+/// One step failing, such as Pi's own installer, doesn't hold up the others. Resolves to whether it passed.
+let failed = 0;
+const step = async (t, f) => {
+  try { await f(); console.log("ok   " + t); return true; } catch (e) {
+    failed++;
+    console.log(`FAIL ${t}\n${e.stack}`);
+    try { await shot("failed-" + failed); await close(); } catch { /* there is no window */ }
+    return false;
+  }
+};
+/// A link has to reach Windows, which starts the user's browser with the address.
+const opens = async (css, url) => {
+  await press(css);
+  for (let i = 0; !shell("(Get-CimInstance Win32_Process).CommandLine").includes(url); i++) { if (i > 15) throw new Error("no program was started with " + url); await sleep(1); }
+};
 
 // ---- who connects to where, per process, from Windows' own event log
 const etl = join(process.env.RUNNER_TEMP, "net.etl");
+let control;
 function record() {
+  try { execFileSync("logman", ["stop", "lala", "-ets"], { stdio: "ignore" }); } catch { /* it isn't running */ }
+  rmSync(etl, { force: true });
   writeFileSync(etl + ".txt", ["Microsoft-Windows-Kernel-Network", "Microsoft-Windows-DNS-Client", "Microsoft-Windows-Kernel-Process"].map((p) => `"${p}" ${p.endsWith("Process") ? "0x10" : "0xffffffffffffffff"} 0xff`).join("\r\n"));
   execFileSync("logman", ["create", "trace", "lala", "-pf", etl + ".txt", "-o", etl, "-ets", "-bs", "1024", "-nb", "64", "256"]);
+  // The recorder has to notice a program that does go outside, started by the one it watches, as WebView2 and Pi are.
+  // Windows only writes down connections that succeed, so one address has to be real. This runs on GitHub's own machine.
+  control = spawn(join(win, "System32/cmd.exe"), ["/c", "curl.exe -s http://caught.invalid & curl.exe -s -o NUL https://github.com"], { stdio: "ignore" });
 }
 /// Every connection and lookup of the processes `roots` started: {root: {"program > where": times}}.
 function recorded(roots) {
@@ -76,22 +96,49 @@ function recorded(roots) {
   console.log(`     ${rows.length} events, ${Object.keys(name).length} processes started`);
   return out;
 }
-const here = /> (127\.|::1 )/;
+/// Waits the idle minutes, then stops recording. Nothing but this computer may be in it. ::1 port 80 is WebView2 getting
+/// ready for http://tauri.localhost, the address Lala's page has. The app answers it, and nothing goes there.
+async function quiet() {
+  await sleep(60 * (process.env.IDLE ?? 5));
+  const all = recorded([lala.pid, control.pid]), seen = Object.keys(all[lala.pid]), caught = Object.keys(all[control.pid]).join("\n");
+  console.log(`     on purpose: ${caught.replaceAll("\n", ", ")}`);
+  for (const what of seen) console.log(`     ${what}, ${all[lala.pid][what]} times`);
+  assert.ok(/^curl\.exe > looked up caught\.invalid/m.test(caught) && /^curl\.exe > [\d.:a-f]+ port 443/m.test(caught), "the recorder misses things");
+  assert.ok(seen.some((k) => k.startsWith("msedgewebview2.exe")), "the window itself was watched");
+  assert.deepEqual(seen.filter((k) => !/> (127\.|::1 )/.test(k)), [], "something left this computer");
+  return seen;
+}
 
 // ---- the first start, on a computer that has Git and Node but not Pi
-for (const p of [join(home, ".pi"), join(home, "Lala"), join(home, "Mazu")]) assert.ok(!existsSync(p), `${p} is here already, so this computer is not a stranger's`);
-execFileSync(setup, ["/S"]);
-assert.ok(existsSync(exe), "the installer puts Lala in the user's own folder, without asking for admin rights");
-await open(process.env);
-// GitHub's machines ask for less motion, so the opening has to be asked for.
-await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
-await cdp("Page.reload");
-await sleep(3);
-await shot("1-start");
-await skip();
-await shot("2-after-the-opening");
-await close();
-done("it installs and opens");
+for (const p of [join(home, ".pi"), join(home, "Lala"), join(home, "Mazu"), join(local, "dev.jeffkazzee.lala")]) assert.ok(!existsSync(p), `${p} is here already, so this computer is not a stranger's`);
+await step("it installs, opens, and connects to nothing on its very first start", async () => {
+  execFileSync(setup, ["/S"]);
+  assert.ok(existsSync(exe), "the installer puts Lala in the user's own folder, without asking for admin rights");
+  record();
+  await open(process.env);
+  // GitHub's machines ask for less motion, so the opening has to be asked for.
+  await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] });
+  await cdp("Page.reload");
+  await until("the whole opening", "!!document.querySelector('#wedding[data-last]')");
+  await shot("1-start");
+  await until("the opening to end by itself", "!document.querySelector('#wedding')");
+  await sleep(3);
+  assert.ok(await js("!document.querySelector('#wedding')"), "it plays once");
+  await shot("2-after-the-opening");
+  await quiet();
+});
+await step("the fonts, the painting and the links work with WebView2's calls turned off", async () => {
+  await until("both fonts", "['Alegreya', 'Alegreya Sans'].every((f) => [...document.fonts].some((x) => x.family.replaceAll('\"', '') === f && x.status === 'loaded'))");
+  assert.ok(await js("document.querySelector('.paint svg').getBoundingClientRect().width > 300 && document.querySelectorAll('.paint svg path').length > 50"), "the painting shows");
+  assert.ok(await js("[...document.images].every((i) => i.complete && i.naturalWidth)"), "no picture is broken");
+  await opens(".fresh .ask [data-url]", "https://pi.dev"); // drawn and opened by the same code as a link in the chat
+  await press("#open-setup");
+  await until("Setup", "!!document.querySelector('#setup-nav button')");
+  await js("[...document.querySelectorAll('#setup-nav button')].find((b) => b.textContent.trim() === 'Look and keys').click()");
+  await until("the privacy link", "!!document.querySelector('[data-url$=\"PRIVACY.md\"]')");
+  await opens('[data-url$="PRIVACY.md"]', "/lala/blob/HEAD/PRIVACY.md");
+  await close();
+});
 
 // ---- and on one that has none of them
 const hidden = ["Git", "nodejs", "GitHub CLI"].map((d) => join(programs, d)).filter(existsSync);
@@ -103,52 +150,66 @@ const project = join(home, "Tide Clock");
 mkdirSync(project);
 writeFileSync(join(project, "README.md"), "# Tide Clock\n");
 json(join(home, "Lala/projects.json"), [{ id: "clock", name: "Tide Clock", path: project }]);
-await open(bare);
-await skip();
-await shot("3-nothing-installed");
-const card = await js("document.querySelector('.fresh .ask').innerText");
-console.log(card);
-const line = await js("document.querySelector('.fresh .ask pre').textContent");
-await say("Make hello.txt case-early");
-await sleep(5);
-await shot("4-a-message-without-pi");
-await press("#b-model");
-await shot("5-models-without-pi");
-await press("#b-model");
-await js("document.querySelector('#m').focus()");
+let line;
+await step("it says what is missing, and gives the line", async () => {
+  await open(bare);
+  await skip();
+  await shot("3-nothing-installed");
+  const card = await js("document.querySelector('.fresh .ask').innerText");
+  console.log(card);
+  line = await js("document.querySelector('.fresh .ask pre').textContent");
+  await say("Make hello.txt case-early");
+  await sleep(5);
+  await shot("4-a-message-without-pi");
+  await press("#b-model");
+  await shot("5-models-without-pi");
+  await press("#b-model");
+  await js("document.querySelector('#m').focus()");
+
+  // The terminal in the window opens and answers.
+  if (!(await js("document.querySelector('#r-term').offsetWidth"))) await press("#show");
+  await press("#r-term");
+  await until("a prompt", "document.querySelector('#term-screen').textContent.trim().length > 0");
+  await js("document.querySelector('#term-keys').focus()");
+  await cdp("Input.insertText", { text: "echo tide $(40+2)" });
+  for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined });
+  await until("the terminal to answer", "document.querySelector('#term-screen').textContent.includes('tide 42')");
+  await shot("5b-terminal");
+});
 
 // Do what the card says, while Lala stays open. It is typed into a terminal without anything installed, and Return is
 // the answer to whatever Pi's installer asks.
-const term = (cmd, more = {}) => js(`window.__TAURI__.core.invoke("term_${cmd}", ${JSON.stringify({ id: "clock", ...more })})`);
-await term("open", { rows: 50, cols: 140 });
-await sleep(5);
-// A new terminal gets its PATH from Windows, and this machine's is full of tools.
-await term("write", { text: `$env:Path = '${bare.Path}'; (Get-Command bash.exe, git.exe, node.exe -ErrorAction SilentlyContinue).Source\r` });
-await sleep(3);
-await term("write", { text: line + "\r" });
-let text = "";
-for (let i = 0; !/installed successfully[^]*\nPS [^\n]*>\s*$/.test(text); i++) {
-  if (i > 60) throw new Error("Pi's installer never finished:\n" + text);
-  await sleep(6);
-  const now = (await term("view", { back: 0 })).lines.map((l) => l.map((r) => r[0]).join("")).join("\n").trimEnd();
-  if (now === text) await term("write", { text: "\r" }); // it is waiting for an answer
-  text = now;
-}
-console.log(text);
-await js("document.querySelector('#new, .left .foot .link')?.click()");
-await press("#again");
-await sleep(10);
-await shot("6-look-again");
-assert.equal(await js("[...document.querySelectorAll('.fresh .ask h3')].map((e) => e.textContent).join()"), "A model is missing", "Lala finds Pi, and the Git it brings, without a restart");
-await press("#sign-in");
-await until("Setup", "document.querySelector('#setup-main h1')?.textContent === 'Models and accounts' && document.querySelector('#login')");
-await shot("6-setup");
-await press("#setup-done");
-await say("Make hello.txt case-signed-out");
-await sleep(12);
-await shot("7-no-model-yet");
-await close();
-done("Pi's own installer is all it takes");
+const hasPi = await step("Pi's own installer is all it takes", async () => {
+  const term = (cmd, more = {}) => js(`window.__TAURI__.core.invoke("term_${cmd}", ${JSON.stringify({ id: "clock", ...more })})`);
+  await term("open", { rows: 50, cols: 140 });
+  await sleep(5);
+  // A new terminal gets its PATH from Windows, and this machine's is full of tools.
+  await term("write", { text: `$env:Path = '${bare.Path}'; (Get-Command bash.exe, git.exe, node.exe -ErrorAction SilentlyContinue).Source\r` });
+  await sleep(3);
+  await term("write", { text: line + "\r" });
+  let text = "";
+  for (let i = 0; !/installed successfully[^]*\nPS [^\n]*>\s*$/.test(text); i++) {
+    if (i > 60) throw new Error("Pi's installer never finished:\n" + text);
+    await sleep(6);
+    const now = (await term("view", { back: 0 })).lines.map((l) => l.map((r) => r[0]).join("")).join("\n").trimEnd();
+    if (now === text) await term("write", { text: "\r" }); // it is waiting for an answer
+    text = now;
+  }
+  console.log(text);
+  await js("document.querySelector('#new, .left .foot .link')?.click()");
+  await press("#again");
+  await sleep(10);
+  await shot("6-look-again");
+  assert.equal(await js("[...document.querySelectorAll('.fresh .ask h3')].map((e) => e.textContent).join()"), "A model is missing", "Lala finds Pi, and the Git it brings, without a restart");
+  await press("#sign-in");
+  await until("Setup", "document.querySelector('#setup-main h1')?.textContent === 'Models and accounts' && document.querySelector('#login')");
+  await shot("6-setup");
+  await press("#setup-done");
+  await say("Make hello.txt case-signed-out");
+  await sleep(12);
+  await shot("7-no-model-yet");
+  await close();
+});
 
 // ---- a first session with the pretend model, five quiet minutes, and everything it connects to on the way
 const model = spawn(process.execPath, ["cli/tests/fake-model.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
@@ -156,38 +217,31 @@ const port = String(await new Promise((r) => model.stdout.once("data", r))).trim
 json(join(pi, "models.json"), { providers: { fake: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "none", api: "openai-completions", models: [{ id: "fake-1", name: "Fake One" }] } } });
 const kept = existsSync(join(pi, "settings.json")) ? JSON.parse(readFileSync(join(pi, "settings.json"), "utf8")) : {};
 json(join(pi, "settings.json"), { ...kept, defaultProvider: "fake", defaultModel: "fake-1" });
-record();
-// The recorder has to notice a program that does go outside, started by the one it watches, as WebView2 and Pi are.
-const control = spawn(join(win, "System32/cmd.exe"), ["/c", "curl.exe -s -o NUL https://github.com"], { stdio: "ignore" });
-await open(bare);
-await skip();
-await press(".left .foot .link");
-await until("the model", "document.querySelector('#b-model').textContent.includes('Fake One')");
-await say("Make hello.txt case-first");
-await until("the question at the end", "[...document.querySelectorAll('#tail .ask h3')].length > 0", 180);
-await shot("8-first-session");
-assert.ok(existsSync(join(project, "hello.txt")) || (await js("document.body.innerText")).includes("hello.txt"));
-await press("#tail .ask .go");
-await until("the lead to report", "document.querySelector('#old').innerText.includes('All done.')", 90);
-await shot("9-accepted");
-await sleep(60 * (process.env.IDLE ?? 5));
-const pid = lala.pid;
-await close();
+if (hasPi) await step("a first session works, and nothing left this computer", async () => {
+  record();
+  await open(bare);
+  await skip();
+  await press(".left .foot .link");
+  await until("the model", "document.querySelector('#b-model').textContent.includes('Fake One')");
+  await say("Make hello.txt case-first");
+  await until("the question at the end", "[...document.querySelectorAll('#tail .ask h3')].length > 0", 180);
+  await shot("8-first-session");
+  assert.ok(existsSync(join(project, "hello.txt")) || (await js("document.body.innerText")).includes("hello.txt"));
+  await press("#tail .ask .go");
+  await until("the lead to report", "document.querySelector('#old').innerText.includes('All done.')", 90);
+  await shot("9-accepted");
+  assert.ok((await quiet()).some((k) => k.startsWith("node.exe > 127.0.0.1")), "the recorder saw Pi talk to the pretend model");
+  await close();
+});
+else console.log("SKIP the first session, because Pi is not there");
 model.kill();
-const all = recorded([pid, control.pid]), seen = all[pid], caught = Object.keys(all[control.pid]).join("\n");
-assert.ok(/^curl\.exe > looked up github\.com/m.test(caught) && /^curl\.exe > [\d.:a-f]+ port 443/m.test(caught), "the recorder notices a lookup and a connection to the outside: " + caught);
-console.log("     on purpose: " + caught.replaceAll("\n", ", "));
-for (const [what, times] of Object.entries(seen)) console.log(`     ${what}, ${times} times`);
-assert.ok(Object.keys(seen).some((k) => k.startsWith("node.exe > 127.0.0.1")), "the recorder saw Pi talk to the pretend model");
-const out = Object.keys(seen).filter((k) => !here.test(k));
-assert.deepEqual(out, [], "nothing leaves this computer");
-done("a first session works, and nothing left this computer");
 
 // ---- taking it off again
-execFileSync(join(local, "Lala/uninstall.exe"), ["/S"]);
-for (let i = 0; existsSync(exe) && i < 30; i++) await sleep(1);
-assert.ok(!existsSync(exe), "Lala is gone");
-for (const p of [join(home, "Lala/projects.json"), join(home, "Lala/sessions"), join(pi, "settings.json"), join(project, "README.md")]) assert.ok(existsSync(p), `${p} stays`);
+await step("uninstalling leaves your sessions, Pi and your project alone", async () => {
+  execFileSync(join(local, "Lala/uninstall.exe"), ["/S"]);
+  for (let i = 0; existsSync(exe) && i < 30; i++) await sleep(1);
+  assert.ok(!existsSync(exe), "Lala is gone");
+  for (const p of [join(home, "Lala/projects.json"), join(home, "Lala/sessions"), join(pi, "settings.json"), join(project, "README.md")]) assert.ok(existsSync(p), `${p} stays`);
+});
 for (const d of hidden) renameSync(d + ".hidden", d);
-done("uninstalling leaves your sessions, Pi and your project alone");
-process.exit(0);
+process.exit(failed ? 1 : 0);
