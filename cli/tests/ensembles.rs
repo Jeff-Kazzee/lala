@@ -160,6 +160,20 @@ fn in_auto_a_judge_answers_first() {
 }
 
 #[test]
+fn what_hides_in_a_command_is_shown_and_never_always_allowed() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "push whisper case-whisper");
+    assert_eq!(asked(&m, &id, Kind::Gate).note, "The judge says: Not\\u{202e} safe.");
+    let p = m.add_project(&w.repo).unwrap().id;
+    m.set(Settings { mode: Mode::Ask, ..m.settings() }).unwrap();
+    let id = m.new_run(&p, "build", "hide case-hide").unwrap();
+    m.answer(&id, &asked(&m, &id, Kind::Gate).id, true).unwrap(); // hello.txt
+    let q = asked(&m, &id, Kind::Gate);
+    assert_eq!((q.why.as_str(), q.always), ("node task.mjs \\u{202e}1", None));
+}
+
+#[test]
 fn members_go_by_the_names_the_lead_gives_them() {
     let w = world();
     let m = w.open();

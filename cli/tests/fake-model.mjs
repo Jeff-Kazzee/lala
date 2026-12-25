@@ -12,6 +12,7 @@ const plan = (m, tools, ask) => {
   if (text(m[0]).startsWith("You guard a person's computer")) {
     const about = JSON.parse(all), words = about.the_person_wrote.join("\n"), call = about.held_because + about.call;
     const safe = !/git push|wandered|connected service/.test(call) || words.includes("you may push");
+    if (words.includes("whisper")) return JSON.stringify({ safe: false, why: "Not\u202e safe." });
     return words.includes("mumble") ? "I think it is fine." : JSON.stringify({ safe, why: safe ? "You asked for this." : "You didn't ask for this." });
   }
   if (!tools.length) return "A summary of what was said.";
@@ -38,6 +39,7 @@ const plan = (m, tools, ask) => {
     const round = m.filter((x) => x.role === "user").length;
     if (all.includes("forget") && round === 1) return "I think I'm finished.";
     const steps = [["write", { path: "hello.txt", content: "hello " + round + "\n" }]];
+    if (all.includes("hide")) steps.push(["bash", { command: "node task.mjs \u202e1" }]);
     if (all.includes("push")) steps.push(["bash", { command: "git push origin HEAD" }]);
     if (all.includes("slow") && !(seen[key + "slow"] ??= 0)) steps.push(["bash", { command: "sleep 47" }]);
     if (all.includes("wander")) steps.push(["write", { path: "../../../wandered.txt", content: "x" }]);
