@@ -54,7 +54,7 @@ export const modes = {
   ask: ["Ask first", "Every change and command waits for your yes."],
   auto: ["Auto", "A model judges each risky step. What it doesn't call safe waits for your yes."],
   plan: ["Plan", "Mazu writes a plan. Nothing changes before your yes."],
-  full: ["Full access", "Nothing waits. Agents may push, publish and delete."],
+  full: ["YOLO", "Nothing asks. Every permission is given."],
 };
 let next = {}; // what the next new session starts with
 
@@ -126,9 +126,11 @@ export function cycleThinking() {
   if (cur) did("choose", { id: cur, choice: { model: session().model ?? null, thinking: t }, mode: session().mode }).then(refreshNow);
   else { next.thinking = t; bar(); }
 }
+/// YOLO is never one slip away.
+export const sure = (what) => ask({ title: "Let agents do everything?", text: `Nothing in ${what} will wait for you. Agents can push, publish, delete and change files outside the project.`, yes: "Turn on YOLO", no: "Keep asking", bad: true });
 async function setMode(mode) {
   if (mode === choice().mode) return;
-  if (mode === "full" && !(await ask({ title: "Let agents do everything?", text: "Nothing in this session will wait for you. Agents can push, publish, delete and change files outside the project.", yes: "Full access", no: "Keep asking", bad: true }))) return;
+  if (mode === "full" && !(await sure("this session"))) return;
   if (cur) { if (await did("choose", { id: cur, choice: { model: session().model ?? null, thinking: session().thinking ?? null }, mode })) await refreshNow(); } else next.mode = mode;
   bar();
 }
