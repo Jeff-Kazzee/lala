@@ -67,8 +67,16 @@ pub struct Agent {
 }
 
 #[derive(Serialize)]
+pub struct ProjectView {
+    #[serde(flatten)]
+    pub project: Project,
+    /// Without git there is no separate copy, so agents change the folder itself.
+    pub git: bool,
+}
+
+#[derive(Serialize)]
 pub struct View {
-    pub projects: Vec<Project>,
+    pub projects: Vec<ProjectView>,
     pub sessions: Vec<SessionView>,
     pub agents: Vec<Agent>,
 }
@@ -286,6 +294,8 @@ impl Mazu {
         }
         self.get(id)?;
         self.write_chat(id, "you", text);
+        // Writing back is an answer too, so the lead's own question closes.
+        self.edit(id, |s| s.asks.retain(|a| a.kind != Kind::Lead))?;
         self.wake(id, text)
     }
 
@@ -376,7 +386,8 @@ impl Mazu {
             SessionView { state: if !s.asks.is_empty() { "needs" } else if working { "working" } else { "" }, ensemble, session: s.clone() }
         }).collect();
         sessions.sort_by_key(|s| std::cmp::Reverse(s.session.updated));
-        View { projects: b.projects.clone(), sessions, agents }
+        let projects = b.projects.iter().map(|p| ProjectView { git: Path::new(&p.path).join(".git").exists(), project: p.clone() }).collect();
+        View { projects, sessions, agents }
     }
 
     /// One page of chat, newest last. `before` is the index of the first message already shown.
@@ -607,8 +618,13 @@ impl Mazu {
         }
         {
             let b = hold(&self.book);
-            if b.active.contains_key(&(id.to_string(), Lane::Ensemble)) || b.sessions.get(id).is_some_and(|s| s.run.as_ref().is_some_and(|r| r.phase == Phase::Decide)) {
+            if b.active.contains_key(&(id.to_string(), Lane::Ensemble)) {
                 return Err("An ensemble is already out in this session. Wait for it to finish.".into());
+            }
+            // Asking for changes sends the work back. Only an ensemble that asks at the end may take it over,
+            // or unaccepted work could be saved without a yes.
+            if !e.ask_at_end && b.sessions.get(id).is_some_and(|s| s.run.as_ref().is_some_and(|r| r.phase == Phase::Decide)) {
+                return Err("The user hasn't accepted the last work yet. Ask them to do that first.".into());
             }
         }
         let s = self.get(id)?;
@@ -631,8 +647,8 @@ impl Mazu {
         };
         self.edit(id, |s| {
             s.base = base;
-            // A new ensemble replaces an unanswered "give it more?" from the last one.
-            s.asks.retain(|a| a.kind != Kind::More);
+            // A new ensemble replaces an unanswered question about the last one.
+            s.asks.retain(|a| !matches!(a.kind, Kind::More | Kind::End));
             s.run = Some(Run {
                 ensemble: kind.into(),
                 number: s.run.as_ref().map_or(1, |r| r.number + 1),

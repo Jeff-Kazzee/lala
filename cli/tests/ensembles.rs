@@ -200,6 +200,26 @@ fn a_question_from_the_lead_survives_a_restart() {
 }
 
 #[test]
+fn writing_back_counts_as_an_answer() {
+    let w = world();
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    let id = m.new_session(&p, "ask first case-write").unwrap();
+    asked(&m, &id, Kind::Lead);
+    m.say(&id, "Neither. Water.").unwrap();
+    assert!(m.session(&id).unwrap().asks.is_empty(), "the lead's question closes when the user writes back");
+    until(&m, &id, "the lead to rest", |m| !m.busy());
+
+    let id = m.new_session(&p, "Make hello.txt case-again").unwrap();
+    let first = asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    m.say(&id, "Change it, louder").unwrap();
+    until(&m, &id, "a new question about the new work", |m| m.session(&id).unwrap().asks.iter().any(|a| a.kind == Kind::End && a.id != first.id));
+    let s = m.session(&id).unwrap();
+    assert_eq!((s.asks.len(), s.run.unwrap().number), (1, 2), "the question about the old work is gone");
+}
+
+#[test]
 fn stop_reaches_what_an_agent_started() {
     let w = world();
     let m = w.open();

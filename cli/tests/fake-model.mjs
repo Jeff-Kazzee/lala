@@ -11,6 +11,7 @@ const plan = (m, tools) => {
   if (has("start_ensemble")) {
     if (text(m[last]).includes(" finished in ")) return "All done.";
     if (text(m[last]).includes("The user chose:")) return "Noted: " + text(m[last]).match(/chose: (.*)/)[1];
+    if (text(m[last]).startsWith("Change it")) return step ? "I sent it back." : ["start_ensemble", { ensemble: "build", task: "Louder. " + key }];
     if (all.includes("ask first")) return [["ask_user", { question: "Tea or coffee?", why: "Both work.", yes: "Tea", no: "Coffee" }]][step] ?? "I asked.";
     return [["write_note", { file: "goal.md", text: "# Goal\n\n- [ ] hello.txt exists" }], ["write_note", { file: "../escape.md", text: "no" }], ["start_ensemble", { ensemble: "build", task: all }]][step] ?? "I sent Build.";
   }

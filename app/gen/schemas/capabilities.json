@@ -1,0 +1,1 @@
+{"main":{"identifier":"main","description":"The window can only call Mazu's own commands and hear its events.","local":true,"windows":["main"],"permissions":["core:event:default"]}}

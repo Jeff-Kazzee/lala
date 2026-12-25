@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mazu</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div class="paint">
+  <svg id="scene" viewBox="0 0 3200 400" preserveAspectRatio="xMaxYMax slice" aria-hidden="true"></svg>
+  <svg id="water" viewBox="0 0 3200 400" preserveAspectRatio="xMaxYMax slice" role="group" aria-label="Agents on the water"></svg>
+  <div class="bar">
+    <div>
+      <div class="wm"><svg viewBox="0 0 22 30" aria-hidden="true"><path d="M11 0v5" stroke="currentColor" stroke-width="1.6"/><path d="M6 6C-1 11-1 20 6 24H16C23 20 23 11 16 6Z" fill="var(--verm)"/><path d="M1.5 16C5 12.5 8 19 11 16S17 12.5 20.5 16" stroke="#fff3d8" stroke-width="1.7" fill="none" stroke-linecap="round"/><path d="M6 4.5h10v2.4H6zM6 23.2h10v2.4H6z" fill="var(--gold)"/><path d="M11 25.5V30" stroke="var(--verm)" stroke-width="1.6"/></svg>Mazu</div>
+      <p id="sum" role="status"></p>
+    </div>
+    <button class="link" id="plug">Plugins</button>
+    <button class="link" id="mode">Night</button>
+  </div>
+</div>
+<div class="panes" data-pane="chat">
+  <nav class="left" aria-label="Inbox and projects">
+    <div class="tabs" role="tablist" aria-label="Lists">
+      <button role="tab" id="t-inbox" aria-controls="p-inbox" aria-selected="true">Inbox</button>
+      <button role="tab" id="t-issue" aria-controls="p-issue" aria-selected="false" tabindex="-1">Issues</button>
+      <button role="tab" id="t-pr" aria-controls="p-pr" aria-selected="false" tabindex="-1">Pull requests</button>
+      <button role="tab" id="t-usage" aria-controls="p-usage" aria-selected="false" tabindex="-1">Usage</button>
+    </div>
+    <div class="scroll">
+      <div role="tabpanel" id="p-inbox" aria-labelledby="t-inbox">
+        <input class="find" id="hunt-chat" type="search" placeholder="Find a session" aria-label="Find a session">
+        <div id="inbox"></div>
+      </div>
+      <div role="tabpanel" id="p-issue" aria-labelledby="t-issue" hidden></div>
+      <div role="tabpanel" id="p-pr" aria-labelledby="t-pr" hidden></div>
+      <div role="tabpanel" id="p-usage" aria-labelledby="t-usage" hidden></div>
+    </div>
+    <div class="foot"><button class="link" data-new="">New session</button></div>
+  </nav>
+  <main class="chat">
+    <header>
+      <div><h1 id="title"></h1><p id="line"></p></div>
+      <button class="link" id="stop" hidden>Stop</button>
+      <button class="link" id="settle" hidden>Settle</button>
+      <button class="link nomob" id="show">Files</button>
+    </header>
+    <div class="log scroll" id="log" tabindex="0" role="log" aria-label="Conversation"><div id="old"></div><div id="tail"></div></div>
+    <button class="btn now-btn" id="now" hidden>Back to now</button>
+    <form class="say" id="say">
+      <textarea id="m" rows="1" aria-label="Message Mazu" placeholder="Tell Mazu what you want"></textarea>
+      <button class="btn go" id="send">Send</button>
+    </form>
+    <p class="box" id="box"></p>
+  </main>
+  <aside class="right" aria-label="Files">
+    <header>
+      <h2 id="rt">Files</h2>
+      <button class="link" id="back" hidden>Files</button>
+      <button class="link wide" id="swap">Swap with chat</button>
+      <button class="link mid nomob" data-go="chat">Back to chat</button>
+    </header>
+    <div class="hunt"><input class="find" id="hunt-file" type="search" placeholder="Find a file" aria-label="Find a file"></div>
+    <div class="list" id="files"></div>
+    <div class="scroll" id="body" tabindex="0"></div>
+  </aside>
+</div>
+<nav class="mob" aria-label="Panes">
+  <button data-go="inbox">Inbox</button><button data-go="chat">Chat</button><button data-go="files">Files</button>
+</nav>
+<div class="toast" id="toast" role="status" hidden><span></span><button class="link" id="undo">Undo</button></div>
+</body>
+</html>
