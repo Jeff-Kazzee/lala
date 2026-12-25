@@ -1,0 +1,8 @@
+#!/bin/sh
+# Build the apps this Linux container can make: Linux packages and a Windows installer. Macs need a Mac.
+cd "$(dirname "$0")/.." && exec dev/run sh -ec '
+  export APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1
+  cargo tauri build --bundles deb,rpm,appimage
+  cargo tauri build --target x86_64-pc-windows-gnu --bundles nsis
+  find target -path "*release/bundle/*" -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o -name "*.exe" \) -exec ls -la {} +
+'
