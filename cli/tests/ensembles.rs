@@ -223,6 +223,16 @@ fn writing_back_counts_as_an_answer() {
 }
 
 #[test]
+fn an_ensemble_is_never_pointed_at_the_users_own_copy() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, &format!("Look at {}/README.md case-path", w.repo.display()));
+    asked(&m, &id, Kind::End);
+    let task = m.session(&id).unwrap().run.unwrap().task;
+    assert_eq!(task, format!("Look at {}/README.md case-path", m.own(&id).display()));
+}
+
+#[test]
 fn stop_reaches_what_an_agent_started() {
     let w = world();
     let m = w.open();

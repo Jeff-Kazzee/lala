@@ -10,6 +10,7 @@ mazu check                              see whether Pi, git and gh are ready
 mazu new <folder> \"<what you want>\"     talk to the lead about a project
 mazu run <folder> <ensemble> \"<task>\"   send one ensemble, for example build
 mazu say <session> \"<message>\"          carry on with a session
+mazu open <session>                     come back to a session and answer what it asked
 mazu list                               show sessions
 mazu usage                              show tokens for the last 7 days
 
@@ -34,7 +35,7 @@ fn go(a: &[&str]) -> Result<(), String> {
         }
         return Ok(());
     }
-    if !matches!(a, ["new", _, _] | ["run", _, _, _] | ["say", _, _] | ["list"] | ["usage"]) {
+    if !matches!(a, ["new", _, _] | ["run", _, _, _] | ["say", _, _] | ["open", _] | ["list"] | ["usage"]) {
         println!("{HELP}");
         return if a.is_empty() || a == ["help"] || a == ["--help"] { Ok(()) } else { Err("\nI didn't understand that.".into()) };
     }
@@ -44,6 +45,11 @@ fn go(a: &[&str]) -> Result<(), String> {
         ["run", dir, kind, task] => m.new_run(&m.add_project(Path::new(dir))?.id, kind, task)?,
         ["say", id, text] => {
             m.say(id, text)?;
+            id.to_string()
+        }
+        ["open", id] => {
+            m.session(id)?;
+            m.resume();
             id.to_string()
         }
         ["list"] => {

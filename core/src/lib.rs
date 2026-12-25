@@ -99,6 +99,9 @@ pub struct EnsembleView {
     pub line: String,
 }
 
+/// Mazu's agents read the user's own rules, which may ask agents to log work under their name. These have none.
+const RECORD: &str = "You are part of Mazu, which keeps the record of this work. Don't log or post it anywhere else, and never act under another agent's name.";
+
 type Listener = Box<dyn Fn(Event) + Send + Sync>;
 
 pub struct Mazu {
@@ -589,7 +592,7 @@ impl Mazu {
         self.bring_back(&s);
         let dir = self.home.join("ensembles");
         let kinds: Vec<String> = ensemble::ids(&dir).iter().filter_map(|i| Some(format!("- {i}: {}", ensemble::load(&dir, i).ok()?.about))).collect();
-        let system = format!("{}\nThe ensembles you can send:\n{}\n\nThe session folder is {}. The project is in the current folder.\n", include_str!("../assets/lead.md"), kinds.join("\n"), files::plain(&self.dir(id)));
+        let system = format!("{}\nThe ensembles you can send:\n{}\n\nThe session folder is {}. The project is in the current folder.\n{RECORD}\n", include_str!("../assets/lead.md"), kinds.join("\n"), files::plain(&self.dir(id)));
         let spec = Spec {
             role: "lead",
             cwd: self.place(&s)?,
@@ -663,6 +666,9 @@ impl Mazu {
             }
             if old { s.base } else { Some(at) }
         };
+        // The lead reads the user's folder, so its task may name it. Point the ensemble at the session's copy instead.
+        let from = files::plain(&project);
+        let task = if own.is_dir() { task.trim().replace(&from, &files::plain(&own)) } else { task.trim().to_string() };
         self.edit(id, |s| {
             s.base = base;
             // A new ensemble replaces an unanswered question about the last one.
@@ -670,7 +676,7 @@ impl Mazu {
             s.run = Some(Run {
                 ensemble: kind.into(),
                 number: s.run.as_ref().map_or(1, |r| r.number + 1),
-                task: task.trim().into(),
+                task,
                 phase: Phase::Work,
                 round: 1,
                 rounds: e.limits.rounds,
@@ -789,10 +795,11 @@ impl Mazu {
             let more = if report.is_file() { format!("\n\nThe report is in {}.", files::plain(&report)) } else { String::new() };
             format!("The task was:\n\n{}\n\n{} says:\n\n{}{more}", r.task, e.worker.name, r.summary)
         };
+        let system = format!("{}\nWork in {}. It is this session's copy of the project, so use it even if something names another folder. The session's notes are in {}.\n{RECORD}\n", m.prompt, files::plain(place), files::plain(&self.dir(&s.id)));
         let (mut seconds, mut tokens) = (r.seconds, r.tokens);
         for nudge in [false, true] {
             let spec = Spec {
-                role, cwd: place.into(), memory: self.dir(&s.id).join("agents"), id: &memory, system: m.prompt.clone(), tools: tools.clone(),
+                role, cwd: place.into(), memory: self.dir(&s.id).join("agents"), id: &memory, system: system.clone(), tools: tools.clone(),
                 extensions: self.extensions(), model: m.model.clone().or_else(|| self.settings.model.clone()), agent_dir: self.settings.pi_dir.clone(),
                 time: Duration::from_secs(r.seconds_allowed.saturating_sub(seconds)), tokens: r.tokens_allowed.saturating_sub(tokens),
             };
