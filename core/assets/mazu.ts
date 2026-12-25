@@ -53,7 +53,8 @@ const at = (cwd: string, p: string) => {
   return resolve(cwd, p);
 };
 // Links followed and names as the disk spells them. A path on another computer stays as it is: looking it up would already reach out.
-const real = (p: string): string => (p.startsWith("\\\\") ? p : existsSync(p) ? realpathSync.native(p) : resolve(real(dirname(p)), relative(dirname(p), p)));
+// On Windows /x is a drive that may not be there, and nothing is above a drive.
+const real = (p: string): string => (p.startsWith("\\\\") ? p : existsSync(p) ? realpathSync.native(p) : dirname(p) === p ? p : resolve(real(dirname(p)), relative(dirname(p), p)));
 const outside = (cwd: string, p: string) => {
   const r = relative(real(cwd), real(at(cwd, p)));
   return r === ".." || r.startsWith("../") || r.startsWith("..\\") || isAbsolute(r);

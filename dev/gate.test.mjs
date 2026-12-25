@@ -13,7 +13,7 @@ const start = async (mode, hooks, role = "worker") => {
 };
 await start("auto");
 mkdirSync(join(cwd, "in"));
-symlinkSync(tmpdir(), join(cwd, "link"));
+symlinkSync(tmpdir(), join(cwd, "link"), "junction"); // on Windows a real link needs admin rights
 let last, passed; // what the user was asked, and what Mazu let go because the judge said yes
 let says = '{"safe": false, "why": "No."}', judged = [], told = {}; // the judge's answer, what it was shown, and what Mazu heard
 const model = { provider: "test", id: "own", reasoning: true };
@@ -38,7 +38,7 @@ for (const c of ["git push", "git -C x push --force", "cd a && git push origin H
   assert.equal(await held("bash", { command: c }), true, `should wait: ${c}`);
 for (const c of ["git status", "git commit -m 'push the button'", "git diff", "npm test", "npm run build", "gh pr view 3", "gh issue list", "gh api repos/a/b", "ls -la", "rg publish", "cargo test", "cat push.md", "git log --oneline", "pi --version", "cat pi.md"])
   assert.equal(await held("bash", { command: c }), false, `should not wait: ${c}`);
-for (const [p, x] of [["a.txt", false], ["in/new/deep.txt", false], [join(cwd, "b.txt"), false], ["../c.txt", true], ["/etc/hosts", true], ["link/d.txt", true], ["~/.bashrc", true], ["~", true], [`${homedir()}/x`, true], ["file:///etc/hosts", true], [`${pathToFileURL(cwd)}/a.txt`, false], ["a~/b.txt", false]])
+for (const [p, x] of [["a.txt", false], ["in/new/deep.txt", false], [join(cwd, "b.txt"), false], ["../c.txt", true], ["/etc/hosts", true], ["link/d.txt", true], ["~/.bashrc", true], ["~", true], [`${homedir()}/x`, true], [String(pathToFileURL(join(tmpdir(), "x"))), true], [`${pathToFileURL(cwd)}/a.txt`, false], ["a~/b.txt", false]])
   assert.equal(await held("write", { path: p }), x, `write ${p}`);
 for (const [n, x] of [["mcp__docs__read", false], ["mcp__docs__send", true], ["subagent", true], ["grep", false], ["web_search", false]])
   assert.equal(await held(n, {}), x, n);
