@@ -443,7 +443,7 @@ const clicks = {
   how: (d) => { how = d.how; body(); },
   go: (d) => go(d.go),
   again: (d) => openList(d.again, true),
-  url: (d) => call("open_github", { url: d.url }),
+  url: (d) => call("open_link", { url: d.url }),
   approve: async (d) => { await call("approve_plugin", { name: d.approve }); openPlugins(); },
   turn: async (d) => { await call("turn_plugin", { name: d.turn, on: !!d.on }); openPlugins(); },
   gh: (d) => {

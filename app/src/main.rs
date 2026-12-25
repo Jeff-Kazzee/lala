@@ -117,11 +117,11 @@ fn turn_plugin(m: M, name: String, on: bool) -> Res<()> {
     plugins::turn(&m.get()?.home.join("plugins"), &name, on)
 }
 
-/// Links open in the user's browser, and only GitHub ones: nothing an agent writes can open anything else.
+/// Links open in the user's browser. Only web pages: nothing an agent writes can open a file or a program.
 #[tauri::command(async)]
-fn open_github(app: AppHandle, url: String) -> Res<()> {
-    if !url.starts_with("https://github.com/") {
-        return Err("Only GitHub links open from here.".into());
+fn open_link(app: AppHandle, url: String) -> Res<()> {
+    if !url.starts_with("https://") || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Only https links open from here.".into());
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
@@ -134,7 +134,7 @@ fn main() {
         .manage(Core(core))
         .invoke_handler(tauri::generate_handler![
             view, ready, chat, add_project, new_session, say, answer, settle, stop, search, list_files, find_files,
-            read_file, github, usage, list_plugins, approve_plugin, turn_plugin, open_github
+            read_file, github, usage, list_plugins, approve_plugin, turn_plugin, open_link
         ])
         .setup(|app| {
             if let Ok(m) = &app.state::<Core>().0 {

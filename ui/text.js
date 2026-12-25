@@ -1,18 +1,18 @@
 // Turns text written by agents and people into HTML. Everything is escaped first, so nothing in it can run.
 export const E = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-const LINK = /\[([^\]\n]+)\]\((https?:[^)\s]+)\)|(https:\/\/github\.com\/[^\s<>)"'`]*[^\s<>)"'`.,;:!?])/g;
+const LINK = /\[([^\]\n]+)\]\((https?:[^)\s]+)\)|(https:\/\/[^\s<>)"'`]*[^\s<>)"'`.,;:!?])/g;
 const NOTE = /(?:evidence\/)?[A-Za-z0-9][\w.-]*\.md\b/g;
 
-/// One line. Names of notes become buttons, and GitHub links open in the browser. Other links show their address.
+/// One line. Names of notes become buttons, and https links open in the browser. Other links show their address.
 export function inline(s, notes = new Set()) {
   const kept = [];
   const hold = (html) => `\u0001${kept.push(html) - 1}\u0002`;
   const note = (t) => t.replace(NOTE, (n) => (notes.has(n) ? hold(`<button class="link" data-f="${E(n)}">${E(n)}</button>`) : n));
-  const link = (text, url) => (url.startsWith("https://github.com/") ? hold(`<button class="link" data-url="${E(url.replace(/[\u0001\u0002]/g, ""))}">${E(text)}</button>`) : text === url ? url : `${text} (${url})`);
+  const link = (text, url) => (url.startsWith("https://") ? hold(`<button class="link" data-url="${E(url.replace(/[\u0001\u0002]/g, ""))}" title="${E(url.replace(/[\u0001\u0002]/g, ""))}">${E(text)}</button>`) : text === url ? url : `${text} (${url})`);
   let t = String(s).replace(/[\u0001\u0002]/g, "");
   t = t.replace(/`([^`]+)`/g, (_, c) => hold(notes.has(c) ? note(c) : `<code>${E(c)}</code>`));
-  t = note(t.replace(LINK, (_, a, b, bare) => (bare ? link(bare.replace("https://github.com/", ""), bare) : link(a, b))));
+  t = note(t.replace(LINK, (_, a, b, bare) => (bare ? link(bare.replace(/^https:\/\/(github\.com\/)?/, ""), bare) : link(a, b))));
   t = E(t).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=$|[\s.,;:!?)])/g, "$1<em>$2</em>");
   for (let i = 0; i < 2; i++) t = t.replace(/\u0001(\d+)\u0002/g, (_, n) => kept[n]);
   return t;
