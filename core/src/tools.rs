@@ -56,7 +56,9 @@ pub fn search_path() -> &'static OsStr {
                 dirs.push(d);
             }
         }
-        std::env::join_paths(dirs).unwrap_or_default()
+        // An empty entry means the current folder. There, or in any relative one, an agent's own file would be started as git.
+        // One that can't be in a PATH goes too, or the whole list would come out empty.
+        std::env::join_paths(dirs.iter().filter(|d| d.is_absolute() && std::env::join_paths([d]).is_ok())).unwrap_or_default()
     })
 }
 

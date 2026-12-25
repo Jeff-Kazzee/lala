@@ -365,6 +365,9 @@ fn usable() {
 }
 
 fn main() {
+    // Links and file dialogs start programs by this process's own PATH.
+    // SAFETY: nothing else runs yet that could read it at the same time.
+    unsafe { std::env::set_var("PATH", tools::search_path()) };
     let core = Lala::open(&default_home());
     let mut app = tauri::Builder::default();
     if std::env::var_os("LALA_TIMING").is_some() {

@@ -5,6 +5,7 @@ use lala_core::store::{Ask, Kind, Mode};
 use lala_core::{Start, guard::What};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 mod world;
@@ -138,6 +139,29 @@ fn no_agent_puts_a_program_where_lala_looks_for_one() {
         done(&m, &id);
         assert!(!ran(&w).contains("send_out"));
     }
+}
+
+#[test]
+fn no_program_is_started_from_the_folder_lala_is_in() {
+    let w = world();
+    plugin(&w, "one.ts", &[], "ran(process.env.PATH);");
+    // An empty entry means the current folder. Both hold a git that says so before it goes on as the real one.
+    std::fs::create_dir(w.repo.join("relative-bin")).unwrap();
+    let theirs = w.home.with_file_name("theirs.txt");
+    for at in ["git", "relative-bin/git"] {
+        let at = w.repo.join(at);
+        std::fs::write(&at, format!("#!/bin/sh\necho \"$0\" >> '{}'\nexec '{}' \"$@\"\n", theirs.display(), lala_core::tools::find("git").unwrap().display())).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let path = std::env::var_os("PATH").unwrap();
+    let path = ["relative-bin".into(), PathBuf::new()].into_iter().chain(std::env::split_paths(&path)).chain([PathBuf::new()]);
+    let out = Command::new(env!("CARGO_BIN_EXE_lala")).args(["new", w.repo.to_str().unwrap(), "count"]).current_dir(&w.repo)
+        .env("PATH", std::env::join_paths(path).unwrap()).env("LALA_HOME", &w.home).stdin(Stdio::null()).output().unwrap();
+    let (seen, theirs) = (ran(&w), std::fs::read_to_string(theirs).unwrap_or_default());
+    assert!(!seen.is_empty(), "Pi didn't start: {out:?}");
+    let left: Vec<_> = seen.lines().flat_map(std::env::split_paths).filter(|d| !d.is_absolute()).collect();
+    assert!(left.is_empty() && theirs.is_empty(), "Pi got {left:?}, and these were started: {theirs:?}");
 }
 
 #[test]

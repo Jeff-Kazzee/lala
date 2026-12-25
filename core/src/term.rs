@@ -70,6 +70,7 @@ impl Term {
         let pair = native_pty_system().openpty(PtySize { rows: r.get(), cols: c.get(), pixel_width: 0, pixel_height: 0 }).map_err(|e| bad(&e))?;
         let mut cmd = shell();
         cmd.cwd(files::plain(cwd));
+        cmd.env("PATH", tools::search_path());
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| bad(&e))?;
