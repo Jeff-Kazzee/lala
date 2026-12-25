@@ -104,18 +104,18 @@ follow)
   file=$here/../features/${1:-}.md
   [ -f "$file" ] || { say "Pick a feature: $(cd "$here/../features" && ls | grep -v README | sed 's/\.md$//' | tr '\n' ' ')"; exit 2; }
   export LALA_RUN="lala-verify-$1-$$"
+  list=.cache/verify/$LALA_RUN/commands.txt
+  mkdir -p ".cache/verify/$LALA_RUN"
   # The commands are the ones in backticks under "Driving it", so the words and the check can't drift apart.
-  sed -n '/^## Driving it/,/^## Gotchas/p' "$file" | grep -o '`drive [^`]*`' | tr -d '`' >"/tmp/$LALA_RUN"
+  sed -n '/^## Driving it/,/^## Gotchas/p' "$file" | grep -o '`drive [^`]*`' | tr -d '`' >"$list"
   while IFS= read -r line <&3; do
     say "\$ $line"
-    eval "set -- ${line#drive }"
-    "$here/drive" "$@" </dev/null || {
-      rm -f "/tmp/$LALA_RUN"
-      say "$1 didn't work, so the rest didn't run. The window is still open for a look: LALA_RUN=$LALA_RUN. Close it with drive stop."
+    # xargs splits the words and minds the quotes. No shell on this side reads the line, so a recipe can only call drive.
+    printf '%s\n' "${line#drive }" | xargs "$here/drive" || {
+      say "That didn't work, so the rest didn't run. The window is still open for a look: LALA_RUN=$LALA_RUN. Close it with drive stop."
       exit 1
     }
-  done 3<"/tmp/$LALA_RUN"
-  rm -f "/tmp/$LALA_RUN"
+  done 3<"$list"
   ;;
 
 doctor)

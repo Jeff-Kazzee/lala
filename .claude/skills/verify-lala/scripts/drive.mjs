@@ -84,7 +84,8 @@ async function serve(world) {
   const open = async () => {
     await until(20000, async () => { try { id = (await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: `${out}/lala-app` } } } })).sessionId; return true; } catch { return false; } });
     if (!id) throw new Error("The app didn't open.");
-    await until(20000, () => js("return !document.body.classList.contains('wait')"));
+    // The page takes this off itself, so it stays when a script of the page didn't even load.
+    if (!(await until(20000, () => js("return !document.body.classList.contains('wait')")))) throw new Error("The page never got ready. One of its scripts may be broken.");
     await js("if (!window.wrong) { window.wrong = []; addEventListener('error', e => wrong.push(e.message)); addEventListener('unhandledrejection', e => wrong.push(String(e.reason))); addEventListener('securitypolicyviolation', e => wrong.push('blocked ' + e.blockedURI)); }");
   };
   const pageLives = () => { try { return !!execFileSync("pgrep", ["-f", "WebKitWebProcess"]).length; } catch { return false; } };
@@ -204,8 +205,8 @@ async function serve(world) {
   // The opening plays first. Any key ends it, like for everyone. `reopen` leaves it playing.
   await until(5000, () => js("return !!document.querySelector('#wedding')"));
   await does.key(["Escape"]);
-  await until(10000, () => js("return !document.querySelector('#wedding')"));
-  if (world === "seeded") await until(20000, () => js("return /Fake/.test(document.querySelector('#b-model').textContent)"));
+  if (!(await until(10000, () => js("return !document.querySelector('#wedding')")))) throw new Error("The opening doesn't end.");
+  if (world === "seeded" && !(await until(20000, () => js("return /Fake/.test(document.querySelector('#b-model').textContent)")))) throw new Error("Lala never found the pretend model.");
   server.listen(socket, () => writeFileSync(at("ready"), ""));
   driver.on("exit", () => { console.error("The driver stopped."); process.exit(1); });
 }
