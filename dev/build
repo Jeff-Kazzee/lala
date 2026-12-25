@@ -2,8 +2,7 @@
 # Build what this Linux container can: Linux packages, and a Windows app without an installer.
 # GitHub Actions (builds.yml) makes the real installers for Windows, macOS and Linux.
 cd "$(dirname "$0")/.." && exec dev/run sh -ec '
-  export APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1
-  cargo tauri build --bundles deb,rpm,appimage
+  cargo tauri build
 
   # Rust 1.100 moved build output, and tauri-build 2 still looks for the WebView2 loader in the old place.
   # Put a link where it looks. Remove this once a Windows build works without it.
@@ -14,6 +13,6 @@ cd "$(dirname "$0")/.." && exec dev/run sh -ec '
   ln -sfn "$(dirname "$(dirname "$dll")")" $win/build/build/webview2-com-sys-link/out
   cp "$dll" $win/
   cargo tauri build --target x86_64-pc-windows-gnu --no-bundle
-  find target -path "*release/bundle/*" -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" \) -exec ls -la {} +
+  find target -path "*release/bundle/*" -type f \( -name "*.deb" -o -name "*.rpm" \) -exec ls -la {} +
   ls -la $win/mazu-app.exe $win/WebView2Loader.dll
 '
