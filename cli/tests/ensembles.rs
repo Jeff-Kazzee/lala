@@ -273,6 +273,27 @@ fn writing_back_counts_as_an_answer() {
 }
 
 #[test]
+fn discarding_a_file_takes_its_name_as_it_is() {
+    let w = world();
+    let m = w.open();
+    for f in ["[id].tsx", "i.tsx"] {
+        std::fs::write(w.repo.join(f), "old\n").unwrap();
+    }
+    tools::git(&w.repo, &["add", "-A"]).unwrap();
+    tools::git(&w.repo, &["commit", "-q", "-m", "pages"]).unwrap();
+    let id = w.run(&m, "case-names");
+    asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    let own = m.own(&id);
+    for f in ["[id].tsx", "i.tsx"] {
+        std::fs::write(own.join(f), "changed\n").unwrap();
+    }
+    m.discard(&id, "[id].tsx").unwrap();
+    let now = |f| std::fs::read_to_string(own.join(f)).unwrap().trim().to_string();
+    assert_eq!((now("[id].tsx").as_str(), now("i.tsx").as_str()), ("old", "changed"), "[id] is a name here, not a pattern");
+}
+
+#[test]
 fn a_deleted_project_leaves_no_session_behind() {
     let w = world();
     let m = w.open();
