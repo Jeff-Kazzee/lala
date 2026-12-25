@@ -2,8 +2,6 @@
 
 Open **Setup → Look and keys**. The bottom of the page shows the folder Lala is using. By default it's `~/Lala`. The `~` means your home folder, or your user profile on Windows.
 
-If you used Mazu, Lala can still use `~/Mazu` or the folder set by `MAZU_HOME`.
-
 ## What's in the folder
 
 | Path | What it holds |
