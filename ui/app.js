@@ -257,7 +257,7 @@ function tail() {
 }
 
 /// Without a model nothing works either, but only Pi knows if there is one.
-const needs = () => (missing.length || Object.values(pi)[0]?.models.length !== 0 ? missing : [{ name: "A model", why: "Pi is ready. Now it needs a model to think with: a plan you already pay for, an API key, or a model on your own computer.", go: "Choose one in Setup" }]);
+const needs = () => (missing.length || pi[project ?? ""]?.models.length !== 0 ? missing : [{ name: "A model", why: "Pi is ready. Now it needs a model to think with: a plan you already pay for, an API key, or a model on your own computer.", go: "Choose one in Setup" }]);
 
 /// The new-session screen.
 function fresh() {
@@ -566,7 +566,7 @@ const clicks = {
   pm: (d, el) => projectMenu(d.pm, el),
   s: (d) => pick(d.s),
   new: (d) => start(d.new),
-  p: (d) => { project = d.p; fresh(); readPi(); if (right === "term") side("term"); box.focus(); },
+  p: (d) => { project = d.p; fresh(); readPi().then(() => cur || fresh()); if (right === "term") side("term"); box.focus(); },
   f: (d) => openFile(d.f, d.note === undefined || d.note === "1"),
   pic: (d) => openFile(d.pic, true),
   yes: (d) => call("answer", { id: cur, ask: d.yes, yes: true, text: d.text ?? document.getElementById("field-" + d.yes)?.value ?? null }),
