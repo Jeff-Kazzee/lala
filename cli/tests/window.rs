@@ -3,9 +3,7 @@
 use mazu_core::store::{Choice, Kind, Mode, Phase};
 use mazu_core::{Event, Mazu, Start, tools};
 use serde_json::{Value, json};
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 mod world;
@@ -313,21 +311,6 @@ fn a_session_can_be_tidied_saved_and_given_a_command() {
     let to = w.home.join("chat.html");
     m.export(&id, &to).unwrap();
     assert!(std::fs::read_to_string(to).unwrap().contains("<html"));
-}
-
-#[test]
-fn a_plugin_can_ask_in_the_terminal_too() {
-    let w = world();
-    let plugins = w.home.with_file_name("pi").join("extensions");
-    std::fs::create_dir_all(&plugins).unwrap();
-    std::fs::write(plugins.join("tea.ts"), r#"export default (pi) => pi.registerCommand("tea", { description: "Tea", handler: async (_a, ctx) => {
-        const kind = await ctx.ui.select("Which tea?", ["Green", "Black"]), cups = await ctx.ui.input("How many cups?"), more = await ctx.ui.input("Anything else?");
-        ctx.ui.notify(`${cups} cups of ${kind}, and ${more ?? "nothing"} else`);
-    } })"#).unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_mazu")).args(["new", w.repo.to_str().unwrap(), "/tea"]).env("MAZU_HOME", &w.home).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    c.stdin.take().unwrap().write_all(b"9\n2\nfour\n\n").unwrap();
-    let out = String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap();
-    assert!(out.contains("  2  Black") && out.contains("There is no 9 on the list.") && out.contains("four cups of Black, and nothing else"), "{out}");
 }
 
 #[test]

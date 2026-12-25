@@ -125,7 +125,8 @@ fn follow(m: &Arc<Mazu>, id: &str) -> Result<(), String> {
                 return Ok(());
             }
             println!();
-            let l = l.trim();
+            // Spaces can be part of the user's own words.
+            let l = if q.field.is_some() { l.trim_end_matches(['\r', '\n']) } else { l.trim() };
             if own {
                 let said = if q.field.is_some() { Some(l.to_string()) } else { l.parse::<usize>().ok().and_then(|n| q.options.get(n.checked_sub(1)?).cloned()) };
                 if said.is_none() && !l.is_empty() {

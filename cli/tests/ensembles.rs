@@ -1,6 +1,7 @@
 //! Real Pi processes, a pretend model, and the promises Mazu makes: loops end, limits hold, pushes wait for a yes.
 use mazu_core::store::{Kind, Mode, Phase};
 use mazu_core::{Mazu, Settings, tools};
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -171,6 +172,21 @@ fn what_hides_in_a_command_is_shown_and_never_always_allowed() {
     m.answer(&id, &asked(&m, &id, Kind::Gate).id, true).unwrap(); // hello.txt
     let q = asked(&m, &id, Kind::Gate);
     assert_eq!((q.why.as_str(), q.always), ("node task.mjs \\u{202e}1", None));
+}
+
+#[test]
+fn a_plugin_can_ask_in_the_terminal_too() {
+    let w = world();
+    let plugins = w.home.with_file_name("pi").join("extensions");
+    std::fs::create_dir_all(&plugins).unwrap();
+    std::fs::write(plugins.join("tea.ts"), r#"export default (pi) => pi.registerCommand("tea", { description: "Tea", handler: async (_a, ctx) => {
+        const kind = await ctx.ui.select("Which tea?", ["Green", "Black"]), cups = await ctx.ui.input("How many cups?"), more = await ctx.ui.input("Anything else?");
+        ctx.ui.notify(`[${cups}] cups of ${kind}, and ${more ?? "nothing"} else`);
+    } })"#).unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_mazu")).args(["new", w.repo.to_str().unwrap(), "/tea"]).env("MAZU_HOME", &w.home).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(b"9\n2\n  four \n\n").unwrap();
+    let out = String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap();
+    assert!(out.contains("  2  Black") && out.contains("There is no 9 on the list.") && out.contains("[  four ] cups of Black, and nothing else"), "{out}");
 }
 
 #[test]
