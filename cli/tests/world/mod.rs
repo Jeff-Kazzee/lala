@@ -49,7 +49,14 @@ pub fn world() -> World {
 
 impl World {
     pub fn open(&self) -> Arc<Mazu> {
-        Mazu::open(&self.home).unwrap()
+        // After a drop, the last agent's thread may hold the old one a moment longer.
+        let t = Instant::now();
+        loop {
+            match Mazu::open(&self.home) {
+                Err(e) if t.elapsed() < Duration::from_secs(5) && e.contains("already open") => std::thread::sleep(Duration::from_millis(50)),
+                m => return m.unwrap(),
+            }
+        }
     }
     pub fn run(&self, m: &Arc<Mazu>, task: &str) -> String {
         m.new_run(&m.add_project(&self.repo).unwrap().id, "build", task).unwrap()
