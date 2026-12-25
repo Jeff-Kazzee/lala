@@ -1,0 +1,10 @@
+#!/bin/sh
+# Every check, inside the build container. Uses real Pi and a pretend model, so it costs nothing.
+cd "$(dirname "$0")/.." && exec dev/run sh -ec '
+  mkdir -p .cache/pi && cp dev/pi/package.json .cache/pi/
+  [ -d .cache/pi/node_modules ] || (cd .cache/pi && npm install --ignore-scripts --no-audit --no-fund --silent)
+  export MAZU_PI=/work/.cache/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js
+  cp core/assets/mazu.ts .cache/pi/mazu.ts && node dev/gate.test.mjs .cache/pi/mazu.ts
+  cargo clippy --all-targets -- -D warnings
+  cargo test
+'
