@@ -29,7 +29,7 @@ Pi has a setting to send usage statistics to its makers. It is off unless you tu
 
 On Linux the window connects to nothing.
 
-On Windows it is drawn by WebView2, which is part of Windows and made by Microsoft. Left alone, it sends Microsoft a random ID and asks for updates to its parts. Lala turns both off, and lets it look up no address on the internet. Two things are not in Lala's hands: Windows [may send Microsoft data about WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy), which follows *Diagnostic data* in Windows Settings, and a report if WebView2 itself crashes. If your Windows doesn't have WebView2 yet, Lala's installer downloads it from Microsoft.
+On Windows it is drawn by WebView2, which is part of Windows and made by Microsoft. Left alone, it calls Microsoft while the window is open: it fetches settings with a random ID from `config.edge.skype.com`, asks `edge.microsoft.com` for updates to its parts, and contacts `ecs.nel.measure.office.net`. Lala turns all of that off, and lets it look up no address on the internet. Windows updates WebView2 itself, whether Lala is open or not. Two more things are not in Lala's hands: Windows [may send Microsoft data about WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy), which follows *Diagnostic data* in Windows Settings, and a report if WebView2 itself crashes. If your Windows doesn't have WebView2 yet, Lala's installer downloads it from Microsoft.
 
 On a Mac we have not measured the window yet.
 
