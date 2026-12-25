@@ -1,4 +1,4 @@
-# Installers for Windows, macOS and Linux. Started by hand or by a version tag, because Mac minutes cost the most.
+# Installers for Windows, macOS and Linux. Start it by hand or with a version tag: Mac minutes cost the most.
 name: builds
 on:
   workflow_dispatch:
