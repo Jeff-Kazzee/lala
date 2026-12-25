@@ -481,6 +481,7 @@ done("it fits a narrow window");
 
 try { await wd("POST", `/session/${id}/window/rect`, { width: 1440, height: 900 }); } catch { execFileSync("xdotool", ["search", "--name", "^Mazu$", "windowsize", "--sync", "1440", "900"]); }
 await until("the wide window", "return innerWidth > 1400");
+await sleep(300); // a list closes when the window changes size
 await clear();
 await js("document.querySelector('[data-pm]').click()");
 await press(".opt", "Delete");
