@@ -103,7 +103,16 @@ fn follow(m: &Arc<Mazu>, id: &str) -> Result<(), String> {
         if let Some(q) = s.asks.first() {
             let more = q.always.as_ref().map(|r| format!("   [a] Always allow {}", r.words())).unwrap_or_default();
             let note = if q.note.is_empty() { String::new() } else { format!("\n{}", q.note) };
-            print!("\nNeeds you: {}\n{}{note}\n[y] {}{more}   [n] {}: ", q.q, q.why, q.yes, q.no);
+            println!("\nNeeds you: {}\n{}{note}", q.q, q.why);
+            // A plugin may want one of a few things, or words of the user's own.
+            let own = q.field.is_some() || !q.options.is_empty();
+            q.options.iter().enumerate().for_each(|(i, o)| println!("  {}  {o}", i + 1));
+            match &q.field {
+                Some(now) if !now.is_empty() => print!("It says now: {now}\nYour answer, or Enter to cancel: "),
+                Some(_) => print!("Your answer, or Enter to cancel: "),
+                None if own => print!("A number, or Enter to cancel: "),
+                None => print!("[y] {}{more}   [n] {}: ", q.yes, q.no),
+            }
             let _ = std::io::stdout().flush();
             let mut l = String::new();
             // No terminal to answer from: leave the question open instead of guessing.
@@ -116,7 +125,17 @@ fn follow(m: &Arc<Mazu>, id: &str) -> Result<(), String> {
                 return Ok(());
             }
             println!();
-            match l.trim().to_lowercase() {
+            let l = l.trim();
+            if own {
+                let said = if q.field.is_some() { Some(l.to_string()) } else { l.parse::<usize>().ok().and_then(|n| q.options.get(n.checked_sub(1)?).cloned()) };
+                if said.is_none() && !l.is_empty() {
+                    println!("There is no {l} on the list.");
+                    continue;
+                }
+                m.answer_with(id, &q.id, !l.is_empty(), said)?;
+                continue;
+            }
+            match l.to_lowercase() {
                 a if a.starts_with('a') && q.always.is_some() => m.always(id, &q.id)?,
                 a => m.answer(id, &q.id, a.starts_with('y'))?,
             }
