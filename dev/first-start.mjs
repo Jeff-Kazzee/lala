@@ -96,16 +96,17 @@ function recorded(roots) {
   console.log(`     ${rows.length} events, ${Object.keys(name).length} processes started`);
   return out;
 }
-/// Waits the idle minutes, then stops recording. Nothing but this computer may be in it. ::1 port 80 is WebView2 getting
+/// Waits the idle minutes, then stops recording. Nothing but the pretend model and Lala's own page may be in it, so a
+/// resolver or proxy on this computer would show. Port 80 here is WebView2 getting
 /// ready for http://tauri.localhost, the address Lala's page has. The app answers it, and nothing goes there.
-async function quiet() {
+async function quiet(model) {
   await sleep(60 * (process.env.IDLE ?? 5));
   const all = recorded([lala.pid, control.pid]), seen = Object.keys(all[lala.pid]), caught = Object.keys(all[control.pid]).join("\n");
   console.log(`     on purpose: ${caught.replaceAll("\n", ", ")}`);
   for (const what of seen) console.log(`     ${what}, ${all[lala.pid][what]} times`);
   assert.ok(/^curl\.exe > looked up caught\.invalid/m.test(caught) && /^curl\.exe > [\d.:a-f]+ port 443/m.test(caught), "the recorder misses things");
   assert.ok(seen.some((k) => k.startsWith("msedgewebview2.exe")), "the window itself was watched");
-  assert.deepEqual(seen.filter((k) => !/> (127\.|::1 )/.test(k)), [], "something left this computer");
+  assert.deepEqual(seen.filter((k) => k !== `node.exe > 127.0.0.1 port ${model}` && !/^msedgewebview2\.exe > (::1|127\.0\.0\.1) port 80$/.test(k)), [], "something left this computer");
   return seen;
 }
 
@@ -230,7 +231,7 @@ if (hasPi) await step("a first session works, and nothing left this computer", a
   await press("#tail .ask .go");
   await until("the lead to report", "document.querySelector('#old').innerText.includes('All done.')", 90);
   await shot("9-accepted");
-  assert.ok((await quiet()).some((k) => k.startsWith("node.exe > 127.0.0.1")), "the recorder saw Pi talk to the pretend model");
+  assert.ok((await quiet(port)).some((k) => k.startsWith("node.exe > 127.0.0.1")), "the recorder saw Pi talk to the pretend model");
   await close();
 });
 else console.log("SKIP the first session, because Pi is not there");

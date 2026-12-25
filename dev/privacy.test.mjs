@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
+assert.ok(existsSync(process.argv[2]), `${process.argv[2]} is not there. Run dev/test-window first: it builds the app.`);
 const dir = mkdtempSync(join(tmpdir(), "lala-privacy-")), at = (...p) => join(dir, ...p), sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 const json = (p, v) => writeFileSync(at(p), JSON.stringify(v));
 for (const d of ["lala", "pi", "repo"]) mkdirSync(at(d));
@@ -22,9 +23,9 @@ git("init", "-q", "-b", "main"); writeFileSync(at("repo/README.md"), "# Tide Clo
 const old = "Jeff-Kazzee/" + "mazu", links = spawnSync("grep", ["-rIl", ...[".git", ".cache", "target", "node_modules"].map((d) => "--exclude-dir=" + d), old, "."]);
 assert.equal(links.status, 1, `${old} is still in ${links.stdout}`);
 
-// The recorder has to notice somebody who does call out, or its silence means nothing. Both of these lead nowhere.
+// The recorder has to notice somebody who does call out, or its silence means nothing. None of these leads anywhere.
 const recorded = (log, ...cmd) => ["strace", ["-f", "-s", "200", "-e", "trace=connect,sendto,sendmsg,sendmmsg,execve,clone,clone3,fork,vfork", "-e", "signal=none", "-o", at(log), ...cmd]];
-execFileSync(...recorded("control.log", "node", "-e", "require('dns').lookup('caught.invalid', () => {}); require('net').connect(9, '192.0.2.1').on('error', () => {}); require('dgram').createSocket('udp4').send('x', 9, '192.0.2.2'); setTimeout(process.exit, 1500)"));
+execFileSync(...recorded("control.log", "node", "-e", "require('dns').lookup('caught.invalid', () => {}); require('net').connect(9, '192.0.2.1').on('error', () => {}); require('dgram').createSocket('udp4').send('x', 9, '192.0.2.2'); require('net').createServer().listen('/tmp/resolver.sock', () => require('net').connect('/tmp/resolver.sock')); setTimeout(process.exit, 1500)"));
 
 // With a key for a real provider Pi would fetch its model list, if Lala ever forgot to start it offline.
 const PI = "/work/.cache/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js";
@@ -62,13 +63,16 @@ function read(log) {
     const to = l.match(/sin6?_port=htons\((\d+)\).*?(?:inet_addr\("|inet_pton\(AF_INET6, ")([^"]+)/);
     if (to) add(`${to[2]} port ${to[1]}`, p);
     if (/ sendmsg\(/.test(l)) continue; // the window talks to the screen this way, and that is no question
+    // A program on this computer that looks names up or sends for others. The screen and the desktop's own bus are neither.
+    const at = l.match(/connect\(.*sun_path=(@?"[^"]+)".* = 0$/)?.[1].replace('"', '');
+    if (at && !/X11-unix|dbus|\/bus|at-spi/.test(at)) add("socket " + at, p);
     // A question to a name server: twelve bytes, then the name with a length before each part.
     for (const [, q] of l.matchAll(/\\1(?:\\0){6}((?:\\[0-7]{1,3}|\\[tnvfr]|[^\\"])+?)\\0/g)) add("looked up " + q.replace(/\\([0-7]{1,3}|[tnvfr])/g, ".").slice(1), p);
   }
   return { seen, programs: [...programs], out: Object.keys(seen).filter((to) => to !== `127.0.0.1 port ${port}`) };
 }
 const control = read("control.log"), { seen, programs, out } = read("lala.log");
-assert.ok(["192.0.2.1 port 9", "192.0.2.2 port 9"].every((o) => control.out.includes(o)) && control.out.some((o) => /caught.invalid/.test(o)), "the recorder misses things: " + control.out);
+assert.ok(["192.0.2.1 port 9", "192.0.2.2 port 9", "socket /tmp/resolver.sock"].every((o) => control.out.includes(o)) && control.out.some((o) => /caught.invalid/.test(o)), "the recorder misses things: " + control.out);
 console.log("programs started: " + programs.join(", "));
 for (const [to, by] of Object.entries(seen)) console.log(`${to}: ${[...by].join(", ")}`);
 assert.ok(programs.includes("node (Pi)") && programs.includes("WebKitNetworkProcess"), "Pi and the window were both watched");
