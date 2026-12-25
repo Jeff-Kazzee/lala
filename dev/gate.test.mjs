@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 let hook;
 const cwd = mkdtempSync(join(tmpdir(), "gate-")), home = mkdtempSync(join(tmpdir(), "gate-home-"));
@@ -25,10 +25,10 @@ const modelRegistry = {
     return { result: async () => ({ provider: m.provider, model: m.id, usage: { input: 9 }, stopReason: says ? "stop" : "error", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: says }] }) };
   },
 };
-const held = async (toolName, input, rules = []) => {
+const held = async (toolName, input, rules = [], isProjectTrusted) => {
   [last, judged, told] = [undefined, [], {}];
   const ui = { input: async (title, what) => (assert.equal(title, "mazu:may"), assert.ok(JSON.parse(what).text), JSON.stringify({ rules, asked: "ship it" })), confirm: async (_t, what) => ((last = JSON.parse(what)), false), setStatus: (k, v) => (told[k] = JSON.parse(v)) };
-  const r = await hook({ toolName, input }, { cwd, ui, model, modelRegistry });
+  const r = await hook({ toolName, input }, { cwd, ui, model, modelRegistry, isProjectTrusted });
   assert.equal(!!last, r?.block === true);
   return !!last;
 };
@@ -96,10 +96,28 @@ assert.equal(last.rule.kind, "folder");
 await held("write", { path: "/c.txt" });
 assert.equal(last.rule, null, "never a whole disk");
 // Nothing on the list reaches Mazu's or Pi's own settings.
-for (const [n, i] of [["write", { path: join(home, "allowed.json") }], ["edit", { path: join(home, "pi/settings.json") }], ["bash", { command: "echo [] > ~/Mazu/allowed.json" }], ["bash", { command: "rm ~/.pi/agent/auth.json" }]]) {
+const mazu = basename(home), up = relative(cwd, home), run = (command) => ["bash", { command }];
+process.env.SOME = home;
+for (const [n, i] of [["write", { path: join(home, "allowed.json") }], ["edit", { path: join(home, "pi/settings.json") }], ["write", { path: join(home, "sessions/s1/session.json") }], run("echo [] > ~/Mazu/allowed.json"), run("rm ~/.pi/agent/auth.json"),
+  run(`cp mode.json ${home}/settings.json`), run(`sed -i s/auto/full/ ${home}/ensembles/build.toml`), run(`echo hi > "${home}/settings.json"`), run(`cd ${home} && echo hi > settings.json`), run(`cd ${tmpdir()}; cp a ${mazu}/settings.json`), run(`cp a ${up}/settings.json`),
+  run("cp a $SOME/settings.json"), run("cp a \"${SOME}\"/settings.json"), run(`cp a ${home}/sett""ings.json`), run(`cp a ${home.replace("gate", "ga\\te")}/settings.json`), run(`node -e "fs.writeFileSync('${home}/settings.json','')"`), run(`install --target=${home} settings.json`),
+  run(`cp a ${home}/pi/extensions/x.ts`), run("cp a link/" + mazu + "/settings.json"), run(`echo x >> ${home}/sessions/s1/session.json`)]) {
   assert.equal(await held(n, i, ["*", "."]), true, JSON.stringify(i));
   assert.equal(last.rule, null, JSON.stringify(i));
+  assert.ok(last.why.includes("own settings"), JSON.stringify(i));
 }
+// The session's notes and the project's copy are in Mazu's folder too, but they are no settings.
+for (const c of [`cat ${home}/sessions/s1/goal.md | head`, `node ${home}/work/s1/x.js`]) {
+  await held("bash", { command: c });
+  assert.equal(last.why, "runs a command", c);
+}
+// Pi runs what a trusted project keeps in .pi, so an agent can't put something there by itself.
+for (const [n, i] of [["write", { path: ".pi/extensions/x.ts" }], run("cp x.ts .pi/extensions/"), run("mkdir -p in && cd in && cp ../x ../.pi/settings.json")])
+  assert.deepEqual([await held(n, i, ["*", "."], () => true), last?.rule, last?.why.includes("own settings")], [true, null, true], JSON.stringify(i));
+// Sign-ins and keys, by any tool that shows a file.
+for (const [n, i] of [["read", { path: "~/.ssh/id_ed25519" }], ["grep", { path: "~/.ssh", pattern: "x" }], ["read", { path: join(home, "pi/auth.json") }], run("cat ~/.pi/agent/auth.json"), run(`cat ${home}/pi/auth.json`), run("cd ~/.ssh && cat id_ed25519")])
+  assert.deepEqual([await held(n, i, ["cat *"]), last?.why], [true, "opens sign-ins or keys"], JSON.stringify(i));
+for (const p of ["~/.ssh/config", "/etc/hosts", "a.txt"]) assert.equal(await held("read", { path: p }), false, p);
 
 // Planning changes nothing, so there is nothing to say yes to yet.
 await start("plan", undefined, "lead");

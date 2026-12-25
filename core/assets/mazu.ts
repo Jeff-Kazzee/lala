@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 
 const role = process.env.MAZU_ROLE ?? "", mode = process.env.MAZU_MODE ?? "auto";
+const keys = /\.ssh[\\/](?!config\b|known_hosts\b)|\.aws[\\/]credentials|\.netrc\b|\.git-credentials|\.(codex|grok)[\\/]auth|\.claude[\\/]\.credentials|\bgh[\\/]hosts\.yml|\.pi[\\/]+agent[\\/]+auth\.json/i;
 const asksFirst: [RegExp, string][] = [
   [/\bgit(\s+-{1,2}\S+(\s+[^-\s]\S*)?)*\s+push\b/i, "sends code to a remote"],
   [/\b(npm|pnpm|yarn|bun|cargo|gem|twine|poetry|uv)\b[^|;&\n]*\bpublish\b/i, "publishes a package"],
@@ -22,7 +23,7 @@ const asksFirst: [RegExp, string][] = [
   [/\b(sudo|doas|runas)\b/i, "uses admin rights"],
   [/(?<!\.)\b(ssh|scp|rsync|sftp)\b/i, "reaches another computer"],
   [/(^|[;&|(]\s*)(pi|claude|codex|grok|opencode|gemini|aider)\s+(?!(-v|--version|-h|--help)\b)/i, "starts another agent, which Mazu can't watch"],
-  [/\.ssh[\\/](?!config\b|known_hosts\b)|\.aws[\\/]credentials|\.netrc\b|\.git-credentials|\.(codex|grok)[\\/]auth|\.claude[\\/]\.credentials|\bgh[\\/]hosts\.yml/i, "opens sign-ins or keys"],
+  [keys, "opens sign-ins or keys"],
   [/\bcurl\b[^|;\n]*(\s(-X|--request)[\s=]*(POST|PUT|PATCH|DELETE)|\s(-d|--data\S*|-F|--form|-T|--upload-file)\b)/i, "sends data out"],
 ];
 
@@ -59,9 +60,29 @@ const outside = (cwd: string, p: string) => {
 };
 
 // Where Mazu and Pi keep their own settings. Only the user changes those, whatever the mode and the list say.
-const homes = [process.env.MAZU_HOOKS ? dirname(process.env.MAZU_HOOKS) : "", process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent")].filter(Boolean);
-const ours = (p: string) => homes.some((h) => !outside(h, p)) && !/^(sessions|work)([\\/]|$)/.test(relative(real(homes[0]), real(p)));
+const piHome = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), homes = [process.env.MAZU_HOOKS ? dirname(process.env.MAZU_HOOKS) : "", piHome].filter(Boolean);
 const oursIn = /\b(allowed|hooks)\.json\b|\.pi[\\/]+agent\b/i;
+// A session's copy of the project and its notes are not settings. The .pi folder of a trusted project is: Pi runs what is in it.
+const ours = (p: string, trusted: string) => (!!trusted && !outside(join(trusted, ".pi"), p))
+  || (homes.some((h) => !outside(h, p)) && !/^(work([\\/]|$)|sessions([\\/](?!.*\.jsonl?$)|$))/i.test(relative(real(homes[0]), real(p))));
+const isKey = (p: string) => keys.test(p) || keys.test(real(p)) || real(p) === real(join(piHome, "auth.json"));
+
+/// Every path a command may mean: variables filled in, quotes off, and each `cd` followed.
+const paths = (c: string, cwd: string): string[] => {
+  const filled = c.replace(/\$\{?(?:env:)?(\w+)\}?|%(\w+)%/gi, (all, a, b) => ((a ?? b) === "HOME" ? homedir() : process.env[a ?? b]) ?? all);
+  const bare = process.platform === "win32" ? filled : filled.replace(/\\(.)/g, "$1");
+  const found = new Set([...bare.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => at(cwd, m[1] ?? m[2])));
+  for (const quote of ["", " "]) {
+    let here = cwd;
+    for (const part of bare.replace(/["']/g, quote).split(/[;|&\r\n]+/)) {
+      const words = part.split(/[\s()<>=,`]+/).map((w) => (w.startsWith("-") ? w.replace(/^[^\\/]*/, "") : w)).filter(Boolean);
+      words.forEach((w) => found.add(at(here, w)));
+      const cd = words.findIndex((w) => /^(cd|chdir|pushd|set-location|sl)$/i.test(w));
+      if (cd >= 0) here = at(here, words[cd + 1] ?? "~");
+    }
+  }
+  return [...found];
+};
 
 // What "Always allow" offers for a command: its first two words, or the exact command when that would allow too much.
 const wraps = /^(sh|bash|zsh|fish|dash|cmd|powershell|pwsh|env|xargs|eval|exec|time|nohup|npx|bunx|rm|mv|cp|dd|kill|chmod|chown)(\.exe)?$/i;
@@ -200,11 +221,12 @@ export default function (pi: any) {
   };
 
   /// Why this call has to wait, or nothing when it may go. A string says it can't happen at all.
-  const check = (e: any, cwd: string): Held | string | undefined => {
+  const check = (e: any, cwd: string, trusted: string): Held | string | undefined => {
     if (e.toolName === "bash" || e.toolName === "powershell") {
       const what = String(e.input.command ?? ""), text = what.trim(), run = { what, text, kind: "run" };
-      if (oursIn.test(what) && !plainly(what)) return { why: "touches Mazu's or Pi's own settings", what };
-      const hit = asksFirst.find(([r]) => r.test(what));
+      const named = paths(what, cwd);
+      if (!plainly(what) && (oursIn.test(what) || named.some((p) => ours(p, trusted)))) return { why: "touches Mazu's or Pi's own settings", what };
+      const hit = asksFirst.find(([r]) => r.test(what)) ?? (named.some(isKey) ? [keys, "opens sign-ins or keys"] as const : undefined);
       if (hit) return { ...run, why: hit[1], rule: text, hit: hit[0], loud: true };
       return (mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd)) ? { ...run, why: "runs a command", rule: offer(text) } : undefined;
     }
@@ -217,11 +239,12 @@ export default function (pi: any) {
       return { why: "uses a connected service", what: `${far}\n${JSON.stringify(e.toolName === "mcp" ? (e.input.args ?? {}) : e.input, null, 1)}`, kind: "tool", text: far, rule: far, loud: true };
     }
     if (helper) return { why: "starts another agent, which Mazu can't watch", what: `${e.toolName}\n${JSON.stringify(e.input, null, 1)}`, kind: "tool", text: e.toolName, rule: e.toolName, loud: true };
+    // The other tools only read, and Mazu has no say over what is read, except for this.
+    if ((e.toolName === "read" || e.toolName === "grep") && [e.input.path ?? ".", join(e.input.path ?? ".", "_")].some((p) => isKey(at(cwd, p)))) return { why: "opens sign-ins or keys", what: String(e.input.path) };
     if (e.toolName === "write" || e.toolName === "edit") {
-      const what = String(e.input.path ?? "");
+      const what = String(e.input.path ?? ""), place = real(at(cwd, what)), text = dirname(place);
+      if (ours(place, trusted)) return { why: "changes Mazu's or Pi's own settings", what };
       if (outside(cwd, what)) {
-        const place = real(at(cwd, what)), text = dirname(place);
-        if (ours(place)) return { why: "changes Mazu's or Pi's own settings", what };
         return { why: "changes a file outside this project", what, loud: true, kind: "folder", text, rule: text === dirname(text) || text === homedir() ? undefined : text };
       }
       if (mode === "ask") return { why: "changes a file", what, kind: "folder", text: ".", rule: "." };
@@ -232,7 +255,7 @@ export default function (pi: any) {
     const no = (await run("before", ctx.cwd, e.toolName, e.input)).find(Boolean);
     if (no) return { block: true, reason: no };
     if (mode === "full") return;
-    const h = check(e, ctx.cwd ?? process.cwd());
+    const cwd = ctx.cwd ?? process.cwd(), h = check(e, cwd, ctx.isProjectTrusted?.() ? cwd : "");
     if (!h) return;
     if (typeof h === "string") return { block: true, reason: h };
     let note = "";
