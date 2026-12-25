@@ -530,7 +530,7 @@ impl Mazu {
             if let Some(r) = &s.run
                 && let Ok(e) = ensemble::load(&dir, &r.ensemble)
             {
-                let (e, on) = (e.called(&r.crew), live(Lane::Ensemble));
+                let (e, on) = (e.called(s.crew(&r.ensemble)), live(Lane::Ensemble));
                 let open = on.is_some() || (r.phase == Phase::Decide || s.asks.iter().any(|a| a.kind == Kind::More));
                 for m in open.then_some([&e.worker, &e.checker]).into_iter().flatten() {
                     let mine = on.filter(|a| a.who == m.name);
@@ -852,7 +852,7 @@ impl Mazu {
         }
         let theme = self.settings().names;
         if !plan && !theme.is_empty() {
-            let taken: Vec<String> = hold(&self.book).sessions.values().filter(|x| x.id != s.id && !x.settled).filter_map(|x| x.run.as_ref()).flat_map(|r| &r.crew).map(|n| n.name.clone()).take(40).collect();
+            let taken: Vec<String> = hold(&self.book).sessions.values().filter(|x| x.id != s.id && !x.settled).flat_map(|x| x.crews.values().flatten()).map(|n| n.name.clone()).take(40).collect();
             let taken = if taken.is_empty() { String::new() } else { format!(" These are taken in other sessions: {}.", taken.join(", ")) };
             system += &format!("\n{}\nThe theme: {theme}.{taken}\n", include_str!("../assets/names.md").trim());
         }
@@ -970,10 +970,11 @@ impl Mazu {
         // The same ensemble keeps its names for the whole session, unless the lead gives new ones.
         let given = e.crew(names);
         let misfit = if names.is_empty() || given.is_some() { "" } else { " Those names didn't fit: Mazu needs two different ones, each one or two short words made of letters." };
-        let kept = || s.run.as_ref().filter(|r| r.ensemble == kind).map(|r| r.crew.clone()).unwrap_or_default();
+        let kept = || s.crews.get(kind).cloned().unwrap_or_default();
         let crew = if self.settings().names.is_empty() { vec![] } else { given.unwrap_or_else(kept) };
         let e = e.called(&crew);
         self.edit(id, |s| {
+            if crew.is_empty() { s.crews.remove(kind); } else { s.crews.insert(kind.into(), crew); }
             s.base = base;
             // A new ensemble replaces an unanswered question about the last one.
             s.asks.retain(|a| !matches!(a.kind, Kind::More | Kind::End));
@@ -991,7 +992,6 @@ impl Mazu {
                 summary: String::new(),
                 findings: String::new(),
                 resume: false,
-                crew,
             });
         })?;
         self.start(id, Lane::Ensemble);
@@ -1004,7 +1004,7 @@ impl Mazu {
         loop {
             let s = self.get(id)?;
             let Some(r) = s.run.clone() else { return Ok(()) };
-            let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?.called(&r.crew);
+            let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?.called(s.crew(&r.ensemble));
             if !matches!(r.phase, Phase::Work | Phase::Check) {
                 return Ok(());
             }
@@ -1150,7 +1150,7 @@ impl Mazu {
     fn finish(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let s = self.get(id)?;
         let r = s.run.clone().ok_or("There is nothing to finish.")?;
-        let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?.called(&r.crew);
+        let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?.called(s.crew(&r.ensemble));
         let own = self.own(id);
         let mut line = format!("{} finished in {} {}.", e.name, r.round, if r.round == 1 { "round" } else { "rounds" });
         if own.is_dir() && !tools::git(&own, &["status", "--porcelain"])?.is_empty() {

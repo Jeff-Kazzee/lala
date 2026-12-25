@@ -164,7 +164,7 @@ fn members_go_by_the_names_the_lead_gives_them() {
     let w = world();
     let m = w.open();
     let p = m.add_project(&w.repo).unwrap().id;
-    let crew = |id: &str| m.session(id).unwrap().run.unwrap().crew.into_iter().map(|n| (n.role, n.name)).collect::<Vec<_>>();
+    let crew = |id: &str| m.session(id).unwrap().crew("build").to_vec().into_iter().map(|n| (n.role, n.name)).collect::<Vec<_>>();
     let both = |a: &str, b: &str| vec![("Builder".to_string(), a.to_string()), ("Checker".to_string(), b.to_string())];
     let id = m.new_session(&p, "Make hello.txt. It should fail once. push case-names").unwrap();
     let q = asked(&m, &id, Kind::Gate);
@@ -184,15 +184,20 @@ fn members_go_by_the_names_the_lead_gives_them() {
     until(&m, &id, "everyone to rest", |m| !m.busy());
     m.send_ensemble(&id, "build", "again", &[]).unwrap();
     assert_eq!(crew(&id), both("Petrel", "Tern"));
-    let again = |names: &[&str]| {
+    let send = |kind: &str, names: &[&str]| {
         m.stop(&id);
         until(&m, &id, "it to stop", |m| !m.busy());
-        m.send_ensemble(&id, "build", "again", &names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap()
+        m.send_ensemble(&id, kind, "again", &names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap()
     };
+    let again = |names: &[&str]| send("build", names);
     assert!(again(&["Mazu", "Tern"]).contains("didn't fit"));
     assert_eq!(crew(&id), both("Petrel", "Tern"));
     assert!(again(&["Gannet", "Auk"]).starts_with("Build is out: Gannet works, Auk checks."));
     assert_eq!(crew(&id), both("Gannet", "Auk"));
+    // Another ensemble in between has its own two, and this one is still the same when it comes back.
+    assert!(send("research", &["Heron", "Ibis"]).starts_with("Research is out: Heron works, Ibis checks."));
+    assert!(again(&[]).starts_with("Build is out: Gannet works, Auk checks."));
+    assert!(send("research", &[]).starts_with("Research is out: Heron works, Ibis checks."));
     // The user can turn names off, and a theme is one short line.
     m.set(Settings { names: String::new(), ..m.settings() }).unwrap();
     assert!(again(&["Gannet", "Auk"]).starts_with("Build is out: Builder works, Checker checks."));

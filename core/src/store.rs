@@ -3,6 +3,7 @@ use crate::guard::Rule;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::Write;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -119,9 +120,6 @@ pub struct Run {
     pub findings: String,
     /// The turn in this phase was cut short, so carry on instead of starting it over.
     pub resume: bool,
-    /// The names of the worker and the checker. Empty means they go by their roles.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub crew: Vec<Named>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -144,9 +142,19 @@ pub struct Session {
     pub mode: Mode,
     #[serde(default)]
     pub pinned: bool,
+    /// What the members of each ensemble are called here. One that isn't in it goes by its roles.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub crews: BTreeMap<String, Vec<Named>>,
     /// How many tokens the lead's memory holds.
     #[serde(default)]
     pub context: u64,
+}
+
+impl Session {
+    /// The names of an ensemble's worker and checker. Empty means they go by their roles.
+    pub fn crew(&self, ensemble: &str) -> &[Named] {
+        self.crews.get(ensemble).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// A message for the lead, with its pictures as files in the session folder.
