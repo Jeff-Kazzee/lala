@@ -5,7 +5,7 @@
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "label": "main", "title": "Lala", "width": 1440, "height": 900, "minWidth": 380, "minHeight": 560, "backgroundColor": "#1d1628", "dragDropEnabled": false, "zoomHotkeysEnabled": true }],
+    "windows": [{ "label": "main", "title": "Lala", "width": 1440, "height": 900, "minWidth": 380, "minHeight": 560, "backgroundColor": "#1d1628", "dragDropEnabled": false, "zoomHotkeysEnabled": true, "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --disable-component-update --no-proxy-server --host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE *.localhost\"" }],
     "security": { "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost" }
   },
   "bundle": { "active": true, "targets": ["nsis", "dmg", "deb", "rpm"], "resources": ["THIRD-PARTY.txt"], "category": "DeveloperTool", "shortDescription": "One lead agent, small teams, and your yes", "macOS": { "signingIdentity": "-" }, "icon": ["icons/32x32.png", "icons/16x16.png", "icons/48x48.png", "icons/64x64.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"] }

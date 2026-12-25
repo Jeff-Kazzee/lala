@@ -1,0 +1,38 @@
+# Privacy
+
+Lala collects nothing. It has no account, no tracking, no crash reports and no update check, and the people who make it never hear from it. Your chats, notes and settings are plain files in `~/Lala` on your computer.
+
+Agents need a model, though, and you may connect other services. This is what leaves the computer, when, and who gets it.
+
+| What | When | Who gets it |
+|---|---|---|
+| Your messages, and the files, pictures and command results agents read | While agents work, and when a schedule starts a session | The model you picked. A model on your own computer keeps all of it there |
+| A risky step, the contents of a file it would write, and what you wrote in the session | In Auto, before that step runs | The judge: the session's own model, or the one you picked under Setup, Guardrails |
+| Whatever a command sends, for example `npm install` or `git push` | When an agent or you run it | Whoever that command talks to |
+| Your sign-in | When you add an account | That provider |
+| The words you search for | When you search for a plugin | npm |
+| Which package you want | When you add a plugin | npm |
+| Which repositories you ask about | When you open Issues or Pull requests, with a project that is on GitHub | GitHub, through the `gh` program and your sign-in there |
+| A branch, or a pull request | When you press the button for it | GitHub, or wherever your project is kept |
+| A question about how much of your plan is used | When you open Usage | Anthropic, OpenAI, xAI or OpenCode, through their own programs, and only the ones you have installed |
+| What an agent asks a server or plugin | When you added one and it is on | That server, or whoever the plugin talks to |
+
+A link you click opens in your browser.
+
+## Pi
+
+Pi in a terminal asks pi.dev for its newest version and its list of models, and it can download two small search tools from GitHub. Lala starts Pi with all of that switched off. It stays on when you run `pi` yourself, and `PI_OFFLINE=1` turns it off there. *Update Pi and its plugins* in Setup runs `pi update`, which needs the internet.
+
+Pi has a setting to send usage statistics to its makers. It is off unless you turn it on, under Setup, Behaviour.
+
+## The window
+
+On Linux the window connects to nothing.
+
+On Windows it is drawn by WebView2, which is part of Windows and made by Microsoft. Left alone, it sends Microsoft a random ID and asks for updates to its parts. Lala turns both off, and lets it look up no address on the internet. Two things are not in Lala's hands: Windows [may send Microsoft data about WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy), which follows *Diagnostic data* in Windows Settings, and a report if WebView2 itself crashes. If your Windows doesn't have WebView2 yet, Lala's installer downloads it from Microsoft.
+
+On a Mac we have not measured the window yet.
+
+## How we know
+
+Before a release we record every connection that Lala and everything it starts make, on Linux and on Windows: from the start, through a whole session with a pretend model, to five idle minutes. The only one allowed is to that model. Run it yourself with `dev/test-privacy`, or read `dev/first-start.mjs` for Windows.

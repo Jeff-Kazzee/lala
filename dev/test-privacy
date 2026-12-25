@@ -1,0 +1,10 @@
+#!/bin/sh
+# Prove that Lala and Pi talk to nobody but the model. Opens the real window, runs a session with the pretend model,
+# leaves the window open for five minutes, and records every connection of every process on the way.
+# Run dev/test and dev/test-window first: they fetch the pinned Pi and build the app. IDLE=1 waits one minute instead.
+cd "$(dirname "$0")/.." && docker build -q -t lala-privacy - >/dev/null <<'D' || exit 1
+FROM lala-dev
+RUN apt-get update && apt-get install -y --no-install-recommends strace
+D
+exec docker run --rm -i --init --shm-size=1g -u "$(id -u):$(id -g)" -e IDLE -v "$PWD:/work" lala-privacy \
+  xvfb-run -a -s "-screen 0 1440x900x24" node dev/privacy.test.mjs /work/target/debug/lala-app

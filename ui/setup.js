@@ -36,6 +36,7 @@ export function closeSetup() {
   lay();
   again?.();
   again = null;
+  refreshNow();
   $("#m").focus();
 }
 
@@ -164,7 +165,7 @@ const draws = {
       item("Panes", "Drag the lines between them to resize. Drag the small handle on top of one to move it, or click it.", changed() ? btn("Put them back", 'data-do="panes"') : "") +
       item("Tell me when something needs me", "A notice from your computer, only while Lala is in the background.", sw(s.notify, 'data-do="notify"', "Tell me when something needs me")) +
       `<h2>Keys</h2><dl class="keys">${[["Go anywhere", "Ctrl K"], ["New session", "Ctrl N"], ["Pick a model", "Ctrl L"], ["Next thinking level", "Alt T"], ["Next mode", "Alt M"], ["Next or previous session", "Alt ↓ ↑"], ["Files, changes, terminal", "Alt 1 2 3"], ["Terminal", "Ctrl `"], ["Hide the right side", "Ctrl B"], ["Settle", "Ctrl E"], ["Setup", "Ctrl ,"], ["Bigger or smaller", "Ctrl + −"], ["New line", "Shift Enter"]].map(([t, x]) => `<dt>${t}</dt><dd>${key(x)}</dd>`).join("")}</dl>
-      <p class="note">Lala keeps everything in ${E(own?.home ?? "")}.</p>`;
+      <p class="note">Lala keeps everything in ${E(own?.home ?? "")} and reports to nobody. ${btn("What leaves this computer", 'data-url="https://github.com/Jeff-Kazzee/lala/blob/HEAD/PRIVACY.md"')}</p>`;
   },
   why: () => `<div class="why"><canvas aria-hidden="true"></canvas><h1>Why Lala</h1>
       <p>Lala (${written}) is Chinese slang for lesbian. This app is a small celebration of gay culture, in China and everywhere.</p>
