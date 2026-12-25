@@ -1,6 +1,6 @@
 // The box you write in: which model answers, how much agents may do, commands, files, pictures, and what is waiting.
 import { E } from "./text.js";
-import { $, ask, big, call, did, follow, following, list, menu, popKey, put, refill, toast, unfollow } from "./kit.js";
+import { $, ask, big, call, did, follow, following, invoke, list, menu, popKey, put, refill, toast, unfollow } from "./kit.js";
 import { V, act, cur, inProject, pick, project, refreshNow, session, side, start } from "./app.js";
 import { openSetup } from "./setup.js";
 import { back, changed, swap, swapped, wide } from "./panes.js";
@@ -12,6 +12,8 @@ const box = $("#m");
 /// What Pi last said, by project. "" is for no project.
 export const pi = {};
 const reading = {};
+/// Why Pi didn't start when it was last read, or nothing.
+export let stopped = null;
 export const at = () => session()?.project ?? project ?? "";
 const known = (p = at()) => pi[p] ?? pi[""] ?? Object.values(pi)[0];
 
@@ -19,8 +21,11 @@ const known = (p = at()) => pi[p] ?? pi[""] ?? Object.values(pi)[0];
 export async function readPi(p = at(), fresh = false) {
   if (reading[p]) return reading[p];
   const get = async (fresh) => {
-    const v = await call("look", { project: p || null, fresh });
-    if (v) { pi[p] = v; bar(); refill(); }
+    const v = await invoke("look", { project: p || null, fresh }).catch((e) => {
+      stopped = /^(Couldn't start Pi|Pi stopped early)/.test(e) ? String(e) : null;
+      if (!stopped || cur) toast(String(e)); // the new-session screen says the other
+    });
+    if (v) { stopped = null; pi[p] = v; bar(); refill(); }
     return v;
   };
   reading[p] = (async () => {

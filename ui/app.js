@@ -5,7 +5,7 @@ import { mark as heart, written } from "./wedding/heart.js";
 import { wanted, wed } from "./wedding/opening.js";
 import { E, inline, md, diff } from "./text.js";
 import { $, $$, ago, ask, big, call, calm, clock, copy, day, dayIn, did, invoke, listen, menu, put, toast, undoIt } from "./kit.js";
-import { bar, boxKey, centre, cycleMode, cycleThinking, givePics, pi, pickMode, pickModel, plus, readPi, runOwn, starting, takePics, thumbs, tidy } from "./compose.js";
+import { bar, boxKey, centre, cycleMode, cycleThinking, givePics, pi, pickMode, pickModel, plus, readPi, runOwn, starting, stopped, takePics, thumbs, tidy } from "./compose.js";
 import { closeSetup, deskEvent, isOpen, openSetup, redraw } from "./setup.js";
 import { openTerm, termEvent, termGone } from "./term.js";
 import { lay, swap, swapped, wide } from "./panes.js";
@@ -257,7 +257,14 @@ function tail() {
 }
 
 /// Without a model nothing works either, but only Pi knows if there is one.
-const needs = () => (missing.length || pi[project ?? ""]?.models.length !== 0 ? missing : [{ name: "A model", why: "Pi is ready. Now it needs a model to think with: a plan you already pay for, an API key, or a model on your own computer.", go: "Choose one in Setup" }]);
+const needs = () => (missing.length || pi[project ?? ""]?.models.length !== 0 ? missing : [{ title: "A model is missing", why: "Pi is ready. Now it needs a model to think with: a plan you already pay for, an API key, or a model on your own computer.", go: "Choose one in Setup" }]);
+
+/// Read Pi, and show what that says about it. A Pi that doesn't start needs the same help as none.
+async function reread(anew) {
+  await readPi(undefined, anew);
+  missing = (await call("ready", { stopped })) ?? [];
+  if (!cur) fresh();
+}
 
 /// The new-session screen.
 function fresh() {
@@ -267,7 +274,7 @@ function fresh() {
   for (const id of ["#stop", "#settle", "#more"]) $(id).hidden = true;
   $("#old").innerHTML = "";
   const lacks = needs();
-  put($("#tail"), `<section class="fresh">${lacks.length ? `<div class="ask">${lacks.map((m) => `<h3>${E(m.name)} is missing</h3><p>${E(m.why)}</p>${m.how ? `<p>${inline(m.how)}</p>` : ""}${m.line ? `<pre>${E(m.line)}</pre>` : ""}${m.then ? `<p>${inline(m.then)}</p>` : ""}`).join("")}<div>${lacks[0].go ? `<button class="btn go" id="sign-in">${E(lacks[0].go)}</button>` : '<button class="btn quiet" id="again">Look again</button>'}</div></div>` : ""}<h2>${V.projects.length ? "Which project?" : "Start with a project"}</h2>${V.projects.length ? `<div class="pick">${V.projects.map((p) => `<button data-p="${E(p.id)}" data-k="p ${E(p.id)}" aria-pressed="${p.id === project}" title="${E(p.path)}">${E(p.name)}</button>`).join("")}</div>` : '<p class="note">A project is a folder on this computer. Lala reads it, and sends small teams to do the work.</p>'}<button class="${V.projects.length ? "link" : "btn go"}" id="add">Add a project</button></section>`);
+  put($("#tail"), `<section class="fresh">${lacks.length ? `<div class="ask">${lacks.map((m) => `<h3>${E(m.title)}</h3><p>${E(m.why)}</p>${m.how ? `<p>${inline(m.how)}</p>` : ""}${m.line ? `<pre>${E(m.line)}</pre>` : ""}${m.then ? `<p>${inline(m.then)}</p>` : ""}`).join("")}<div>${lacks[0].go ? `<button class="btn go" id="sign-in">${E(lacks[0].go)}</button>` : '<button class="btn quiet" id="again">Look again</button>'}</div></div>` : ""}<h2>${V.projects.length ? "Which project?" : "Start with a project"}</h2>${V.projects.length ? `<div class="pick">${V.projects.map((p) => `<button data-p="${E(p.id)}" data-k="p ${E(p.id)}" aria-pressed="${p.id === project}" title="${E(p.path)}">${E(p.name)}</button>`).join("")}</div>` : '<p class="note">A project is a folder on this computer. Lala reads it, and sends small teams to do the work.</p>'}<button class="${V.projects.length ? "link" : "btn go"}" id="add">Add a project</button></section>`);
   bar();
 }
 
@@ -493,7 +500,7 @@ export async function pick(id) {
     fresh();
     body();
     go("chat");
-    readPi().then(() => cur || fresh());
+    reread();
     return box.focus();
   }
   const [page, l] = await Promise.all([call("chat", { id }), call("list_files", { id })]);
@@ -566,7 +573,7 @@ const clicks = {
   pm: (d, el) => projectMenu(d.pm, el),
   s: (d) => pick(d.s),
   new: (d) => start(d.new),
-  p: (d) => { project = d.p; fresh(); readPi().then(() => cur || fresh()); if (right === "term") side("term"); box.focus(); },
+  p: (d) => { project = d.p; fresh(); reread(); if (right === "term") side("term"); box.focus(); },
   f: (d) => openFile(d.f, d.note === undefined || d.note === "1"),
   pic: (d) => openFile(d.pic, true),
   yes: (d) => call("answer", { id: cur, ask: d.yes, yes: true, text: d.text ?? document.getElementById("field-" + d.yes)?.value ?? null }),
@@ -598,7 +605,7 @@ const clicks = {
 const buttons = {
   older: () => { older = true; left(); },
   add: async () => { const p = await addProject(); if (p) start(p.id); },
-  again: async () => { missing = (await call("ready")) ?? []; fresh(); await readPi(); if (!cur) fresh(); },
+  again: async () => { missing = (await call("ready")) ?? []; fresh(); await reread(true); },
   "sign-in": () => openSetup("models"),
   give: () => {
     const { k, x, repo } = view;

@@ -31,8 +31,8 @@ fn view(m: M) -> Res<View> {
 }
 
 #[tauri::command(async)]
-fn ready(m: M) -> Vec<Value> {
-    tools::ready(m.get().is_ok_and(|m| m.projects().iter().any(|p| p.repo.is_some())))
+fn ready(m: M, stopped: Option<String>) -> Vec<Value> {
+    tools::ready(m.get().is_ok_and(|m| m.projects().iter().any(|p| p.repo.is_some())), stopped.as_deref())
 }
 
 #[derive(serde::Serialize)]

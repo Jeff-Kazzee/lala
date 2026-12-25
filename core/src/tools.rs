@@ -67,10 +67,11 @@ pub fn find(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// What is missing, what it is for and the exact way to get it. `github` is whether a project is on GitHub.
-pub fn ready(github: bool) -> Vec<Value> {
+/// What is missing, what it is for and the exact way to get it. `github` is whether a project is on GitHub, `stopped` what
+/// went wrong when a Pi that is there was started.
+pub fn ready(github: bool, stopped: Option<&str>) -> Vec<Value> {
     let gone = |n: &str| find(n).is_none();
-    let no_pi = gone("pi") && std::env::var_os("LALA_PI").is_none();
+    let no_pi = stopped.is_some() || (gone("pi") && std::env::var_os("LALA_PI").is_none());
     let (place, line) = if cfg!(windows) {
         ("Open the Start menu, type PowerShell and open it", "powershell -c \"irm https://pi.dev/install.ps1 | iex\"")
     } else {
@@ -78,18 +79,19 @@ pub fn ready(github: bool) -> Vec<Value> {
     };
     let mut all = Vec::new();
     if no_pi {
+        let why = stopped.map(|s| format!("Pi is on this computer, but it doesn't start, and nothing works without it. {s}"));
         all.push(json!({
-            "name": "Pi", "why": "Lala is the window. Pi is the free program behind it that runs the agents, so nothing works without it.",
-            "how": format!("{place}. Paste this line, press Enter, and say yes to what it asks:"), "line": line,
+            "title": stopped.map_or("Pi is missing", |_| "Pi doesn't start"), "why": why.as_deref().unwrap_or("Lala is the window. Pi is the free program behind it that runs the agents, so nothing works without it."),
+            "how": format!("{}{place}. Paste this line, press Enter, and say yes to what it asks:", stopped.map_or("", |_| "Install it again. ")), "line": line,
             "then": "It comes from https://pi.dev. When it is done, come back and press Look again.",
         }));
     }
     // On Windows the line above brings Git too.
     if gone("git") && !(no_pi && cfg!(windows)) {
-        all.push(json!({"name": "Git", "why": "Git gives each session its own copy of your project, so your files stay as they are until you say yes.", "how": "Get it at https://git-scm.com/downloads, then press Look again."}));
+        all.push(json!({"title": "Git is missing", "why": "Git gives each session its own copy of your project, so your files stay as they are until you say yes.", "how": "Get it at https://git-scm.com/downloads, then press Look again."}));
     }
     if github && !no_pi && gone("gh") {
-        all.push(json!({"name": "GitHub CLI", "why": "It shows your issues and pull requests here. Everything else works without it.", "how": "Get it at https://cli.github.com, then press Look again."}));
+        all.push(json!({"title": "GitHub CLI is missing", "why": "It shows your issues and pull requests here. Everything else works without it.", "how": "Get it at https://cli.github.com, then press Look again."}));
     }
     all
 }
@@ -184,6 +186,14 @@ pub fn github_repo(dir: &Path) -> Option<String> {
         (Some(o), Some(n), None) if !o.is_empty() && !n.is_empty() => Some(format!("{o}/{n}")),
         _ => None,
     }
+}
+
+#[test]
+fn a_pi_that_does_not_start_gets_the_line_too() {
+    let all = ready(false, Some("Pi stopped early. node: not found"));
+    assert_eq!(all[0]["title"], "Pi doesn't start");
+    assert!(all[0]["why"].as_str().unwrap().contains("node: not found"), "{all:?}");
+    assert!(all[0]["how"].as_str().unwrap().starts_with("Install it again.") && all[0]["line"].as_str().unwrap().contains("pi.dev/install"), "{all:?}");
 }
 
 #[test]
