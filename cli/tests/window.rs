@@ -112,7 +112,11 @@ fn setup_reads_and_changes_pi_itself() {
 fn a_key_typed_in_setup_goes_to_pi_and_nowhere_in_lalas_folder() {
     fn holds(dir: &Path) -> Vec<std::path::PathBuf> {
         std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path())
-            .flat_map(|p| if p.is_dir() { holds(&p) } else if String::from_utf8_lossy(&std::fs::read(&p).unwrap()).contains("typed-by-hand") { vec![p] } else { vec![] }).collect()
+            .flat_map(|p| if p.is_dir() { holds(&p) } else if p.ends_with("mazu.lock") {
+                // Lala holds this one file while it is open, and Windows lets nobody read it then. Nothing may be in it.
+                assert_eq!(std::fs::metadata(&p).unwrap().len(), 0);
+                vec![]
+            } else if String::from_utf8_lossy(&std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))).contains("typed-by-hand") { vec![p] } else { vec![] }).collect()
     }
     let w = world();
     let m = w.open();
