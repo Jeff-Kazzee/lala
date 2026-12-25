@@ -11,7 +11,7 @@ Agents need a model, though, and you may connect other services. This is what le
 | Whatever a command sends, for example `npm install` or `git push` | When an agent or you run it | Whoever that command talks to |
 | Your sign-in | When you add an account | That provider |
 | The words you search for | When you search for a plugin | npm |
-| Which package you want | When you add a plugin | npm |
+| Which package you want. It is downloaded from there | When you add or update a plugin | npm |
 | Which repositories you ask about | When you open Issues or Pull requests, with a project that is on GitHub | GitHub, through the `gh` program and your sign-in there |
 | A branch, or a pull request | When you press the button for it | GitHub, or wherever your project is kept |
 | A question about how much of your plan is used | When you open Usage | Anthropic, OpenAI, xAI or OpenCode, through their own programs, and only the ones you have installed |
