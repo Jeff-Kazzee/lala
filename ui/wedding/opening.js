@@ -82,23 +82,30 @@ async function play(box, film, says, all, over) {
   silk(g, view, 0, 0);
   await frame();
   await frame();
+  // No single slow frame may skip a part of the brush's way, or of the silk's. `beat` is the time since the last frame, at most `k` seconds.
   const from = performance.now();
-  for (let n = 0; ; ) {
-    const t = (performance.now() - from) / 1000;
-    if (over() || t > 6) return; // a very slow computer goes straight to work
-    silk(g, view, 0, sat((t - 0.1) / 0.8), false);
-    if (n === steps.length && t > 1) break;
+  let last = from;
+  const beat = (k) => { const now = performance.now(), gone = (now - last) / 1000; last = now; return Math.min(gone, k); };
+  for (let n = 0, ink = 0; ; ) {
+    if (over() || performance.now() - from > 6000) return; // a very slow computer goes straight to work
+    silk(g, view, 0, sat(ink), false);
+    if (n === steps.length && ink > 1.1) break;
     await frame();
+    ink += beat(0.045) / 0.75;
     for (const till = performance.now() + 24; n < steps.length && performance.now() < till; ) steps[n++]();
   }
 
-  // ---- the silk parts
-  const start = performance.now(), skipped = all ? 0 : SHORT, end = all ? END : SHORT_END;
+  // ---- the silk parts. The first whole picture takes the longest, so it is drawn while the silk still hangs before it.
+  const place = { far, water, hills, women }, skipped = all ? 0 : SHORT, end = all ? END : SHORT_END;
+  draw(g, view, place, skipped, 0, all);
+  await frame();
+  await frame();
+  beat(0);
   let line;
-  for (let t = skipped; t < end && !over(); t = skipped + (performance.now() - start) / 1000) {
+  for (let t = skipped; t < end && !over(); t += beat(t - skipped < 1.3 ? 0.045 : 1)) {
     const now = all && SAYS.find(([a, b]) => t >= a && t < b), said = now ? now[2] : "";
     if (said !== line) { line = said; if (said) says.textContent = said; says.classList.toggle("on", !!said); }
-    draw(g, view, { far, water, hills, women }, t, t - skipped, all);
+    draw(g, view, place, t, t - skipped, all);
     await frame();
   }
   says.classList.remove("on");
