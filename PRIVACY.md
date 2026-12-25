@@ -35,4 +35,4 @@ On a Mac we have not measured the window yet.
 
 ## How we know
 
-Before a release we record every connection that Lala and everything it starts make, on Linux and on Windows: from the start, through a whole session with a pretend model, to five idle minutes. The only one allowed is to that model. Run it yourself with `dev/test-privacy`, or read `dev/first-start.mjs` for Windows.
+Before a release we record every connection that Lala and everything it starts make, on Linux and on Windows: from the start, through a whole session with a pretend model, to five idle minutes. Only connections inside the computer are allowed, such as the one to that model. Run it yourself with `dev/test-privacy`, or read `dev/first-start.mjs` for Windows.
