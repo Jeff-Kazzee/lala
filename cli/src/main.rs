@@ -101,7 +101,8 @@ fn follow(m: &Arc<Mazu>, id: &str) -> Result<(), String> {
         }
         let s = m.session(id)?;
         if let Some(q) = s.asks.first() {
-            print!("\nNeeds you: {}\n{}\n[y] {}   [n] {}: ", q.q, q.why, q.yes, q.no);
+            let more = q.always.as_ref().map(|r| format!("   [a] Always allow {}", r.words())).unwrap_or_default();
+            print!("\nNeeds you: {}\n{}\n[y] {}{more}   [n] {}: ", q.q, q.why, q.yes, q.no);
             let _ = std::io::stdout().flush();
             let mut l = String::new();
             // No terminal to answer from: leave the question open instead of guessing.
@@ -114,7 +115,10 @@ fn follow(m: &Arc<Mazu>, id: &str) -> Result<(), String> {
                 return Ok(());
             }
             println!();
-            m.answer(id, &q.id, l.trim().to_lowercase().starts_with('y'))?;
+            match l.trim().to_lowercase() {
+                a if a.starts_with('a') && q.always.is_some() => m.always(id, &q.id)?,
+                a => m.answer(id, &q.id, a.starts_with('y'))?,
+            }
             continue;
         }
         if quiet {

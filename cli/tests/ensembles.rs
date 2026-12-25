@@ -90,7 +90,7 @@ fn a_file_outside_the_project_waits_for_a_yes() {
     assert!(q.q.contains("outside this project"), "{}", q.q);
     m.answer(&id, &q.id, false).unwrap();
     asked(&m, &id, Kind::End);
-    assert!(!w.home.join("wandered.txt").exists());
+    assert!(!w.home.with_file_name("wandered.txt").exists());
 }
 
 #[test]
@@ -111,6 +111,27 @@ fn a_worker_that_forgets_to_hand_over_is_reminded() {
     let m = w.open();
     let id = w.run(&m, "forget case-forget");
     asked(&m, &id, Kind::End);
+}
+
+#[test]
+fn always_allow_is_one_click_and_can_be_taken_back() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "push case-always");
+    let q = asked(&m, &id, Kind::Gate);
+    let rule = q.always.clone().unwrap();
+    assert_eq!((rule.text.as_str(), rule.project.is_some()), ("git push origin HEAD", true));
+    m.always(&id, &q.id).unwrap();
+    asked(&m, &id, Kind::End);
+    assert!(m.chat(&id, None).1.iter().any(|x| x.who == "you" && x.text == "Always allow git push origin HEAD"));
+    assert_eq!(m.allowed(), vec![rule.clone()]);
+    // The same command in a new session of this project doesn't ask.
+    let id = w.run(&m, "push case-again");
+    asked(&m, &id, Kind::End);
+    assert!(!m.chat(&id, None).1.iter().any(|x| x.text.contains("sends code")));
+    m.forbid(|r| *r == rule).unwrap();
+    let id = w.run(&m, "push case-third");
+    asked(&m, &id, Kind::Gate);
 }
 
 #[test]

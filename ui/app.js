@@ -201,6 +201,8 @@ async function drawPics() {
   }
 }
 
+/// A rule of the allowed list in a few words.
+export const allowed = (r) => (r.kind === "folder" ? (r.text === "." ? "changes to this project's files" : `changes in ${r.text}`) : r.text.replace(/ \*$/, " …"));
 /// Change the chat without losing your place: stay at the end if you were there.
 function keep(f) {
   const end = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
@@ -224,7 +226,7 @@ function tail() {
     const why = a.kind === "gate" ? `<pre>${E(a.why)}</pre>` : a.why ? `<p>${inline(a.why, notes())}</p>` : "", id = E(a.id);
     const no = `<button class="btn quiet" data-no="${id}" data-k="x ${id}">${E(a.no)}</button>`;
     const how = a.options?.length ? a.options.map((o, i) => `<button class="btn ${i ? "quiet" : "go"}" data-yes="${id}" data-text="${E(o)}" data-k="o${i} ${id}">${E(o)}</button>`).join("") + no
-      : (a.field !== undefined ? `<textarea class="field" id="field-${id}" data-k="t ${id}" rows="2" aria-label="${E(a.q)}">${E(a.field)}</textarea>` : "") + `<button class="btn go" data-yes="${id}" data-k="y ${id}">${E(a.yes)}</button>${no}`;
+      : (a.field !== undefined ? `<textarea class="field" id="field-${id}" data-k="t ${id}" rows="2" aria-label="${E(a.q)}">${E(a.field)}</textarea>` : "") + `<button class="btn go" data-yes="${id}" data-k="y ${id}">${E(a.yes)}</button>${a.always ? `<button class="btn quiet always" data-always="${id}" data-k="a ${id}" title="${E(a.always.text)}">Always allow <code>${E(allowed(a.always))}</code></button>` : ""}${no}`;
     html += `<section class="ask"><h3>${E(a.q)}</h3>${why}<div>${how}${a.file ? `<button class="link" data-f="${E(a.file)}">${a.kind === "plan" ? "Read the plan" : "See evidence"}</button>` : ""}</div></section>`;
   }
   // Don't draw over a field someone is typing in.
@@ -546,6 +548,7 @@ const clicks = {
   f: (d) => openFile(d.f, d.note === undefined || d.note === "1"),
   pic: (d) => openFile(d.pic, true),
   yes: (d) => call("answer", { id: cur, ask: d.yes, yes: true, text: d.text ?? document.getElementById("field-" + d.yes)?.value ?? null }),
+  always: (d) => call("always", { id: cur, ask: d.always }),
   no: (d) => call("answer", { id: cur, ask: d.no, yes: false, text: null }),
   copy: (d) => copy(chat.items[d.copy - chat.from].text),
   back: async (d) => {

@@ -45,7 +45,10 @@ pub trait Host {
     fn text(&self, delta: &str);
     fn said(&self, text: &str);
     fn doing(&self, tool: &str, detail: &str);
-    fn gate(&self, why: &str, what: &str) -> bool;
+    /// Something needs the user: {why, what, rule}.
+    fn gate(&self, g: &Value) -> bool;
+    /// What the user already allowed that covers {kind, text}.
+    fn may(&self, call: &Value) -> Value;
     fn call(&self, name: &str, args: Value) -> String;
     /// A plugin asks the user something. The reply goes back to Pi as it is.
     fn form(&self, request: &Value) -> Value;
@@ -381,9 +384,9 @@ fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &At
                 let told = || serde_json::from_str::<Value>(s("statusText")).unwrap_or_default();
                 let reply = match (s("method"), s("title")) {
                     ("confirm", "mazu:gate") => {
-                        let g: Value = serde_json::from_str(s("message")).unwrap_or_default();
-                        json!({"confirmed": host.gate(g["why"].as_str().unwrap_or_default(), g["what"].as_str().unwrap_or_default())})
+                        json!({"confirmed": host.gate(&serde_json::from_str(s("message")).unwrap_or_default())})
                     }
+                    ("input", "mazu:may") => json!({"value": host.may(&serde_json::from_str(s("placeholder")).unwrap_or_default()).to_string()}),
                     ("input", title) if title.starts_with("mazu:") => {
                         json!({"value": host.call(&title[5..], serde_json::from_str(s("placeholder")).unwrap_or_default())})
                     }

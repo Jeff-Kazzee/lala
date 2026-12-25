@@ -93,6 +93,12 @@ fn answer(m: M, id: String, ask: String, yes: bool, text: Option<String>) -> Res
     m.get()?.answer_with(&id, &ask, yes, text)
 }
 
+/// Yes, and don't ask about this again.
+#[tauri::command(async)]
+fn always(m: M, id: String, ask: String) -> Res<()> {
+    m.get()?.always(&id, &ask)
+}
+
 #[tauri::command(async)]
 fn choose(m: M, id: String, choice: Choice, mode: Mode) -> Res<()> {
     m.get()?.choose(&id, choice, mode)
@@ -347,7 +353,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(Core(core))
         .invoke_handler(tauri::generate_handler![
-            view, ready, chat, add_project, rename_project, delete_project, new_session, say, run, unqueue, answer, choose, set,
+            view, ready, chat, add_project, rename_project, delete_project, new_session, say, run, unqueue, answer, always, choose, set,
             rename, pin, fork, only_here, delete_session, compact, export, settle, stop, search, list_files, find_files, read_file,
             save_file, changes, git, github, usage, look, change, desk_answer, desk_stop, add_mcp, remove_mcp, try_mcp, sign_in_mcp,
             find_plugins, text, save_text, delete_text, own, choose_member, save_schedule, delete_schedule, drop_copy, term_open,

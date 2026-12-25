@@ -1,4 +1,5 @@
 //! What Mazu keeps. Plain files hold the work. SQLite holds usage, search and the GitHub cache, and can be rebuilt.
+use crate::guard::Rule;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::Write;
@@ -77,6 +78,9 @@ pub struct Ask {
     /// Set when the answer is typed. It holds the text to start from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// What one click could allow for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<Rule>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]

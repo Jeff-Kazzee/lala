@@ -5,6 +5,7 @@ pub mod desk;
 pub mod ensemble;
 pub mod files;
 pub mod github;
+pub mod guard;
 pub mod limits;
 pub mod pi;
 pub mod store;
@@ -13,6 +14,7 @@ pub mod tools;
 pub mod work;
 
 use ensemble::Ensemble;
+use guard::Rule;
 use pi::{Fail, Spec};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -142,6 +144,8 @@ pub struct Mazu {
     answered: Condvar,
     listener: Mutex<Option<Arc<Listener>>>,
     settings: Mutex<Settings>,
+    /// One change to the allowed list at a time.
+    guard: Mutex<()>,
     /// What plugins show, by session and key.
     lines: Mutex<BTreeMap<(String, String), String>>,
     desk: Mutex<Option<Arc<AtomicBool>>>,
@@ -191,6 +195,7 @@ impl Mazu {
         }
         Ok(Arc::new(Mazu {
             settings: Mutex::new(store::read_json(&home.join("settings.json")).unwrap_or_default()),
+            guard: Mutex::new(()),
             lines: Mutex::default(),
             desk: Mutex::default(),
             terms: Mutex::default(),
@@ -640,9 +645,19 @@ impl Mazu {
         Ok(())
     }
 
+    /// Yes, and never ask about this again.
+    pub fn always(self: &Arc<Self>, id: &str, ask: &str) -> Result<(), String> {
+        let rule = self.get(id)?.asks.into_iter().find(|a| a.id == ask).ok_or("That question was already answered.")?.always.ok_or("That can only be allowed once.")?;
+        self.allow(rule.clone())?;
+        self.edit(id, |s| s.asks.iter_mut().filter(|a| a.id == ask).for_each(|a| a.yes = format!("Always allow {}", rule.words())))?;
+        self.answer(id, ask, true)
+    }
+
     /// Hold a tool call until the user answers. Stopping counts as no.
-    fn gate(&self, id: &str, who: &str, why: &str, what: &str, stop: &AtomicBool) -> bool {
-        self.hold_for(id, Ask { kind: Kind::Gate, who: who.into(), q: format!("Let {who} do this? It {why}."), why: what.into(), yes: "Allow once".into(), no: "Don't allow".into(), ..ask(Kind::Gate) }, stop).0
+    fn gate(&self, id: &str, who: &str, g: &Value, stop: &AtomicBool) -> bool {
+        let always = serde_json::from_value::<Rule>(g["rule"].clone()).ok().map(|r| Rule { project: self.get(id).ok().map(|s| s.project), ..r });
+        let why = g["what"].as_str().unwrap_or_default().into();
+        self.hold_for(id, Ask { who: who.into(), q: format!("Let {who} do this? It {}.", g["why"].as_str().unwrap_or_default()), why, yes: "Allow once".into(), no: "Don't allow".into(), always, ..ask(Kind::Gate) }, stop).0
     }
 
     /// Put a question in the session and wait here for the answer.
@@ -1134,7 +1149,7 @@ impl Mazu {
 
 /// An empty question to fill in.
 fn ask(kind: Kind) -> Ask {
-    Ask { id: new_id(), kind, who: String::new(), q: String::new(), why: String::new(), yes: String::new(), no: String::new(), file: None, options: vec![], field: None }
+    Ask { id: new_id(), kind, who: String::new(), q: String::new(), why: String::new(), yes: String::new(), no: String::new(), file: None, options: vec![], field: None, always: None }
 }
 
 /// What a new session starts with.
@@ -1222,8 +1237,11 @@ impl pi::Host for LeadHost<'_> {
     fn doing(&self, tool: &str, detail: &str) {
         self.m.doing(self.id, Lane::Lead, "Mazu", &format!("{tool} {detail}"));
     }
-    fn gate(&self, why: &str, what: &str) -> bool {
-        self.m.gate(self.id, "Mazu", why, what, self.stop)
+    fn gate(&self, g: &Value) -> bool {
+        self.m.gate(self.id, "Mazu", g, self.stop)
+    }
+    fn may(&self, call: &Value) -> Value {
+        self.m.may(self.id, call)
     }
     fn form(&self, r: &Value) -> Value {
         self.m.form(self.id, "Mazu", r, self.stop)
@@ -1277,8 +1295,11 @@ impl pi::Host for MemberHost<'_> {
     fn doing(&self, tool: &str, detail: &str) {
         self.m.doing(self.id, Lane::Ensemble, self.who, &format!("{tool} {detail}"));
     }
-    fn gate(&self, why: &str, what: &str) -> bool {
-        self.m.gate(self.id, self.who, why, what, self.stop)
+    fn gate(&self, g: &Value) -> bool {
+        self.m.gate(self.id, self.who, g, self.stop)
+    }
+    fn may(&self, call: &Value) -> Value {
+        self.m.may(self.id, call)
     }
     fn form(&self, r: &Value) -> Value {
         self.m.form(self.id, self.who, r, self.stop)

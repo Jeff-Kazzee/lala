@@ -35,7 +35,7 @@ const plan = (m, tools, ask) => {
     const steps = [["write", { path: "hello.txt", content: "hello " + round + "\n" }]];
     if (all.includes("push")) steps.push(["bash", { command: "git push origin HEAD" }]);
     if (all.includes("slow") && !(seen[key + "slow"] ??= 0)) steps.push(["bash", { command: "sleep 47" }]);
-    if (all.includes("wander")) steps.push(["write", { path: "../../wandered.txt", content: "x" }]);
+    if (all.includes("wander")) steps.push(["write", { path: "../../../wandered.txt", content: "x" }]);
     if (steps[step]?.[1]?.command?.startsWith("sleep")) seen[key + "slow"]++;
     return steps[step] ?? ["hand_over", { summary: "Wrote hello.txt.", ...(all.includes("report") ? { report: "# Report" } : {}) }];
   }

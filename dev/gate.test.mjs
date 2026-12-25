@@ -5,20 +5,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 let hook;
+const cwd = mkdtempSync(join(tmpdir(), "gate-")), home = mkdtempSync(join(tmpdir(), "gate-home-"));
 const start = async (mode, hooks, role = "worker") => {
-  Object.assign(process.env, { MAZU_MODE: mode, MAZU_ROLE: role, MAZU_HOOKS: hooks ?? "" });
+  Object.assign(process.env, { MAZU_MODE: mode, MAZU_ROLE: role, MAZU_HOOKS: hooks ?? join(home, "hooks.json"), PI_CODING_AGENT_DIR: join(home, "pi") });
   const { default: load } = await import(`${pathToFileURL(process.argv[2])}?${mode}${role}${hooks ? 1 : 0}`);
   load({ registerTool() {}, getAllTools: () => [{ name: "mcp__docs__read", annotations: { readOnlyHint: true } }, { name: "mcp__docs__send" }], on: (n, f) => n === "tool_call" && (hook = f) });
 };
 await start("auto");
-const cwd = mkdtempSync(join(tmpdir(), "gate-"));
 mkdirSync(join(cwd, "in"));
 symlinkSync(tmpdir(), join(cwd, "link"));
-const held = async (toolName, input) => {
-  let asked = false;
-  const r = await hook({ toolName, input }, { cwd, ui: { confirm: async () => ((asked = true), false) } });
-  assert.equal(asked, r?.block === true);
-  return asked;
+let last; // what the user was asked
+const held = async (toolName, input, rules = []) => {
+  last = undefined;
+  const ui = { input: async (title, what) => (assert.equal(title, "mazu:may"), assert.ok(JSON.parse(what).text), JSON.stringify({ rules })), confirm: async (_t, what) => ((last = JSON.parse(what)), false) };
+  const r = await hook({ toolName, input }, { cwd, ui });
+  assert.equal(!!last, r?.block === true);
+  return !!last;
 };
 for (const c of ["git push", "git -C x push --force", "cd a && git push origin HEAD", "npm publish", "pnpm -r publish", "gh pr merge 3", "gh pr create", "gh api -X DELETE /x", "gh release create v1", "npx vercel --prod", "wrangler deploy", "rm -rf build", "rm -f x", "rm -r -f x", "Remove-Item x", "del /q x", "find . -name x -delete", "git reset --hard", "git clean -fd", "sudo ls", "ssh box ls", "curl -X POST http://x", "curl http://x -d a=1", "claude -p hi", "cd a && pi --mode json x"])
   assert.equal(await held("bash", { command: c }), true, `should wait: ${c}`);
@@ -36,6 +38,25 @@ for (const [c, x] of [["ls -la", false], ["git diff", false], ["rg foo src", fal
 assert.equal(await held("write", { path: "a.txt" }), true);
 assert.equal(await held("read", { path: "a.txt" }), false);
 assert.equal(await held("mcp__docs__read", {}), true, "a service's own word is not enough here");
+
+// What one click allows for good, and what a rule on the list reaches.
+for (const [c, rule] of [["npm test -- --watch", "npm test *"], ["cargo build", "cargo build *"], ["python3 tools/x.py a", "python3 tools/x.py *"], ["make", "make"], ["node -e 'x'", "node -e 'x'"], ["sh run.sh", "sh run.sh"], ["/bin/rm notes.txt", "/bin/rm notes.txt"], ["npm test && ls", "npm test && ls"], ["git push origin main", "git push origin main"]]) {
+  await held("bash", { command: c });
+  assert.deepEqual(last.rule, { kind: "run", text: rule }, c);
+}
+for (const [c, rules, x] of [["npm test", ["npm test *"], false], ["npm run x publish", ["npm run *"], true], ["git push origin main", ["git push origin main"], false], ["git push origin main", ["git push *"], false], ["git push origin main", ["git *"], true]])
+  assert.equal(await held("bash", { command: c }, rules), x, `${c} with ${rules}`);
+await held("write", { path: "a.txt" });
+assert.deepEqual(last.rule, { kind: "folder", text: "." });
+await held("write", { path: "../notes/c.txt" });
+assert.equal(last.rule.kind, "folder");
+await held("write", { path: "/c.txt" });
+assert.equal(last.rule, null, "never a whole disk");
+// Nothing on the list reaches Mazu's or Pi's own settings.
+for (const [n, i] of [["write", { path: join(home, "allowed.json") }], ["edit", { path: join(home, "pi/settings.json") }], ["bash", { command: "echo [] > ~/Mazu/allowed.json" }], ["bash", { command: "rm ~/.pi/agent/auth.json" }]]) {
+  assert.equal(await held(n, i, ["*", "."]), true, JSON.stringify(i));
+  assert.equal(last.rule, null, JSON.stringify(i));
+}
 
 // Planning changes nothing, so there is nothing to say yes to yet.
 await start("plan", undefined, "lead");

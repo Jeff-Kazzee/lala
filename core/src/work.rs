@@ -218,6 +218,7 @@ impl Mazu {
         for s in self.schedules().iter().filter(|s| s.project == id) {
             self.delete_schedule(&s.id)?;
         }
+        self.forbid(|r| r.project.as_deref() == Some(id))?;
         let mut b = hold(&self.book);
         b.projects.retain(|p| p.id != id);
         store::write_json(&self.home.join("projects.json"), &b.projects)?;
