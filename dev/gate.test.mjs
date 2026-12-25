@@ -104,11 +104,11 @@ assert.equal(last.what, "a.txt\n\none\ntwo");
 await held("edit", { path: "a.txt", edits: [{ oldText: "one\ntwo", newText: "1" }, { oldText: "x", newText: "" }] });
 assert.equal(last.what, "a.txt\n\n- one\n- two\n+ 1\n\n- x\n+ ");
 // Nothing on the list reaches Mazu's or Pi's own settings.
-const mazu = basename(home), up = relative(cwd, home), run = (command) => ["bash", { command }];
+const mazu = basename(home), there = home.replaceAll("\\", "/"), up = relative(cwd, home), run = (command) => ["bash", { command }];
 process.env.SOME = home;
 for (const [n, i] of [["write", { path: join(home, "allowed.json") }], ["edit", { path: join(home, "pi/settings.json") }], ["write", { path: join(home, "sessions/s1/session.json") }], run("echo [] > ~/Mazu/allowed.json"), run("rm ~/.pi/agent/auth.json"),
   run(`cp mode.json ${home}/settings.json`), run(`sed -i s/auto/full/ ${home}/ensembles/build.toml`), run(`echo hi > "${home}/settings.json"`), run(`cd ${home} && echo hi > settings.json`), run(`cd ${tmpdir()}; cp a ${mazu}/settings.json`), run(`cp a ${up}/settings.json`),
-  run("cp a $SOME/settings.json"), run("cp a \"${SOME}\"/settings.json"), run(`cp a ${home}/sett""ings.json`), run(`cp a ${home.replace("gate", "ga\\te")}/settings.json`), run(`node -e "fs.writeFileSync('${home}/settings.json','')"`), run(`install --target=${home} settings.json`),
+  run("cp a $SOME/settings.json"), run("cp a \"${SOME}\"/settings.json"), run(`cp a ${home}/sett""ings.json`), run(`cp a ${there.replace("gate", "ga\\te")}/settings.json`), run(`cp a ${there}/sett\\\nings.json`), run(`node -e "fs.writeFileSync('${home}/settings.json','')"`), run(`install --target=${home} settings.json`),
   run(`cp a ${home}/pi/extensions/x.ts`), run("cp a link/" + mazu + "/settings.json"), run(`echo x >> ${home}/sessions/s1/session.json`)]) {
   assert.equal(await held(n, i, ["*", "."]), true, JSON.stringify(i));
   assert.equal(last.rule, null, JSON.stringify(i));

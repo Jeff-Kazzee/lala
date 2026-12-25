@@ -70,12 +70,13 @@ const isKey = (p: string) => keys.test(p) || keys.test(real(p)) || real(p) === r
 
 /// Every path a command may mean: variables filled in, quotes off, and each `cd` followed.
 const paths = (c: string, cwd: string): string[] => {
-  const filled = c.replace(/\$\{?(?:env:)?(\w+)\}?|%(\w+)%/gi, (all, a, b) => ((a ?? b) === "HOME" ? homedir() : process.env[a ?? b]) ?? all);
-  const bare = process.platform === "win32" ? filled : filled.replace(/\\(.)/g, "$1");
-  const found = new Set([...bare.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => at(cwd, m[1] ?? m[2])));
-  for (const quote of ["", " "]) {
+  const fill = (s: string) => s.replace(/\$\{?(?:env:)?(\w+)\}?|%(\w+)%/gi, (all, a, b) => ((a ?? b) === "HOME" ? homedir() : process.env[a ?? b]) ?? all);
+  // A shell takes a backslash away. On Windows it can also be part of the path, so there both readings count.
+  const bare = [fill(c.replace(/\\\r?\n/g, "").replace(/\\(.)/g, "$1")), ...(process.platform === "win32" ? [fill(c)] : [])];
+  const found = new Set(bare.flatMap((b) => [...b.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => at(cwd, m[1] ?? m[2]))));
+  for (const [text, quote] of bare.flatMap((b) => [[b, ""], [b, " "]])) {
     let here = cwd;
-    for (const part of bare.replace(/["']/g, quote).split(/[;|&\r\n]+/)) {
+    for (const part of text.replace(/["']/g, quote).split(/[;|&\r\n]+/)) {
       const words = part.split(/[\s()<>=,`]+/).map((w) => (w.startsWith("-") ? w.replace(/^[^\\/]*/, "") : w)).filter(Boolean);
       words.forEach((w) => found.add(at(here, w)));
       const cd = words.findIndex((w) => /^(cd|chdir|pushd|set-location|sl)$/i.test(w));
