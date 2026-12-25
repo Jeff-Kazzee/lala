@@ -37,7 +37,7 @@ sh("grok", `printf %s '${JSON.stringify({ plan: "SuperGrok", period: "weekly", u
 sh("npm", `if [ "$1" = search ]; then printf %s '${JSON.stringify([{ name: "pi-tides", version: "1.2.3", description: "Looks up tide times.", publisher: { username: "someone" }, date: "" }])}'; else exec ${execFileSync("which", ["npm"]).toString().trim()} "$@"; fi`);
 
 // ---- WebDriver, by hand
-const driver = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...process.env, MAZU_HOME: at("mazu"), PATH: at("bin") + ":" + process.env.PATH } });
+const driver = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...process.env, MAZU_HOME: at("mazu"), XDG_DATA_HOME: at("data"), PATH: at("bin") + ":" + process.env.PATH } });
 const stop = () => { driver.kill(); model.kill(); };
 process.on("exit", stop);
 const wd = async (method, path, body) => {
