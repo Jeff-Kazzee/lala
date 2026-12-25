@@ -174,7 +174,7 @@ fn plan_mode_changes_nothing_before_a_yes() {
     let id = m.new_with(&m.add_project(&w.repo).unwrap().id, "Make hello.txt case-plan", &Start { mode: Some(Mode::Plan), ..Default::default() }).unwrap();
     let q = asked(&m, &id, Kind::Plan);
     assert!(note(&m, &id, "plan.md").contains("Make hello.txt"));
-    assert!(m.send_ensemble(&id, "build", "sneak").is_err());
+    assert!(m.send_ensemble(&id, "build", "sneak", &[]).is_err());
     until(&m, &id, "the lead to rest", |m| !m.busy());
     m.answer(&id, &q.id, true).unwrap();
     asked(&m, &id, Kind::End);

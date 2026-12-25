@@ -1,6 +1,6 @@
 //! Real Pi processes, a pretend model, and the promises Mazu makes: loops end, limits hold, pushes wait for a yes.
 use mazu_core::store::{Kind, Mode, Phase};
-use mazu_core::{Mazu, tools};
+use mazu_core::{Mazu, Settings, tools};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -153,10 +153,54 @@ fn in_auto_a_judge_answers_first() {
     }
     // In "ask first" there is no judge.
     let p = m.add_project(&w.repo).unwrap().id;
-    m.set(Mode::Ask, false, None).unwrap();
+    m.set(Settings { mode: Mode::Ask, ..m.settings() }).unwrap();
     let id = m.new_run(&p, "build", "push, you may push case-judge-off").unwrap();
     let q = asked(&m, &id, Kind::Gate);
     assert_eq!((q.why.as_str(), q.note.as_str()), ("hello.txt\n\nhello 1\n", ""));
+}
+
+#[test]
+fn members_go_by_the_names_the_lead_gives_them() {
+    let w = world();
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    let crew = |id: &str| m.session(id).unwrap().run.unwrap().crew.into_iter().map(|n| (n.role, n.name)).collect::<Vec<_>>();
+    let both = |a: &str, b: &str| vec![("Builder".to_string(), a.to_string()), ("Checker".to_string(), b.to_string())];
+    let id = m.new_session(&p, "Make hello.txt. It should fail once. push case-names").unwrap();
+    let q = asked(&m, &id, Kind::Gate);
+    assert!(q.who == "Petrel" && q.q.starts_with("Let Petrel do this?"), "{}", q.q);
+    let v = m.view();
+    let a = v.agents.iter().find(|a| a.name == "Petrel").unwrap();
+    assert_eq!((a.role.as_str(), a.state), ("Builder", "needs"));
+    m.answer(&id, &q.id, false).unwrap();
+    // The second round is the same two again.
+    let q = asked(&m, &id, Kind::Gate);
+    m.answer(&id, &q.id, false).unwrap();
+    asked(&m, &id, Kind::End);
+    assert!(note(&m, &id, "evidence/round-1.md").contains("## What Tern found"));
+    assert!(note(&m, &id, "usage.jsonl").contains(r#""who":"Builder""#), "what it costs is counted by role");
+    assert_eq!(crew(&id), both("Petrel", "Tern"));
+    // Sent again without names, it keeps them. Names that don't fit change nothing, new ones do.
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    m.send_ensemble(&id, "build", "again", &[]).unwrap();
+    assert_eq!(crew(&id), both("Petrel", "Tern"));
+    let again = |names: &[&str]| {
+        m.stop(&id);
+        until(&m, &id, "it to stop", |m| !m.busy());
+        m.send_ensemble(&id, "build", "again", &names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap()
+    };
+    assert!(again(&["Mazu", "Tern"]).contains("didn't fit"));
+    assert_eq!(crew(&id), both("Petrel", "Tern"));
+    assert!(again(&["Gannet", "Auk"]).starts_with("Build is out: Gannet works, Auk checks."));
+    assert_eq!(crew(&id), both("Gannet", "Auk"));
+    // The user can turn names off, and a theme is one short line.
+    m.set(Settings { names: String::new(), ..m.settings() }).unwrap();
+    assert!(again(&["Gannet", "Auk"]).starts_with("Build is out: Builder works, Checker checks."));
+    m.set(Settings { names: format!("  old\n sailors {}", "x".repeat(99)), pi_dir: None, ..m.settings() }).unwrap();
+    let s = m.settings();
+    assert!(s.names.starts_with("old sailors x") && s.names.len() == 60 && s.pi_dir.is_some(), "{}", s.names);
+    m.stop(&id);
+    until(&m, &id, "it to stop", |m| !m.busy());
 }
 
 #[test]

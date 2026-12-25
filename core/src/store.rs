@@ -96,6 +96,13 @@ pub enum Phase {
     Stopped,
 }
 
+/// One member of an ensemble and the name it goes by in this session.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct Named {
+    pub role: String,
+    pub name: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Run {
     pub ensemble: String,
@@ -112,6 +119,9 @@ pub struct Run {
     pub findings: String,
     /// The turn in this phase was cut short, so carry on instead of starting it over.
     pub resume: bool,
+    /// The names of the worker and the checker. Empty means they go by their roles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crew: Vec<Named>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

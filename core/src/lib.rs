@@ -51,6 +51,8 @@ pub struct Settings {
     /// The model that decides in Auto if a call is safe, as "provider/id". None is the session's own model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub judge: Option<String>,
+    /// What the names of an ensemble's members are about, in the user's words. Empty means they go by their roles.
+    pub names: String,
     /// Where Pi keeps its settings and sign-ins. Empty means Pi's own folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pi_dir: Option<PathBuf>,
@@ -58,7 +60,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { mode: Mode::Auto, notify: true, judge: None, pi_dir: None }
+        Settings { mode: Mode::Auto, notify: true, judge: None, names: "sea birds".into(), pi_dir: None }
     }
 }
 
@@ -90,6 +92,8 @@ struct Book {
 pub struct Agent {
     pub session: String,
     pub name: String,
+    /// What it does in its ensemble. The same as its name when it has no other.
+    pub role: String,
     /// "working", "waiting" or "needs"
     pub state: &'static str,
     pub doing: String,
@@ -247,9 +251,11 @@ impl Mazu {
         hold(&self.settings).clone()
     }
 
-    pub fn set(&self, mode: Mode, notify: bool, judge: Option<String>) -> Result<(), String> {
+    /// Change the user's settings. Where Pi lives is not one of them.
+    pub fn set(&self, new: Settings) -> Result<(), String> {
         let mut s = hold(&self.settings);
-        (s.mode, s.notify, s.judge) = (mode, notify, judge.filter(|j| !j.is_empty()));
+        let names: String = new.names.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+        *s = Settings { judge: new.judge.filter(|j| !j.is_empty()), names, pi_dir: s.pi_dir.take(), ..new };
         store::write_json(&self.home.join("settings.json"), &*s)
     }
 
@@ -372,7 +378,7 @@ impl Mazu {
         let mode = Some(self.settings().mode).filter(|m| *m != Mode::Plan).or(Some(Mode::Auto));
         let id = self.create(project, task, &Start { mode, ..Default::default() })?;
         self.write_chat(&id, "you", task);
-        self.send_ensemble(&id, ensemble, task)?;
+        self.send_ensemble(&id, ensemble, task, &[])?;
         Ok(id)
     }
 
@@ -518,18 +524,18 @@ impl Mazu {
         let mut sessions: Vec<SessionView> = b.sessions.values().map(|s| {
             let live = |l| b.active.get(&(s.id.clone(), l));
             if let Some(a) = live(Lane::Lead) {
-                agents.push(Agent { session: s.id.clone(), name: "Mazu".into(), state: "working", doing: a.doing.clone() });
+                agents.push(Agent { session: s.id.clone(), name: "Mazu".into(), role: "Lead".into(), state: "working", doing: a.doing.clone() });
             }
             let mut ensemble = None;
             if let Some(r) = &s.run
                 && let Ok(e) = ensemble::load(&dir, &r.ensemble)
             {
-                let on = live(Lane::Ensemble);
+                let (e, on) = (e.called(&r.crew), live(Lane::Ensemble));
                 let open = on.is_some() || (r.phase == Phase::Decide || s.asks.iter().any(|a| a.kind == Kind::More));
                 for m in open.then_some([&e.worker, &e.checker]).into_iter().flatten() {
                     let mine = on.filter(|a| a.who == m.name);
                     let asks = s.asks.iter().any(|a| a.who == m.name);
-                    agents.push(Agent { session: s.id.clone(), name: m.name.clone(), state: if asks { "needs" } else if mine.is_some() { "working" } else { "waiting" }, doing: mine.map_or(String::new(), |a| a.doing.clone()) });
+                    agents.push(Agent { session: s.id.clone(), name: m.name.clone(), role: m.role.clone(), state: if asks { "needs" } else if mine.is_some() { "working" } else { "waiting" }, doing: mine.map_or(String::new(), |a| a.doing.clone()) });
                 }
                 let line = match r.phase {
                     Phase::Done => format!("done in {} {}", r.round, if r.round == 1 { "round" } else { "rounds" }),
@@ -844,6 +850,12 @@ impl Mazu {
         if !known.trim().is_empty() {
             system += &format!("\nWhat you remember from earlier sessions:\n{}\n", known.trim());
         }
+        let theme = self.settings().names;
+        if !plan && !theme.is_empty() {
+            let taken: Vec<String> = hold(&self.book).sessions.values().filter(|x| x.id != s.id && !x.settled).filter_map(|x| x.run.as_ref()).flat_map(|r| &r.crew).map(|n| n.name.clone()).take(40).collect();
+            let taken = if taken.is_empty() { String::new() } else { format!(" These are taken in other sessions: {}.", taken.join(", ")) };
+            system += &format!("\n{}\nThe theme: {theme}.{taken}\n", include_str!("../assets/names.md").trim());
+        }
         if plan {
             system += "\nThis session is in plan mode. You can't send an ensemble yet. Read what you need, ask if one fact is missing, then call propose_plan.\n";
         }
@@ -908,7 +920,8 @@ impl Mazu {
         }
     }
 
-    pub fn send_ensemble(self: &Arc<Self>, id: &str, kind: &str, task: &str) -> Result<String, String> {
+    /// Send an ensemble out. `names` are for its worker and its checker, if the lead gave any.
+    pub fn send_ensemble(self: &Arc<Self>, id: &str, kind: &str, task: &str, names: &[String]) -> Result<String, String> {
         let e = ensemble::load(&self.home.join("ensembles"), kind)?;
         if task.trim().is_empty() {
             return Err("The task is empty.".into());
@@ -954,6 +967,12 @@ impl Mazu {
                 task = repoint(&task, &from.replace('\\', "/"), &to.replace('\\', "/"));
             }
         }
+        // The same ensemble keeps its names for the whole session, unless the lead gives new ones.
+        let given = e.crew(names);
+        let misfit = if names.is_empty() || given.is_some() { "" } else { " Those names didn't fit: Mazu needs two different ones, each one or two short words made of letters." };
+        let kept = || s.run.as_ref().filter(|r| r.ensemble == kind).map(|r| r.crew.clone()).unwrap_or_default();
+        let crew = if self.settings().names.is_empty() { vec![] } else { given.unwrap_or_else(kept) };
+        let e = e.called(&crew);
         self.edit(id, |s| {
             s.base = base;
             // A new ensemble replaces an unanswered question about the last one.
@@ -972,10 +991,11 @@ impl Mazu {
                 summary: String::new(),
                 findings: String::new(),
                 resume: false,
+                crew,
             });
         })?;
         self.start(id, Lane::Ensemble);
-        Ok(format!("{} is out: {} works, {} checks. You will be told when it finishes.", e.name, e.worker.name, e.checker.name))
+        Ok(format!("{} is out: {} works, {} checks. You will be told when it finishes.{misfit}", e.name, e.worker.name, e.checker.name))
     }
 
     // ---- the ensemble loop
@@ -984,7 +1004,7 @@ impl Mazu {
         loop {
             let s = self.get(id)?;
             let Some(r) = s.run.clone() else { return Ok(()) };
-            let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?;
+            let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?.called(&r.crew);
             if !matches!(r.phase, Phase::Work | Phase::Check) {
                 return Ok(());
             }
@@ -1080,7 +1100,11 @@ impl Mazu {
             let more = if report.is_file() { format!("\n\nThe report is in {}.", files::plain(&report)) } else { String::new() };
             format!("The task was:\n\n{}\n\n{} says:\n\n{}{more}", r.task, e.worker.name, r.summary)
         };
-        let system = format!("{}\nWork in {}. It is this session's copy of the project, so use it even if something names another folder. The session's notes are in {}.\n{RECORD}\n", m.prompt, files::plain(place), files::plain(&self.dir(&s.id)));
+        let called = if e.worker.name == e.worker.role { String::new() } else {
+            let other = if working { &e.checker } else { &e.worker };
+            format!("The user calls you {} and calls {} {}. These are only names.\n", m.name, other.role, other.name)
+        };
+        let system = format!("{}\n{called}Work in {}. It is this session's copy of the project, so use it even if something names another folder. The session's notes are in {}.\n{RECORD}\n", m.prompt, files::plain(place), files::plain(&self.dir(&s.id)));
         let (mut seconds, mut tokens) = (r.seconds, r.tokens);
         for nudge in [false, true] {
             let spec = Spec {
@@ -1090,7 +1114,7 @@ impl Mazu {
             };
             let host = MemberHost { m: self, id: &s.id, who: &m.name, tool, got, stop };
             let (turn, end) = pi::turn(&spec, &prompt, &[], &host, stop);
-            self.spend(s, &m.name, &turn);
+            self.spend(s, &m.role, &turn);
             seconds += turn.worked.as_secs();
             tokens += turn.tokens();
             // Going over a limit must always register as over it, or the loop would never ask.
@@ -1126,7 +1150,7 @@ impl Mazu {
     fn finish(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let s = self.get(id)?;
         let r = s.run.clone().ok_or("There is nothing to finish.")?;
-        let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?;
+        let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?.called(&r.crew);
         let own = self.own(id);
         let mut line = format!("{} finished in {} {}.", e.name, r.round, if r.round == 1 { "round" } else { "rounds" });
         if own.is_dir() && !tools::git(&own, &["status", "--porcelain"])?.is_empty() {
@@ -1279,7 +1303,7 @@ impl pi::Host for LeadHost<'_> {
     fn call(&self, name: &str, a: Value) -> String {
         let s = |k: &str| a[k].as_str().unwrap_or_default().trim().to_string();
         let done = match name {
-            "start_ensemble" => self.m.send_ensemble(self.id, &s("ensemble"), &s("task")),
+            "start_ensemble" => self.m.send_ensemble(self.id, &s("ensemble"), &s("task"), &a["names"].as_array().into_iter().flatten().filter_map(|n| Some(n.as_str()?.trim().to_string())).collect::<Vec<_>>()),
             "ask_user" if s("question").is_empty() || s("yes").is_empty() || s("no").is_empty() => Err("A question needs question, yes and no.".into()),
             "ask_user" if self.m.get(self.id).is_ok_and(|x| x.asks.iter().any(|a| a.kind == Kind::Lead)) => Err("You already have a question open. Wait for the answer.".into()),
             "ask_user" => self.m.ask(self.id, Ask { who: "Mazu".into(), q: s("question"), why: s("why"), yes: s("yes"), no: s("no"), ..ask(Kind::Lead) }).map(|()| "Asked. The answer will come as a message, so stop here.".into()),

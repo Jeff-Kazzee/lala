@@ -143,6 +143,7 @@ export default function (pi: any) {
     tool("start_ensemble", "Send an ensemble to do work. It runs on its own and you are told when it is finished.", Type.Object({
       ensemble: Type.String({ description: "The ensemble's id, for example build or research" }),
       task: Type.String({ description: "Everything the ensemble needs: the goal, what done looks like, limits, and files to read. It can't see this chat." }),
+      names: Type.Optional(Type.Array(Type.String(), { description: "The worker's name and the checker's name, in that order, if you were told how to name them" })),
     }));
   }
   if (role === "lead") {

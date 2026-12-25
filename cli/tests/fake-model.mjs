@@ -32,7 +32,7 @@ const plan = (m, tools, ask) => {
     if (text(m[last]).includes("The user chose:")) return "Noted: " + text(m[last]).match(/chose: (.*)/)[1];
     if (text(m[last]).startsWith("Change it")) return step ? "I sent it back." : ["start_ensemble", { ensemble: "build", task: "Louder. " + key }];
     if (all.includes("ask first")) return [["ask_user", { question: "Tea or coffee?", why: "Both work.", yes: "Tea", no: "Coffee" }]][step] ?? "I asked.";
-    return [["write_note", { file: "goal.md", text: "# Goal\n\n- [ ] hello.txt exists" }], ["write_note", { file: "../escape.md", text: "no" }], ["start_ensemble", { ensemble: "build", task: all }]][step] ?? "I sent Build.";
+    return [["write_note", { file: "goal.md", text: "# Goal\n\n- [ ] hello.txt exists" }], ["write_note", { file: "../escape.md", text: "no" }], ["start_ensemble", { ensemble: "build", task: all, ...(text(m[0]).includes("The theme: sea birds.") ? { names: ["Petrel", "Tern"] } : {}) }]][step] ?? "I sent Build.";
   }
   if (has("hand_over")) {
     const round = m.filter((x) => x.role === "user").length;

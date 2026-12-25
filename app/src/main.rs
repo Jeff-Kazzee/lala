@@ -3,7 +3,7 @@
 use mazu_core::clock::Schedule;
 use mazu_core::guard::Rule;
 use mazu_core::store::{Choice, Message, Mode, Project};
-use mazu_core::{Event, Mazu, Start, View, default_home, files, tools, work};
+use mazu_core::{Event, Mazu, Settings, Start, View, default_home, files, tools, work};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -116,8 +116,8 @@ fn choose(m: M, id: String, choice: Choice, mode: Mode) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn set(m: M, mode: Mode, notify: bool, judge: Option<String>) -> Res<()> {
-    m.get()?.set(mode, notify, judge)
+fn set(m: M, settings: Settings) -> Res<()> {
+    m.get()?.set(settings)
 }
 
 #[tauri::command(async)]

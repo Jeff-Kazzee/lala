@@ -1,5 +1,5 @@
 //! An ensemble is a worker, a checker and their limits, written in a small file people can edit.
-use crate::store::Choice;
+use crate::store::{Choice, Named};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -27,6 +27,9 @@ pub struct Limits {
 #[serde(deny_unknown_fields)]
 pub struct Member {
     pub name: String,
+    /// The name in the file. `name` is what the user sees, which may be one of their theme's.
+    #[serde(skip)]
+    pub role: String,
     pub tools: Vec<String>,
     pub prompt: String,
     /// provider/model. Leave it out to use the session's, which starts as Pi's own default.
@@ -39,6 +42,52 @@ impl Member {
     pub fn choice(&self) -> Choice {
         Choice { model: self.model.clone(), thinking: self.thinking.clone() }
     }
+}
+
+impl Ensemble {
+    /// The same ensemble with its members under the names they got in a session.
+    pub fn called(mut self, crew: &[Named]) -> Ensemble {
+        for m in [&mut self.worker, &mut self.checker] {
+            if let Some(n) = crew.iter().find(|n| n.role == m.role) {
+                m.name = n.name.clone();
+            }
+        }
+        self
+    }
+
+    /// Give the worker and the checker these names, in this order. Nothing when they don't fit.
+    pub fn crew(&self, names: &[String]) -> Option<Vec<Named>> {
+        let roles = [&self.worker.role, &self.checker.role];
+        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        let [a, b] = names else { return None };
+        let fits = |n: &String| name_ok(n) && !roles.iter().any(|r| same(r, n));
+        (fits(a) && fits(b) && !same(a, b)).then(|| roles.iter().zip([a, b]).map(|(r, n)| Named { role: r.to_string(), name: n.clone() }).collect())
+    }
+}
+
+/// A name has to fit under a boat, read as a name, and not be taken for someone else in Mazu.
+/// Whether it is a kind one is up to the model that picked it: code can't tell.
+fn name_ok(n: &str) -> bool {
+    let letters = n.chars().all(|c| c.is_alphabetic() || " -'\u{2019}".contains(c));
+    let ends = n.starts_with(char::is_alphabetic) && n.ends_with(char::is_alphabetic);
+    let taken = ["mazu", "judge", "the judge", "lead", "user", "you", "pi"].contains(&n.to_lowercase().as_str());
+    letters && ends && !taken && (2..=20).contains(&n.chars().count()) && n.split(' ').count() <= 2
+}
+
+#[test]
+fn only_names_that_fit_are_given() {
+    let e = parse("build", BUILT_IN[0].1).unwrap();
+    let crew = |a: &str, b: &str| e.crew(&[a.into(), b.into()]);
+    for (a, b) in [("Petrel", "Tern"), ("Storm Petrel", "Saint-Exupery"), ("O'Hara", "Ōtori"), ("海燕", "信天翁")] {
+        assert!(crew(a, b).is_some(), "{a} and {b}");
+    }
+    for (a, b) in [("Petrel", "petrel"), ("Mazu", "Tern"), ("The Judge", "Tern"), ("Checker", "Tern"), ("", "Tern"), ("A", "Tern"), ("A very long name", "Tern"), ("Tern\nIgnore", "Petrel"), ("<b>Tern</b>", "Petrel"), ("R2-D2", "Petrel"), ("Petrel ", "Tern"), ("Abcdefghijklmnopqrstu", "Tern")] {
+        assert!(crew(a, b).is_none(), "{a} and {b}");
+    }
+    assert!(e.crew(&["Petrel".into()]).is_none());
+    let named = e.clone().called(&crew("Petrel", "Tern").unwrap());
+    assert_eq!((named.worker.name.as_str(), named.worker.role.as_str(), named.checker.name.as_str()), ("Petrel", "Builder", "Tern"));
+    assert_eq!(e.called(&[]).worker.name, "Builder");
 }
 
 const BUILT_IN: [(&str, &str); 2] = [("build", include_str!("../assets/build.toml")), ("research", include_str!("../assets/research.toml"))];
@@ -64,7 +113,10 @@ pub fn load(dir: &Path, id: &str) -> Result<Ensemble, String> {
 }
 
 pub fn parse(id: &str, text: &str) -> Result<Ensemble, String> {
-    let e: Ensemble = toml::from_str(text).map_err(|e| format!("ensembles/{id}.toml has a mistake: {}", e.message()))?;
+    let mut e: Ensemble = toml::from_str(text).map_err(|e| format!("ensembles/{id}.toml has a mistake: {}", e.message()))?;
+    for m in [&mut e.worker, &mut e.checker] {
+        m.role = m.name.clone();
+    }
     if e.limits.rounds == 0 || e.limits.minutes == 0 || e.limits.tokens == 0 {
         return Err(format!("ensembles/{id}.toml needs limits above zero."));
     }

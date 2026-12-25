@@ -236,7 +236,7 @@ async function move(el, step) {
 }
 
 /// Save one of Mazu's own settings.
-const keepSet = async (x) => { const { mode, notify, judge = null } = { ...V.settings, ...x }; await did("set", { mode, notify, judge }); await refreshNow(); draw(); };
+const keepSet = async (x) => { await did("set", { settings: { ...V.settings, ...x } }); await refreshNow(); draw(); };
 
 const does = {
   model: (_, el) => models(el, { p: where, on: k().model, thinking: () => k().thinking, think: (t) => changePi({ do: "model", model: k().model, thinking: t }, where).then(() => { draw(); refill(); }), done: (key) => slowly("Changing Pi's default model", { do: "model", model: key }) }),
