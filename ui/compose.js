@@ -2,7 +2,7 @@
 import { E } from "./text.js";
 import { $, ask, big, call, did, follow, following, invoke, list, menu, popKey, put, refill, toast, unfollow } from "./kit.js";
 import { V, act, cur, inProject, pick, project, refreshNow, session, side, start } from "./app.js";
-import { openSetup } from "./setup.js";
+import { isOpen, openSetup } from "./setup.js";
 import { back, changed, swap, swapped, wide } from "./panes.js";
 
 const box = $("#m");
@@ -12,7 +12,7 @@ const box = $("#m");
 /// What Pi last said, by project. "" is for no project.
 export const pi = {};
 const reading = {};
-/// Why Pi didn't start when it was last read, or nothing.
+/// What went wrong when Pi was last read, or nothing. An older answer still counts, so then it stays nothing.
 export let stopped = null;
 export const at = () => session()?.project ?? project ?? "";
 const known = (p = at()) => pi[p] ?? pi[""] ?? Object.values(pi)[0];
@@ -22,8 +22,8 @@ export async function readPi(p = at(), fresh = false) {
   if (reading[p]) return reading[p];
   const get = async (fresh) => {
     const v = await invoke("look", { project: p || null, fresh }).catch((e) => {
-      stopped = /^(Couldn't start Pi|Pi stopped early)/.test(e) ? String(e) : null;
-      if (!stopped || cur) toast(String(e)); // the new-session screen says the other
+      stopped = pi[p] ? null : String(e);
+      if (!stopped || cur || isOpen()) toast(String(e)); // the new-session screen says it by itself
     });
     if (v) { stopped = null; pi[p] = v; bar(); refill(); }
     return v;

@@ -632,4 +632,44 @@ done("the wedding can be played again and turned off");
 assert.deepEqual(await js("return wrong"), []);
 await wd("DELETE", `/session/${id}`);
 done("no errors, nothing blocked");
+
+// ---- a Pi that is there and doesn't work, on a computer where it never did. bin/pi is broken in the way the file says.
+driver.kill();
+await new Promise((r) => driver.once("exit", r));
+const pi = (how) => writeFileSync(at("how"), how);
+sh("pi", `case $(cat ${at("how")}) in
+  node) exec /usr/bin/env no-node ;;
+  old) read l; echo '${JSON.stringify({ type: "extension_ui_request", method: "setStatus", statusKey: "lala:answer", statusText: JSON.stringify({ error: "This Pi is too old for Setup." }) })}'; sleep 5 ;;
+  hangs) exec sleep 300 ;;
+  *) exec node ${process.env.LALA_PI} "$@" ;;
+esac`);
+mkdirSync(at("new")); json("new/settings.json", { pi_dir: at("pi") });
+const { LALA_PI, ...env } = process.env, other = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...env, LALA_HOME: at("new"), XDG_DATA_HOME: at("data"), PATH: at("bin") + ":" + process.env.PATH } });
+process.on("exit", () => other.kill());
+const says = async (words) => { await has(".fresh .ask p", words); await has(".fresh .ask h3", "Pi isn't working"); await has(".fresh .ask pre", "https://pi.dev/install"); };
+pi("node");
+await open();
+await says("no-node");
+await shot("16-pi-day");
+await js("document.querySelector('#mode').click()");
+await shot("16-pi-night");
+pi("old");
+await click("#again");
+await says("too old");
+pi("hangs");
+await click("#again");
+await gone(".fresh .ask");
+await sleep(50000); // it gets a minute
+await says("took too long");
+pi("works");
+await click("#again");
+await until("Pi to work", "return !document.querySelector('.fresh .ask') && !/Reading|Pick/.test(document.querySelector('#b-model').textContent)");
+pi("old");
+await js("import('./compose.js').then((m) => m.readPi(undefined, true)).then(() => window.readAgain = true)");
+await until("another look", "return window.readAgain");
+await click(".left .foot .link");
+await sleep(1000);
+assert.equal(await js("return document.querySelector('.fresh .ask')"), null, "an older good answer still counts");
+await wd("DELETE", `/session/${id}`);
+done("a Pi that hangs, has no Node or is too old gets a card, and Look again clears it");
 process.exit(0);

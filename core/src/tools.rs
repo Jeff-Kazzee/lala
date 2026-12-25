@@ -68,10 +68,12 @@ pub fn find(name: &str) -> Option<PathBuf> {
 }
 
 /// What is missing, what it is for and the exact way to get it. `github` is whether a project is on GitHub, `stopped` what
-/// went wrong when a Pi that is there was started.
+/// went wrong with a Pi that is there, whatever it was.
 pub fn ready(github: bool, stopped: Option<&str>) -> Vec<Value> {
     let gone = |n: &str| find(n).is_none();
-    let no_pi = stopped.is_some() || (gone("pi") && std::env::var_os("LALA_PI").is_none());
+    let absent = gone("pi") && std::env::var_os("LALA_PI").is_none();
+    let stopped = stopped.filter(|_| !absent);
+    let no_pi = absent || stopped.is_some();
     let (place, line) = if cfg!(windows) {
         ("Open the Start menu, type PowerShell and open it", "powershell -c \"irm https://pi.dev/install.ps1 | iex\"")
     } else {
@@ -79,10 +81,10 @@ pub fn ready(github: bool, stopped: Option<&str>) -> Vec<Value> {
     };
     let mut all = Vec::new();
     if no_pi {
-        let why = stopped.map(|s| format!("Pi is on this computer, but it doesn't start, and nothing works without it. {s}"));
+        let why = stopped.map(|s| format!("Pi is the program behind Lala that runs the agents. It is on this computer, but Lala can't use it. The reason: {s}"));
         all.push(json!({
-            "title": stopped.map_or("Pi is missing", |_| "Pi doesn't start"), "why": why.as_deref().unwrap_or("Lala is the window. Pi is the free program behind it that runs the agents, so nothing works without it."),
-            "how": format!("{}{place}. Paste this line, press Enter, and say yes to what it asks:", stopped.map_or("", |_| "Install it again. ")), "line": line,
+            "title": stopped.map_or("Pi is missing", |_| "Pi isn't working"), "why": why.as_deref().unwrap_or("Lala is the window. Pi is the free program behind it that runs the agents, so nothing works without it."),
+            "how": format!("{}{place}. Paste this line, press Enter, and say yes to what it asks:", stopped.map_or("", |_| "Press Look again first. If this stays, install Pi again. That also brings Node.js and replaces an old Pi. ")), "line": line,
             "then": "It comes from https://pi.dev. When it is done, come back and press Look again.",
         }));
     }
@@ -186,14 +188,6 @@ pub fn github_repo(dir: &Path) -> Option<String> {
         (Some(o), Some(n), None) if !o.is_empty() && !n.is_empty() => Some(format!("{o}/{n}")),
         _ => None,
     }
-}
-
-#[test]
-fn a_pi_that_does_not_start_gets_the_line_too() {
-    let all = ready(false, Some("Pi stopped early. node: not found"));
-    assert_eq!(all[0]["title"], "Pi doesn't start");
-    assert!(all[0]["why"].as_str().unwrap().contains("node: not found"), "{all:?}");
-    assert!(all[0]["how"].as_str().unwrap().starts_with("Install it again.") && all[0]["line"].as_str().unwrap().contains("pi.dev/install"), "{all:?}");
 }
 
 #[test]

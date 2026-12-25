@@ -86,7 +86,7 @@ impl Lala {
     }
 
     fn look_now(&self, project: Option<&str>) -> Result<Value, String> {
-        let mut v = self.desk(project, &[json!({"do": "look"})], 2)?;
+        let mut v = self.desk(project, &[json!({"do": "look"})], 1)?;
         self.cache(&format!("pi:{}", project.unwrap_or_default()), &v.to_string());
         if let Some(id) = project {
             let mut b = hold(&self.book);
