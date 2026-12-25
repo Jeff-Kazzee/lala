@@ -1,6 +1,6 @@
 // What leaves the computer? strace writes down every connection and every program, for the window and all it starts.
 // dev/test-privacy runs this.
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,10 @@ json("lala/settings.json", { pi_dir: at("pi") });
 json("lala/projects.json", [{ id: "clock", name: "Tide Clock", path: at("repo") }]);
 const git = (...a) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...a], { cwd: at("repo") });
 git("init", "-q", "-b", "main"); writeFileSync(at("repo/README.md"), "# Tide Clock\n"); git("add", "-A"); git("commit", "-q", "-m", "first");
+
+// The project's old address leads nowhere for strangers, so no link may use it.
+const old = "Jeff-Kazzee/" + "mazu", links = spawnSync("grep", ["-rIl", ...[".git", ".cache", "target", "node_modules"].map((d) => "--exclude-dir=" + d), old, "."]);
+assert.equal(links.status, 1, `${old} is still in ${links.stdout}`);
 
 // The recorder has to notice somebody who does call out, or its silence means nothing. Both of these lead nowhere.
 const recorded = (log, ...cmd) => ["strace", ["-f", "-s", "200", "-e", "trace=connect,sendto,sendmmsg,execve,clone,clone3,fork,vfork", "-e", "signal=none", "-o", at(log), ...cmd]];
