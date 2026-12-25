@@ -3,9 +3,9 @@ import { Sheet } from "./brush.js";
 import { LOOKS, Rig, paint, scarf } from "./women.js";
 
 /// Who does what. The first look, with the crown, is the lead's. Everyone else takes the next one that is free.
-const PARTS = { Builder: 1, Checker: 2, Scout: 3, Skeptic: 4 };
+const PARTS = new Map([["Builder", 1], ["Checker", 2], ["Scout", 3], ["Skeptic", 4]]);
 export function part(role, taken) {
-  const own = PARTS[role];
+  const own = PARTS.get(role);
   if (own && !taken.includes(own)) return own;
   for (let n = 5; n < LOOKS.length; n++) if (!taken.includes(n)) return n;
   return own ?? 5;
