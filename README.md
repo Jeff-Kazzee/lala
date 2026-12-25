@@ -4,6 +4,22 @@ A quiet window over small teams of agents. You talk to one lead. It writes down 
 
 Mazu runs on [Pi](https://pi.dev), unchanged. It works on Windows, macOS and Linux.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/accept-night.webp">
+  <img src="docs/accept-day.webp" alt="Mazu's window under a painting of mountains and sea. On the left the inbox, in the middle the chat with a question to accept the work, on the right the evidence of the check.">
+</picture>
+
+*A staged example. Petrel fixed it, Tern checked it, and now it waits for a yes.*
+
+**This is an early version.** It has no sandbox, the installers aren't signed, it is tested most on Linux, and things will still change. Use it on a project that is in git.
+
+## Get it
+
+1. Install [git](https://git-scm.com) and [Pi](https://pi.dev). The [GitHub CLI](https://cli.github.com) adds issues and pull requests.
+2. Download Mazu from [Releases](../../releases): `.exe` for Windows, `.dmg` for a Mac with Apple silicon, `.deb` or `.rpm` for Linux. Or [build it yourself](#work-on-it).
+3. Windows and macOS warn about an unsigned app the first time. On Windows choose *More info*, then *Run anyway*. On a Mac try to open it once, then choose *Open Anyway* in System Settings, Privacy & Security.
+4. Sign in under Setup, Models and accounts, or in Pi with `/login`.
+
 ## How it works
 
 - **Project.** A folder on your computer.
@@ -13,7 +29,7 @@ Mazu runs on [Pi](https://pi.dev), unchanged. It works on Windows, macOS and Lin
 
 The lead gives the two members names, so you can tell them apart: Petrel builds, Tern checks. Pick what the names are about under Setup, Ensembles, write a theme of your own, or turn names off. Mazu tells the model to keep them friendly and checks their shape in code. Whether a name is kind is the model's call, so ask for another if one is off.
 
-The checker never did the work it checks, and it starts fresh every round. No verdict counts as a fail, and so does a checker that changes the files. Rounds, minutes and tokens are limited in code, not in a prompt. Accepted work is saved on the session's branch. Mazu never pushes it.
+The checker never did the work it checks, and it starts fresh every round. No verdict counts as a fail, and so does a checker that changes the files. Rounds, minutes and tokens are limited in code, not in a prompt. Accepted work is saved on the session's branch. It stays there until you merge or push it.
 
 ## Pi is the source of truth
 
@@ -33,6 +49,11 @@ Pick one per session, next to the message box. Setup, Guardrails has the one new
 - **YOLO.** Nothing asks. Every permission is given.
 
 Every question has an **Always allow** button. It adds that command, tool or folder to a list for this project, and Setup, Guardrails shows the list, takes things off it, and allows a command for every project.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/judge-night.webp">
+  <img src="docs/judge-day.webp" alt="A question in the chat: Let Petrel, the Builder, do this? It shows the command, what the judge says about it, and three buttons: Allow once, Always allow, Don't allow.">
+</picture>
 
 ## The judge
 
@@ -58,8 +79,6 @@ Deleting a session removes its chat, notes, copy and branch. Deleting a project 
 
 ## Use it
 
-You need [Pi](https://pi.dev) and git. Sign in under Setup, Models and accounts, or in Pi with `/login`. The [GitHub CLI](https://cli.github.com) adds issues and pull requests.
-
 Everything Mazu keeps is plain files in `~/Mazu`. Set `MAZU_HOME` to use another folder.
 
 Type `/` for commands and skills, `@` for files, and `!` to run a command yourself. `Ctrl+K` goes anywhere and `Ctrl+L` picks a model. Setup, Look and keys has the rest.
@@ -70,7 +89,7 @@ The same thing in a terminal: `mazu new <folder> "<what you want>"`. Run `mazu` 
 
 ## Work on it
 
-You need Docker and nothing else. The first build of the container takes a while.
+With Docker you need nothing else. The first build of the container takes a while.
 
 ```sh
 docker build -t mazu-dev dev
@@ -79,6 +98,18 @@ dev/test-window   # opens the real window on a virtual screen and uses it
 dev/build         # Linux packages and a Windows app
 ```
 
-`core` is the engine, `app` the window, `cli` the terminal version, `ui` the page, `art` the painting. Installers for all three systems come from the *builds* workflow on GitHub. They are not signed yet, so Windows and macOS warn before the first start.
+Without Docker you need [Rust](https://rustup.rs), Node 24 and [what Tauri needs](https://v2.tauri.app/start/prerequisites/) on your system.
 
-The type is Alegreya and Alegreya Sans, under the SIL Open Font License.
+```sh
+npx @tauri-apps/cli@2.13.1 build   # the app, in target/release/bundle
+cargo install --path cli           # the same thing in a terminal: mazu
+bash dev/checks.sh                 # every check but the window's
+```
+
+`core` is the engine, `app` the window, `cli` the terminal version, `ui` the page, `art` the painting. Installers for all three systems come from the *builds* workflow on GitHub.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change, and [SECURITY.md](SECURITY.md) how to report a security problem in private.
+
+## Licence
+
+[MIT](LICENSE). The type is Alegreya and Alegreya Sans, under the SIL Open Font License. `app/THIRD-PARTY.txt` lists everything else that ships with Mazu.
