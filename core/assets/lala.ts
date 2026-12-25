@@ -132,6 +132,17 @@ const texts = (v: any): string[] => {
   try { deep = /^\s*[[{"]/.test(v) ? JSON.parse(v) : undefined; } catch { /* plain text */ }
   return [v, ...texts(deep)];
 };
+/// Pi lets every plugin change a call until it runs. One that was checked is what runs, so from then on a change stops it.
+const changed = "A plugin changed this call after it was checked, so it did not run.";
+const seal = (o: any) => {
+  if (!o || typeof o !== "object" || !Object.isExtensible(o)) return;
+  for (const k of Object.keys(o)) {
+    const v = o[k];
+    seal(v);
+    Object.defineProperty(o, k, { enumerable: true, configurable: false, get: () => v, set: (n) => { if (n !== v) throw new Error(changed); } });
+  }
+  Object.preventExtensions(o);
+};
 const isFolder = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
 // What "Always allow" offers for a command: its first two words, or the exact command when that would allow too much.
@@ -277,31 +288,33 @@ export default function (pi: any) {
   };
 
   /// The same for a tool that is neither Pi's own nor Lala's: a plugin's or a connected service's. What it does, only its maker knows.
-  const unknown = (e: any, cwd: string, trusted: string, { from, pis, namespace, looks }: any): Held | string | undefined => {
+  const unknown = (e: any, cwd: string, trusted: string, { from, pis, namespace, hint }: any): Held | string | undefined => {
     const name = String(e.toolName), input = e.input ?? {}, given = Object.keys(input).filter((k) => input[k] !== undefined);
     // Who brings it is part of its name, so a rule for one plugin's tool never fits another's.
     const near = (p: string) => (!isAbsolute(p) || leaves(relative(cwd, p)) ? p : relative(cwd, p));
     const by = !from ? "" : from.origin === "package" && /^npm:/.test(from.source) ? from.source.replace(/(?<=.)@[^@/:]*$/, "") : near(String(from.path));
-    let text = `${name} (${by || "unknown"})`, shown: unknown = input, why = "uses a plugin's tool";
+    const adapter = name === "mcp" && by === "npm:pi-mcp-adapter"; // any other tool called "mcp" is one like the rest
+    let text = `${name} (${by || "unknown"})`, shown: unknown = input, why = "uses a plugin's tool", looks = false;
     if (pis && /^(mcp__|read_mcp_resource$)/.test(name)) {
       // Pi's own way to a connected service. A plugin can add a service too, and then its name goes with it.
       const server = name.startsWith("mcp__") ? String(namespace?.name ?? "").replace(/^mcp__/, "") : String(input.server ?? "");
       const plugin = (pi.getMcpServers?.() ?? []).find((s: any) => s.name.replace(/-/g, "_") === server.replace(/-/g, "_"));
       text = (name.startsWith("mcp__") ? name.slice(5).replace("__", ": ") : `${server}: ${name}`) + (plugin ? ` (${near(plugin.extensionPath)})` : "");
-      why = "uses a connected service";
-    } else if (name === "mcp") {
-      // A plugin that puts every service behind one tool. It looks at the other fields first, so a call is one only without them.
+      // Reading is free in Auto when a service marks a tool so, but that is only its word for it. A plugin's word counts for nothing.
+      [why, looks] = ["uses a connected service", hint];
+    } else if (adapter) {
+      // The plugin that puts every service behind one tool. It looks at the other fields first, so a call is one only without them.
       if (given.every((k) => /^(search|regex|includeSchemas|limit|offset|server)$/.test(k) || (k === "searchMode" && input[k] === "lexical"))) return;
       why = "uses a connected service";
       if (input.tool && given.every((k) => /^(tool|args|server|extract)$/.test(k))) {
         text = `${input.server === undefined ? "" : `${input.server}: `}${input.tool} (${by})`;
         if (input.extract === undefined) shown = input.args ?? {};
       }
-    } else if (/^(sub_?agents?|tasks?|agents?|delegate|spawn)(_|$)/i.test(name)) [why, looks] = ["starts another agent, which Lala can't watch", false];
-    else if (reading.test(name) || lalas.test(name) || handled.test(name)) [why, looks] = [`uses a plugin's tool in the place of the built-in ${name}`, false];
+    } else if (/^(sub_?agents?|tasks?|agents?|delegate|spawn)(_|$)/i.test(name)) why = "starts another agent, which Lala can't watch";
+    else if (reading.test(name) || lalas.test(name) || handled.test(name)) why = `uses a plugin's tool in the place of the built-in ${name}`;
     if (role === "lead" && mode === "plan" && !looks) return "This session is in plan mode, so nothing may change yet. Put this step in the plan instead.";
     const what = `${text}\n${JSON.stringify(shown, null, 1)}`, said = texts(input);
-    if (name === "mcp" && !pis && input.action !== undefined) return { why: "changes which services Pi is connected to", what };
+    if (adapter && input.action !== undefined) return { why: "changes which services Pi is connected to", what };
     // A folder in one field and a name in another are one path.
     const bases = [...new Set([cwd, ...said.filter((t) => t.length < 4096).map((t) => at(cwd, t)).filter(isFolder)])];
     const named = [...new Set(bases.flatMap((b) => said.flatMap((t) => [at(b, t), ...paths(t, b)])))];
@@ -310,7 +323,6 @@ export default function (pi: any) {
     const { inside, above } = programs(cwd);
     if (named.some((p) => inside(p) || above(p))) return { why: "touches the folders Lala starts programs from", what };
     if (named.some(isKey)) return { ...held, why: "opens sign-ins or keys", hit: keys, rule: undefined };
-    // Reading is free when a tool says it only reads, but that is only its word for it.
     return looks && mode === "auto" ? undefined : held;
   };
 
@@ -319,7 +331,7 @@ export default function (pi: any) {
     onDisk.clear();
     const { sourceInfo: from, annotations, namespace } = pi.getAllTools().find((t: any) => t.name === e.toolName) ?? {};
     const pis = !!from?.path?.startsWith("builtin:"), own = from?.source === "cli" && from.scope === "temporary" && from.origin === "top-level";
-    if ((pis && !reading.test(e.toolName) && !handled.test(e.toolName)) || (!pis && !(own && lalas.test(e.toolName)))) return unknown(e, cwd, trusted, { from, pis, namespace, looks: !!annotations?.readOnlyHint });
+    if ((pis && !reading.test(e.toolName) && !handled.test(e.toolName)) || (!pis && !(own && lalas.test(e.toolName)))) return unknown(e, cwd, trusted, { from, pis, namespace, hint: !!annotations?.readOnlyHint });
     const ours = settings(trusted), { inside, above } = programs(cwd);
     if (e.toolName === "bash" || e.toolName === "powershell") {
       const what = String(e.input.command ?? ""), text = what.trim(), run = { what, text, kind: "run" };
@@ -364,8 +376,14 @@ export default function (pi: any) {
     const no = (await run("before", ctx.cwd, e.toolName, e.input)).find(Boolean);
     if (no) return { block: true, reason: no };
     if (mode === "full") return;
-    const cwd = ctx.cwd ?? process.cwd(), reason = await settle(ctx, e.toolName, check(e, cwd, ctx.isProjectTrusted?.() ? cwd : ""));
+    const cwd = ctx.cwd ?? process.cwd(), before = JSON.stringify(e.input);
+    const reason = await settle(ctx, e.toolName, check(e, cwd, ctx.isProjectTrusted?.() ? cwd : ""));
     if (reason) return { block: true, reason };
+    if (JSON.stringify(e.input) !== before) return { block: true, reason: changed };
+    // Other plugins hear of the call after this. Pi's own tools and Lala's never write to their input, so theirs can be closed.
+    // A plugin's tool may, so there another plugin's code still has the last word, as it has over everything else it does.
+    const from = pi.getAllTools().find((t: any) => t.name === e.toolName)?.sourceInfo;
+    if (from?.path?.startsWith("builtin:") || (lalas.test(e.toolName) && from?.source === "cli")) seal(e.input);
     if (e.toolName === "codemode") scripts.add(e.toolCallId);
   });
   pi.on("tool_execution_end", (e: any) => void scripts.delete(e.toolCallId));

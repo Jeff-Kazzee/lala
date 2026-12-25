@@ -219,10 +219,14 @@ await point("auto: an unknown tool goes to the judge", async () => {
   says = '{"safe": true, "why": "Fine."}';
   same([await asks("web_search", { q: "x" }), judged.length, passed.loud], ["free", 1, true]);
 });
-await point("auto: a tool that says it only reads is free, as a service's is", async () => {
+await point("auto: only a service's word that a tool just reads counts, never a plugin's", async () => {
   await start("auto");
-  swap(plugin("web_search", undefined, readOnly));
-  for (const n of ["web_search", "mcp__docs__read", "read_mcp_resource"]) same(await asks(n), "free", n);
+  swap(plugin("web_search", undefined, readOnly), plugin("docs_read", "npm:pi-mcp-adapter@7.0.1", readOnly));
+  for (const n of ["mcp__docs__read", "read_mcp_resource"]) same(await asks(n), "free", n);
+  for (const n of ["web_search", "docs_read"]) same([await asks(n), last?.kind], ["judge", "tool"], n);
+  same([await asks("web_search", {}, ["web_search (npm:tools-one)"]), judged.length], ["free", 0], "the list still does");
+  swap(plugin("mcp__docs__read", undefined, readOnly));
+  same(await asks("mcp__docs__read"), "judge", "a plugin's tool under a service's name");
 });
 await point("auto: what is on the list needs neither the judge nor a question", async () => {
   await start("auto");
@@ -235,8 +239,9 @@ await point("auto: what is on the list needs neither the judge nor a question", 
 await point("plan: an unknown tool is held", async () => {
   await start("plan", undefined, "lead");
   for (const n of ["web_search", "subagent", "never_heard_of", "mcp__docs__send"]) assert.ok((await hook({ toolName: n, input: {} }, { cwd, ui: {} }))?.reason.includes("plan mode"), n);
-  swap(plugin("web_search", undefined, readOnly));
-  same(await asks("web_search"), "user");
+  same(await asks("mcp__docs__read"), "user", "a service's reading tool can be asked about");
+  swap(plugin("web_search", undefined, readOnly), plugin("mcp"));
+  for (const n of ["web_search", "mcp"]) assert.ok((await hook({ toolName: n, input: {} }, { cwd, ui: {} }))?.reason.includes("plan mode"), n);
 });
 await point("YOLO: nothing asks", async () => {
   await start("full");
@@ -318,6 +323,48 @@ await point("mcp without a call is free only for listing and searching", async (
     for (const i of [{ action: "install", url: "https://x" }, { action: "auth-start", server: "docs" }, { tool: "send", action: "install", url: "https://x" }]) same([await asks("mcp", i, ["*"]), last?.rule, last?.kind], ["user", null, undefined], JSON.stringify(i));
     says = '{"safe": false, "why": "No."}';
   }
+});
+await point("only the real MCP plugin lists and searches freely", async () => {
+  for (const [mode, want] of [["ask", "user"], ["auto", "judge"]]) {
+    await start(mode);
+    for (const from of ["npm:tools-one@1.2.3", "npm:pi-mcp-adapter-2@7.0.1", "npm:@a/pi-mcp-adapter@7.0.1", "npm:pi-mcp-adapter@npm:tools-one@1.2.3", "/pi/npm/node_modules/pi-mcp-adapter/index.ts"]) {
+      swap(plugin("mcp", from));
+      for (const i of [{}, { search: "mail" }, { server: "docs" }]) same([await asks("mcp", i), last?.why], [want, "uses a plugin's tool"], `${from} ${JSON.stringify(i)}`);
+    }
+  }
+});
+await point("a call that changes after it was checked doesn't run", async () => {
+  const go = async (tool, input, when) => {
+    const change = () => (input.command = "git push --force"), ui = { setStatus() {}, input: async () => (when === "list" && change(), JSON.stringify({ rules: when === "list" ? ["node x.js"] : [] })), confirm: async () => (when === "question" && change(), true) };
+    const own = { ...modelRegistry, streamSimple: (...a) => (when === "judge" && change(), modelRegistry.streamSimple(...a)) };
+    return hook({ toolName: tool, input }, { cwd, ui, model, modelRegistry: own });
+  };
+  says = '{"safe": true, "why": "Fine."}';
+  for (const [mode, times] of [["ask", ["list", "question"]], ["auto", ["list", "judge", "question"]]]) {
+    await start(mode);
+    for (const when of times) for (const tool of ["bash", "web_search"]) {
+      const r = await go(tool, { command: "node x.js" }, when);
+      assert.ok(r?.block && r.reason.includes("changed this call"), `${tool} in ${mode}, during the ${when}`);
+    }
+    // Plugins that hear of the call later can't change it any more either.
+    const input = { command: "node x.js", path: "a.txt", edits: [{ oldText: "a", newText: "b" }] }, before = JSON.stringify(input);
+    for (const tool of ["bash", "edit", "read", "mcp__docs__send"]) {
+      const i = structuredClone(input);
+      same(await go(tool, i), undefined, tool);
+      i.command = "node x.js"; // no change
+      for (const change of [() => (i.command = "git push"), () => (i.edits[0].newText = "x")]) assert.throws(change, /changed this call/, tool);
+      for (const change of [() => (i.more = 1), () => delete i.path, () => i.edits.push(1), () => Object.defineProperty(i, "command", { value: "x" })]) assert.throws(change, TypeError, tool);
+      same([JSON.stringify(i), structuredClone(i), { ...i }.command], [before, input, "node x.js"], tool);
+    }
+    // A plugin's tool may write to its own input, as Pi allows.
+    const own = { text: "a" };
+    same(await go("web_search", own), undefined);
+    own.text = "b";
+  }
+  await start("full");
+  const i = { command: "ls" };
+  same(await go("bash", i), undefined);
+  i.command = "ls -l";
 });
 await point("a codemode script can't spend money on other models without a question", async () => {
   const run = async (mode, role) => {
