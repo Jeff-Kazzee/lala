@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 const [setup, shots] = process.argv.slice(2).map((p) => resolve(p)), sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 const { USERPROFILE: home, LOCALAPPDATA: local, ProgramFiles: programs, SystemRoot: win } = process.env;
 const exe = join(local, "Lala", "lala-app.exe"), app = "lala-app.exe", ps = join(win, "System32/WindowsPowerShell/v1.0/powershell.exe");
-const shell = (line) => execFileSync(ps, ["-NoProfile", "-Command", line], { maxBuffer: 1e9 }).toString();
+const run = (program, args, o) => execFileSync(program, args, { timeout: 300_000, maxBuffer: 1e9, ...o });
+const shell = (line) => run(ps, ["-NoProfile", "-Command", line]).toString();
 const json = (p, v) => { mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, JSON.stringify(v)); };
 mkdirSync(shots, { recursive: true });
 
@@ -19,69 +20,99 @@ bare.Path = [join(win, "System32"), win, join(win, "System32/Wbem"), join(win, "
 
 // ---- the window, over the debugging port of WebView2. It is opened by a policy, because WebView2 doesn't listen to
 // environment variables in a program that runs as administrator, as everything does on GitHub's machines.
-const flags = (program, args) => execFileSync("reg", ["add", "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", program, "/d", args, "/f"]);
+const flags = (program, args) => run("reg", ["add", "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", program, "/d", args, "/f"]);
 flags(app, "--remote-debugging-port=9222");
 let lala, page, n = 0;
 async function open(env) {
   lala = spawn(exe, { env, stdio: "ignore" });
   for (let i = 0; ; i++) {
     try {
-      const all = await (await fetch("http://127.0.0.1:9222/json")).json();
+      const all = await (await fetch("http://127.0.0.1:9222/json", { signal: AbortSignal.timeout(5000) })).json();
       page = new WebSocket(all.find((t) => t.type === "page").webSocketDebuggerUrl);
-      await new Promise((r, no) => { page.onopen = r; page.onerror = no; });
+      await new Promise((r, no) => { page.onopen = r; page.onerror = no; setTimeout(no, 5000); });
       return;
-    } catch (e) { if (i > 90) { desktop("no-window"); throw e; } await sleep(1); }
+    } catch (e) { if (i > 90) throw new Error("Lala started, but its window never opened", { cause: e }); await sleep(1); }
   }
 }
+/// The window the step before left open, or a new one if that step failed and closed it.
+const same = async (env) => { if (page?.readyState !== WebSocket.OPEN) { await open(env); await skip(); } };
 /// The whole screen, for when there is no page to ask.
 const desktop = (name) => console.log(shell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.SystemInformation]::VirtualScreen; $i = New-Object Drawing.Bitmap $b.Width, $b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $i.Save('${join(shots, name + ".png")}'); Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'lala|webview' } | ForEach-Object { $_.CommandLine }`));
-const close = async () => { page.close(); try { execFileSync("taskkill", ["/IM", app]); } catch { /* gone already */ } await sleep(4); try { execFileSync("taskkill", ["/T", "/F", "/PID", String(lala.pid)], { stdio: "ignore" }); } catch { /* it closed by itself */ } await sleep(2); };
+const close = async () => { page?.close(); try { run("taskkill", ["/IM", app], { stdio: "ignore" }); } catch { /* gone already */ } await sleep(4); try { run("taskkill", ["/T", "/F", "/PID", String(lala?.pid)], { stdio: "ignore" }); } catch { /* it closed by itself */ } await sleep(2); };
+/// Ask the page. A window that is gone, or closes meanwhile, says nothing at all, so that is an error here.
 const cdp = (method, params = {}) => new Promise((r, no) => {
-  const id = ++n, on = ({ data }) => { const v = JSON.parse(data); if (v.id !== id) return; page.removeEventListener("message", on); v.error ? no(new Error(v.error.message)) : r(v.result); };
-  page.addEventListener("message", on);
-  page.send(JSON.stringify({ id, method, params }));
+  const id = ++n, to = page, end = (f, v) => { clearTimeout(late); to.removeEventListener("message", on); to.removeEventListener("close", gone); f(v); };
+  const on = ({ data }) => { const v = JSON.parse(data); if (v.id === id) v.error ? end(no, new Error(v.error.message)) : end(r, v.result); };
+  const gone = () => end(no, new Error("Lala's window is gone")), late = setTimeout(() => end(no, new Error("Lala's window doesn't answer")), 60_000);
+  if (to.readyState !== WebSocket.OPEN) return gone();
+  to.addEventListener("message", on);
+  to.addEventListener("close", gone);
+  to.send(JSON.stringify({ id, method, params }));
 });
 const js = async (expression) => { const r = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); return r.result.value; };
 const shot = async (name) => { await sleep(1); writeFileSync(join(shots, name + ".png"), Buffer.from((await cdp("Page.captureScreenshot")).data, "base64")); console.log("     picture " + name); };
 const until = async (what, expression, seconds = 60) => {
-  for (const t = Date.now(); Date.now() - t < seconds * 1000; await sleep(0.3)) { const v = await js(expression); if (v) return v; }
-  await shot("failed");
+  for (const t = Date.now(); Date.now() - t < seconds * 1000; await sleep(0.3)) {
+    const v = await js(expression).catch((e) => { throw new Error(`${e.message}. This was waiting for ${what}`); });
+    if (v) return v;
+  }
   throw new Error(`Waited too long for ${what}. The page says: ${await js("document.body.innerText")}`);
 };
-const press = (css) => js(`document.querySelector(${JSON.stringify(css)}).click()`);
-const say = async (text) => { await js("document.querySelector('#m').focus()"); await cdp("Input.insertText", { text }); for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined }); };
+const press = (css) => until(`something to press: ${css}`, `(() => { const e = document.querySelector(${JSON.stringify(css)}); e?.click(); return !!e; })()`, 20);
+const type = async (css, text) => {
+  assert.ok(await js(`(() => { const e = document.querySelector(${JSON.stringify(css)}); e.focus(); return document.activeElement === e; })()`), `nobody can type in ${css} now`);
+  await cdp("Input.insertText", { text });
+  for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined });
+};
+const say = (text) => type("#m", text);
 const skip = async () => { await sleep(3); await js("dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))"); await until("the opening to end", "!document.querySelector('#wedding')"); };
-/// One step failing, such as Pi's own installer, doesn't hold up the others. Resolves to whether it passed.
-let failed = 0;
+/// One step failing, such as Pi's own installer, doesn't hold up the others. It closes the window, and the next step opens its own.
+let failed = 0, ended = false;
 const step = async (t, f) => {
-  try { await f(); console.log("ok   " + t); return true; } catch (e) {
+  try { await f(); console.log("ok   " + t); } catch (e) {
     failed++;
     console.log(`FAIL ${t}\n${e.stack}`);
-    try { await shot("failed-" + failed); await close(); } catch { /* there is no window */ }
-    return false;
+    try { await shot("failed-" + failed); } catch { try { desktop("failed-" + failed); } catch { /* no picture then */ } }
+    await close();
   }
 };
-/// A link has to reach Windows, which starts the user's browser with the address.
+/// What was hidden comes back, and a test that stops halfway says so.
+const hidden = [];
+process.on("exit", () => {
+  for (const d of hidden) try { renameSync(d + ".hidden", d); } catch (e) { console.log(`     ${d} is still hidden: ${e.message}`); }
+  if (ended) return;
+  console.log("FAIL the test stopped before its end. Any step without a line above has not run.");
+  process.exitCode = 1;
+});
+/// A link has to reach Windows, which starts the user's browser with the address. A browser that is open already takes the
+/// address from a new process that is gone at once, so it is closed again after each link.
 const opens = async (css, url) => {
   await press(css);
-  for (let i = 0; !shell("(Get-CimInstance Win32_Process).CommandLine").includes(url); i++) { if (i > 15) throw new Error("no program was started with " + url); await sleep(1); }
+  await sleep(1);
+  const said = await js("document.querySelector('#toast:not([hidden])')?.innerText ?? 'nothing'");
+  try {
+    for (let i = 0; !shell("(Get-CimInstance Win32_Process).CommandLine").includes(url); i++) { if (i > 15) throw new Error(`no program was started with ${url}. Lala said: ${said}`); await sleep(1); }
+  } finally {
+    for (const b of ["msedge.exe", "chrome.exe", "firefox.exe"]) try { run("taskkill", ["/F", "/IM", b], { stdio: "ignore" }); } catch { /* it isn't open */ }
+    await sleep(2);
+  }
 };
 
 // ---- who connects to where, per process, from Windows' own event log
 const etl = join(process.env.RUNNER_TEMP, "net.etl");
 let control;
 function record() {
-  try { execFileSync("logman", ["stop", "lala", "-ets"], { stdio: "ignore" }); } catch { /* it isn't running */ }
+  try { run("logman", ["stop", "lala", "-ets"], { stdio: "ignore" }); } catch { /* it isn't running */ }
   rmSync(etl, { force: true });
   writeFileSync(etl + ".txt", ["Microsoft-Windows-Kernel-Network", "Microsoft-Windows-DNS-Client", "Microsoft-Windows-Kernel-Process"].map((p) => `"${p}" ${p.endsWith("Process") ? "0x10" : "0xffffffffffffffff"} 0xff`).join("\r\n"));
-  execFileSync("logman", ["create", "trace", "lala", "-pf", etl + ".txt", "-o", etl, "-ets", "-bs", "1024", "-nb", "64", "256"]);
+  run("logman", ["create", "trace", "lala", "-pf", etl + ".txt", "-o", etl, "-ets", "-bs", "1024", "-nb", "64", "256"]);
   // The recorder has to notice a program that does go outside, started by the one it watches, as WebView2 and Pi are.
   // Windows only writes down connections that succeed, so one address has to be real. This runs on GitHub's own machine.
   control = spawn(join(win, "System32/cmd.exe"), ["/c", "curl.exe -s http://caught.invalid & curl.exe -s -o NUL https://github.com"], { stdio: "ignore" });
 }
 /// Every connection and lookup of the processes `roots` started: {root: {"program > where": times}}.
 function recorded(roots) {
-  execFileSync("logman", ["stop", "lala", "-ets"]);
+  run("logman", ["stop", "lala", "-ets"]);
   const rows = JSON.parse(shell(`$all = Get-WinEvent -Path '${etl}' -Oldest | Where-Object { "$($_.ProviderName) $($_.Id)" -match '(Process 1|Network (12|28|42|58)|Client 3006)$' } | ForEach-Object { $x = [xml]$_.ToXml(); $h = @{ id = $_.Id; by = $_.ProcessId }; foreach ($d in $x.Event.EventData.Data) { $h[$d.Name] = $d.'#text' }; $h }; ConvertTo-Json -Compress -Depth 3 @($all)`));
   const up = {}, name = {}, out = Object.fromEntries(roots.map((r) => [r, {}]));
   for (const r of rows.filter((r) => r.id === 1)) { up[+r.ProcessID] = +r.ParentProcessID; name[+r.ProcessID] = r.ImageName.split("\\").pop(); }
@@ -113,7 +144,7 @@ async function quiet(model) {
 // ---- the first start, on a computer that has Git and Node but not Pi
 for (const p of [join(home, ".pi"), join(home, "Lala"), join(home, "Mazu"), join(local, "dev.jeffkazzee.lala")]) assert.ok(!existsSync(p), `${p} is here already, so this computer is not a stranger's`);
 await step("it installs, opens, and connects to nothing on its very first start", async () => {
-  execFileSync(setup, ["/S"]);
+  run(setup, ["/S"]);
   assert.ok(existsSync(exe), "the installer puts Lala in the user's own folder, without asking for admin rights");
   record();
   await open(process.env);
@@ -129,6 +160,7 @@ await step("it installs, opens, and connects to nothing on its very first start"
   await quiet();
 });
 await step("the fonts, the painting and the links work with WebView2's calls turned off", async () => {
+  await same(process.env);
   await until("both fonts", "['Alegreya', 'Alegreya Sans'].every((f) => [...document.fonts].some((x) => x.family.replaceAll('\"', '') === f && x.status === 'loaded'))");
   assert.ok(await js("document.querySelector('.paint svg').getBoundingClientRect().width > 300 && document.querySelectorAll('.paint svg path').length > 50"), "the painting shows");
   assert.ok(await js("[...document.images].every((i) => i.complete && i.naturalWidth)"), "no picture is broken");
@@ -142,23 +174,24 @@ await step("the fonts, the painting and the links work with WebView2's calls tur
 });
 
 // ---- and on one that has none of them
-const hidden = ["Git", "nodejs", "GitHub CLI"].map((d) => join(programs, d)).filter(existsSync);
-for (const d of hidden) renameSync(d, d + ".hidden");
-// This machine has the bash of Windows' own Linux too. Pi's installer would take that and not bring Git.
-const bash = join(win, "System32/bash.exe");
-if (existsSync(bash)) { execFileSync("takeown", ["/F", bash, "/A"]); execFileSync("icacls", [bash, "/grant", "*S-1-5-32-544:F"]); renameSync(bash, bash + ".hidden"); hidden.push(bash); }
-const project = join(home, "Tide Clock");
-mkdirSync(project);
-writeFileSync(join(project, "README.md"), "# Tide Clock\n");
-json(join(home, "Lala/projects.json"), [{ id: "clock", name: "Tide Clock", path: project }]);
-let line;
+const project = join(home, "Tide Clock"), pi = join(home, ".pi/agent");
+await step("a project is there, and Git, Node and the rest are hidden", async () => {
+  mkdirSync(project);
+  writeFileSync(join(project, "README.md"), "# Tide Clock\n");
+  json(join(home, "Lala/projects.json"), [{ id: "clock", name: "Tide Clock", path: project }]);
+  const hide = (d) => { if (existsSync(d)) { renameSync(d, d + ".hidden"); hidden.push(d); } };
+  for (const d of ["Git", "nodejs", "GitHub CLI"]) hide(join(programs, d));
+  // This machine has the bash of Windows' own Linux too. Pi's installer would take that and not bring Git.
+  const bash = join(win, "System32/bash.exe");
+  if (existsSync(bash)) { run("takeown", ["/F", bash, "/A"]); run("icacls", [bash, "/grant", "*S-1-5-32-544:F"]); hide(bash); }
+});
+const cards = "[...document.querySelectorAll('.fresh .ask h3')].map((e) => e.textContent).join()";
 await step("it says what is missing, and gives the line", async () => {
   await open(bare);
   await skip();
   await shot("3-nothing-installed");
-  const card = await js("document.querySelector('.fresh .ask').innerText");
-  console.log(card);
-  line = await js("document.querySelector('.fresh .ask pre').textContent");
+  console.log(await js("document.querySelector('.fresh .ask').innerText"));
+  assert.equal(await js(cards), "Pi is missing");
   await say("Make hello.txt case-early");
   await sleep(5);
   await shot("4-a-message-without-pi");
@@ -170,17 +203,18 @@ await step("it says what is missing, and gives the line", async () => {
   // The terminal in the window opens and answers.
   if (!(await js("document.querySelector('#r-term').offsetWidth"))) await press("#show");
   await press("#r-term");
-  await until("a prompt", "document.querySelector('#term-screen').textContent.trim().length > 0");
-  await js("document.querySelector('#term-keys').focus()");
-  await cdp("Input.insertText", { text: "echo tide $(40+2)" });
-  for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : undefined });
+  await until("a prompt", "/PS [^>]+>/.test(document.querySelector('#term-screen').textContent)");
+  await type("#term-keys", 'echo "tide $(40+2)"');
   await until("the terminal to answer", "document.querySelector('#term-screen').textContent.includes('tide 42')");
   await shot("5b-terminal");
 });
 
 // Do what the card says, while Lala stays open. It is typed into a terminal without anything installed, and Return is
 // the answer to whatever Pi's installer asks.
-const hasPi = await step("Pi's own installer is all it takes", async () => {
+await step("Pi's own installer is all it takes", async () => {
+  await same(bare);
+  await press(".left .foot .link");
+  const line = await until("the line to paste", "document.querySelector('.fresh .ask pre')?.textContent");
   const term = (cmd, more = {}) => js(`window.__TAURI__.core.invoke("term_${cmd}", ${JSON.stringify({ id: "clock", ...more })})`);
   await term("open", { rows: 50, cols: 140 });
   await sleep(5);
@@ -197,11 +231,9 @@ const hasPi = await step("Pi's own installer is all it takes", async () => {
     text = now;
   }
   console.log(text);
-  await js("document.querySelector('#new, .left .foot .link')?.click()");
   await press("#again");
-  await sleep(10);
+  await until("Lala to find Pi, and the Git it brings, without a restart", `${cards} === "A model is missing"`, 120);
   await shot("6-look-again");
-  assert.equal(await js("[...document.querySelectorAll('.fresh .ask h3')].map((e) => e.textContent).join()"), "A model is missing", "Lala finds Pi, and the Git it brings, without a restart");
   await press("#sign-in");
   await until("Setup", "document.querySelector('#setup-main h1')?.textContent === 'Models and accounts' && document.querySelector('#login')");
   await shot("6-setup");
@@ -213,20 +245,22 @@ const hasPi = await step("Pi's own installer is all it takes", async () => {
 });
 
 // ---- a first session with the pretend model, five quiet minutes, and everything it connects to on the way
-const model = spawn(process.execPath, ["cli/tests/fake-model.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
-const port = String(await new Promise((r) => model.stdout.once("data", r))).trim(), pi = join(home, ".pi/agent");
-json(join(pi, "models.json"), { providers: { fake: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "none", api: "openai-completions", models: [{ id: "fake-1", name: "Fake One" }] } } });
-const kept = existsSync(join(pi, "settings.json")) ? JSON.parse(readFileSync(join(pi, "settings.json"), "utf8")) : {};
-json(join(pi, "settings.json"), { ...kept, defaultProvider: "fake", defaultModel: "fake-1" });
-if (hasPi) await step("a first session works, and nothing left this computer", async () => {
+let model;
+await step("a first session works, and nothing left this computer", async () => {
+  const kept = existsSync(join(pi, "settings.json")) ? JSON.parse(readFileSync(join(pi, "settings.json"), "utf8")) : {};
+  json(join(pi, "settings.json"), { ...kept, defaultProvider: "fake", defaultModel: "fake-1" });
+  model = spawn(process.execPath, ["cli/tests/fake-model.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
+  const port = String(await new Promise((r, no) => { model.stdout.once("data", r); model.once("exit", () => no(new Error("the pretend model didn't start"))); })).trim();
+  json(join(pi, "models.json"), { providers: { fake: { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "none", api: "openai-completions", models: [{ id: "fake-1", name: "Fake One" }] } } });
   record();
   await open(bare);
   await skip();
   await press(".left .foot .link");
   await until("the model", "document.querySelector('#b-model').textContent.includes('Fake One')");
   await say("Make hello.txt case-first");
-  await until("the question at the end", "[...document.querySelectorAll('#tail .ask h3')].length > 0", 180);
+  const asks = await until("the question at the end", "document.querySelector('#tail .ask h3')?.textContent", 180);
   await shot("8-first-session");
+  assert.equal(asks, "Accept what Build did?");
   assert.ok(existsSync(join(project, "hello.txt")) || (await js("document.body.innerText")).includes("hello.txt"));
   await press("#tail .ask .go");
   await until("the lead to report", "document.querySelector('#old').innerText.includes('All done.')", 90);
@@ -234,15 +268,14 @@ if (hasPi) await step("a first session works, and nothing left this computer", a
   assert.ok((await quiet(port)).some((k) => k.startsWith("node.exe > 127.0.0.1")), "the recorder saw Pi talk to the pretend model");
   await close();
 });
-else console.log("SKIP the first session, because Pi is not there");
-model.kill();
+model?.kill();
 
 // ---- taking it off again
 await step("uninstalling leaves your sessions, Pi and your project alone", async () => {
-  execFileSync(join(local, "Lala/uninstall.exe"), ["/S"]);
+  run(join(local, "Lala/uninstall.exe"), ["/S"]);
   for (let i = 0; existsSync(exe) && i < 30; i++) await sleep(1);
   assert.ok(!existsSync(exe), "Lala is gone");
   for (const p of [join(home, "Lala/projects.json"), join(home, "Lala/sessions"), join(pi, "settings.json"), join(project, "README.md")]) assert.ok(existsSync(p), `${p} stays`);
 });
-for (const d of hidden) renameSync(d + ".hidden", d);
+ended = true;
 process.exit(failed ? 1 : 0);
