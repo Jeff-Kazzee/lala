@@ -25,6 +25,7 @@ export async function readPi(p = at(), fresh = false) {
   };
   reading[p] = (async () => {
     const v = await get(fresh);
+    if (v && !fresh && !v.models.length) return get(true); // someone may have signed in since
     if (v && !fresh && Date.now() / 1000 - v.at > 120) get(true);
     return v;
   })();

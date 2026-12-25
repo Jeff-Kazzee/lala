@@ -1,4 +1,5 @@
 //! Finding and running the programs Lala relies on: Pi, git and gh.
+use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -27,16 +28,19 @@ pub fn search_path() -> &'static OsStr {
             h.join(".cargo/bin"),
             h.join(".grok/bin"),
             h.join(".opencode/bin"),
+            h.join(".local/share/pi-node/current/bin"),
         ];
         if cfg!(windows) {
             for (var, tail) in [
                 ("APPDATA", "npm"),
+                ("LOCALAPPDATA", "pi-node\\current"),
                 ("ProgramFiles", "nodejs"),
                 ("ProgramFiles", "Git\\cmd"),
                 ("ProgramFiles", "GitHub CLI"),
             ] {
                 more.extend(std::env::var_os(var).map(|v| Path::new(&v).join(tail)));
             }
+            more.push(h.join(".pi/agent/win-git-bash/cmd")); // the Git that Pi's installer brings
         } else {
             more.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
             // Node installed with nvm has a version in its path. Take the newest.
@@ -46,8 +50,9 @@ pub fn search_path() -> &'static OsStr {
             nvm.sort();
             more.extend(nvm.pop());
         }
+        // Some of these may not exist yet: Pi is often installed while Lala is already open.
         for d in more {
-            if d.is_dir() && !dirs.contains(&d) {
+            if !dirs.contains(&d) {
                 dirs.push(d);
             }
         }
@@ -60,6 +65,33 @@ pub fn find(name: &str) -> Option<PathBuf> {
     std::env::split_paths(search_path())
         .flat_map(|d| ends.iter().map(move |e| d.join(format!("{name}{e}"))))
         .find(|p| p.is_file())
+}
+
+/// What is missing, what it is for and the exact way to get it. `github` is whether a project is on GitHub.
+pub fn ready(github: bool) -> Vec<Value> {
+    let gone = |n: &str| find(n).is_none();
+    let no_pi = gone("pi") && std::env::var_os("LALA_PI").is_none();
+    let (place, line) = if cfg!(windows) {
+        ("Open the Start menu, type PowerShell and open it", "powershell -c \"irm https://pi.dev/install.ps1 | iex\"")
+    } else {
+        ("Open a terminal", "curl -fsSL https://pi.dev/install.sh | sh")
+    };
+    let mut all = Vec::new();
+    if no_pi {
+        all.push(json!({
+            "name": "Pi", "why": "Lala is the window. Pi is the free program behind it that runs the agents, so nothing works without it.",
+            "how": format!("{place}. Paste this line, press Enter, and say yes to what it asks:"), "line": line,
+            "then": "It comes from https://pi.dev. When it is done, come back and press Look again.",
+        }));
+    }
+    // On Windows the line above brings Git too.
+    if gone("git") && !(no_pi && cfg!(windows)) {
+        all.push(json!({"name": "Git", "why": "Git gives each session its own copy of your project, so your files stay as they are until you say yes.", "how": "Get it at https://git-scm.com/downloads, then press Look again."}));
+    }
+    if github && !no_pi && gone("gh") {
+        all.push(json!({"name": "GitHub CLI", "why": "It shows your issues and pull requests here. Everything else works without it.", "how": "Get it at https://cli.github.com, then press Look again."}));
+    }
+    all
 }
 
 pub fn command(program: impl AsRef<OsStr>) -> Command {
@@ -152,4 +184,10 @@ pub fn github_repo(dir: &Path) -> Option<String> {
         (Some(o), Some(n), None) if !o.is_empty() && !n.is_empty() => Some(format!("{o}/{n}")),
         _ => None,
     }
+}
+
+#[test]
+fn a_program_installed_while_lala_is_open_is_found() {
+    let dirs: Vec<_> = std::env::split_paths(search_path()).collect();
+    assert!(dirs.contains(&user_home().join(".pi/agent/bin")), "{dirs:?}");
 }

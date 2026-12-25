@@ -204,7 +204,7 @@ struct Live {
 
 fn start(spec: &Spec) -> Result<Live, String> {
     let exe = std::env::var_os("LALA_PI").map(PathBuf::from).or_else(|| tools::find("pi"))
-        .ok_or("Pi is not installed, or Lala can't find it. Get it at pi.dev, then sign in by running pi and typing /login.")?;
+        .ok_or("Lala needs the program Pi to run agents, and can't find it. New session in the window shows how to get it.")?;
     // A .js path runs with node. That is how the tests point at one exact Pi version.
     let mut c = if exe.extension().is_some_and(|e| e == "js") {
         let mut c = tools::command(tools::find("node").ok_or("Node.js is not installed.")?);

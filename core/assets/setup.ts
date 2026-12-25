@@ -69,8 +69,8 @@ export default function (pi: any) {
     const at = [sm.getDefaultProvider(), sm.getDefaultModel()];
     return {
       version: P.VERSION, dir, trusted, wants: P.hasTrustRequiringProjectResources?.(cwd) ?? false,
-      // Pi falls back to a model of its own choice when none is saved.
-      model: at[0] && at[1] ? at.join("/") : ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null,
+      // Pi falls back to a model of its own choice when none is saved. Without any it names one "unknown".
+      model: at[0] && at[1] ? at.join("/") : ctx.model && models.length ? `${ctx.model.provider}/${ctx.model.id}` : null,
       thinking: (at[0] && at[1] && sm.getModelThinkingLevel?.(at[0], at[1])) ?? sm.getDefaultThinkingLevel() ?? "medium",
       models, providers, problem: reg.getError?.() ?? "",
       resources: all,

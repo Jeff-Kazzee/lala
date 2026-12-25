@@ -256,6 +256,9 @@ function tail() {
   bar();
 }
 
+/// Without a model nothing works either, but only Pi knows if there is one.
+const needs = () => (missing.length || Object.values(pi)[0]?.models.length !== 0 ? missing : [{ name: "A model", why: "Pi is ready. Now it needs a model to think with: a plan you already pay for, an API key, or a model on your own computer.", go: "Choose one in Setup" }]);
+
 /// The new-session screen.
 function fresh() {
   project = inProject(project)?.id ?? V.sessions[0]?.project ?? V.projects[0]?.id ?? null;
@@ -263,7 +266,8 @@ function fresh() {
   $("#line").textContent = "";
   for (const id of ["#stop", "#settle", "#more"]) $(id).hidden = true;
   $("#old").innerHTML = "";
-  put($("#tail"), `<section class="fresh">${missing.length ? `<div class="ask"><h3>${missing.length === 1 ? "One thing is" : "A few things are"} missing</h3>${missing.map((m) => `<p>${E(m.why)}</p>`).join("")}<div><button class="btn quiet" id="again">Look again</button></div></div>` : ""}<h2>${V.projects.length ? "Which project?" : "Start with a project"}</h2>${V.projects.length ? `<div class="pick">${V.projects.map((p) => `<button data-p="${E(p.id)}" data-k="p ${E(p.id)}" aria-pressed="${p.id === project}" title="${E(p.path)}">${E(p.name)}</button>`).join("")}</div>` : '<p class="note">A project is a folder on this computer. Lala reads it, and sends small teams to do the work.</p>'}<button class="${V.projects.length ? "link" : "btn go"}" id="add">Add a project</button></section>`);
+  const lacks = needs();
+  put($("#tail"), `<section class="fresh">${lacks.length ? `<div class="ask">${lacks.map((m) => `<h3>${E(m.name)} is missing</h3><p>${E(m.why)}</p>${m.how ? `<p>${inline(m.how)}</p>` : ""}${m.line ? `<pre>${E(m.line)}</pre>` : ""}${m.then ? `<p>${inline(m.then)}</p>` : ""}`).join("")}<div>${lacks[0].go ? `<button class="btn go" id="sign-in">${E(lacks[0].go)}</button>` : '<button class="btn quiet" id="again">Look again</button>'}</div></div>` : ""}<h2>${V.projects.length ? "Which project?" : "Start with a project"}</h2>${V.projects.length ? `<div class="pick">${V.projects.map((p) => `<button data-p="${E(p.id)}" data-k="p ${E(p.id)}" aria-pressed="${p.id === project}" title="${E(p.path)}">${E(p.name)}</button>`).join("")}</div>` : '<p class="note">A project is a folder on this computer. Lala reads it, and sends small teams to do the work.</p>'}<button class="${V.projects.length ? "link" : "btn go"}" id="add">Add a project</button></section>`);
   bar();
 }
 
@@ -456,7 +460,7 @@ function go(pane) {
   panes.dataset.pane = pane;
   lay();
   for (const b of $$(".mob button")) b.setAttribute("aria-pressed", b.dataset.go === pane);
-  if (pane === "chat") log.scrollTop = log.scrollHeight;
+  if (pane === "chat") log.scrollTop = cur ? log.scrollHeight : 0;
 }
 function see() {
   if (wide()) { delete panes.dataset.nofiles; label(); } else go("files");
@@ -489,7 +493,7 @@ export async function pick(id) {
     fresh();
     body();
     go("chat");
-    readPi();
+    readPi().then(() => cur || fresh());
     return box.focus();
   }
   const [page, l] = await Promise.all([call("chat", { id }), call("list_files", { id })]);
@@ -594,7 +598,8 @@ const clicks = {
 const buttons = {
   older: () => { older = true; left(); },
   add: async () => { const p = await addProject(); if (p) start(p.id); },
-  again: async () => { missing = (await call("ready")) ?? []; fresh(); },
+  again: async () => { missing = (await call("ready")) ?? []; fresh(); await readPi(); if (!cur) fresh(); },
+  "sign-in": () => openSetup("models"),
   give: () => {
     const { k, x, repo } = view;
     start(V.projects.find((p) => p.repo === repo)?.id, `${k === "pr" ? "Review pull request" : "Take on issue"} #${x.number}: ${x.title}\n${x.url}`);
@@ -686,7 +691,7 @@ box.addEventListener("keydown", (e) => {
   if (!$("#send").disabled) send();
 });
 let atEnd = true;
-new ResizeObserver(() => { if (atEnd) log.scrollTop = log.scrollHeight; }).observe(log);
+new ResizeObserver(() => { if (atEnd && cur) log.scrollTop = log.scrollHeight; }).observe(log);
 log.addEventListener("scroll", () => {
   if (!log.clientHeight) return; // hidden behind Setup
   const left = log.scrollHeight - log.scrollTop - log.clientHeight;
