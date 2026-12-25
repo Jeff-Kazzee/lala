@@ -120,7 +120,8 @@ function point(i, move = true) {
 function sit() {
   const a = now.anchor.getBoundingClientRect(), m = 8, w = Math.min(now.wide ?? 300, innerWidth - 2 * m);
   pop.style.width = w + "px";
-  const under = innerHeight - a.bottom - 2 * m, over = a.top - 2 * m, up = now.up ? over > 160 : under < Math.min(pop.scrollHeight, 320) && over > under;
+  const all = pop.scrollHeight - sheet.clientHeight + sheet.scrollHeight; // how tall it wants to be, even when it is squeezed now
+  const under = innerHeight - a.bottom - 2 * m, over = a.top - 2 * m, up = now.up ? over > 160 : under < Math.min(all, 320) && over > under;
   pop.style.maxHeight = Math.min(up ? over : under, 520) + "px";
   pop.style.left = Math.max(m, Math.min(now.end ? a.right - w : a.left, innerWidth - w - m)) + "px";
   pop.style.top = up ? "auto" : a.bottom + 4 + "px";

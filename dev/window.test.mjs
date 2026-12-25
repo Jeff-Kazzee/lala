@@ -81,6 +81,14 @@ const drag = async (css, x, y, then) => {
   await mouse("mouseup", 1);
   await until("the drag to end", "return !('drag' in document.documentElement.dataset)");
 };
+/// The width changes at once. The page is laid out later, and only then does an open list close.
+const size = async (w) => {
+  await js("window.sized = false; addEventListener('resize', () => (window.sized = true), { once: true })");
+  try { await wd("POST", `/session/${id}/window/rect`, { width: w, height: 844 }); } catch { execFileSync("xdotool", ["search", "--name", "^Lala$", "windowsize", "--sync", String(w), "844"]); }
+  await until("the window to be " + w, `return Math.abs(innerWidth - ${w}) < 4`);
+  await wd("GET", `/session/${id}/screenshot`); // makes it draw
+  await until("the page to be laid out at " + w, "return window.sized");
+};
 const wideness = (css) => js("return Math.round(document.querySelector(arguments[0]).getBoundingClientRect().width)", css);
 /// The panes from left to right, once none of them is still sliding. A slide can end a frame before the picture does, so this asks the layout.
 const row = () => until("the panes to rest", "if (document.querySelector('.panes').getAnimations({ subtree: true }).some(a => a.playState === 'running')) return; return [...document.querySelectorAll('.panes>:not(.sep)')].filter(e => e.offsetWidth).sort((a, b) => a.offsetLeft - b.offsetLeft).map(e => e.className).join(' ')");
@@ -496,8 +504,7 @@ done("a terminal, going anywhere, going back, and deleting a session");
 await click("#mode");
 await shot("9-other-light");
 for (const w of [1000, 390]) {
-  try { await wd("POST", `/session/${id}/window/rect`, { width: w, height: 844 }); } catch { execFileSync("xdotool", ["search", "--name", "^Lala$", "windowsize", "--sync", String(w), "844"]); }
-  await until("the window to be " + w, `return Math.abs(innerWidth - ${w}) < 4`);
+  await size(w);
   await sleep(300);
   assert.ok(await js("return document.documentElement.scrollWidth <= innerWidth"), "nothing sticks out at " + w);
   await until("the chat to be at its end again at " + w, "const l = document.querySelector('#log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 2");
@@ -644,6 +651,7 @@ sh("pi", `case $(cat ${at("how")}) in
   *) exec node ${process.env.LALA_PI} "$@" ;;
 esac`);
 mkdirSync(at("new")); json("new/settings.json", { pi_dir: at("pi") });
+execFileSync("git", ["init", "-q", at("harbor")]); json("new/projects.json", [{ id: "harbor", name: "Harbor", path: at("harbor") }]);
 const { LALA_PI, ...env } = process.env, other = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...env, LALA_HOME: at("new"), XDG_DATA_HOME: at("data"), PATH: at("bin") + ":" + process.env.PATH } });
 process.on("exit", () => other.kill());
 const says = async (words) => { await has(".fresh .ask p", words); await has(".fresh .ask h3", "Pi isn't working"); await has(".fresh .ask pre", "https://pi.dev/install"); };
@@ -670,6 +678,20 @@ await until("another look", "return window.readAgain");
 await click(".left .foot .link");
 await sleep(1000);
 assert.equal(await js("return document.querySelector('.fresh .ask')"), null, "an older good answer still counts");
-await wd("DELETE", `/session/${id}`);
 done("a Pi that hangs, has no Node or is too old gets a card, and Look again clears it");
+
+// ---- a folder without a first commit says so, on a line that wraps when there is little room
+for (const w of [1100, 390]) {
+  await size(w);
+  await until("a line that wraps at " + w, "const b = document.querySelector('#box'); return b.textContent.startsWith('This folder has no commit yet') && b.offsetHeight > 1.5 * parseFloat(getComputedStyle(b).lineHeight)");
+  await click("#b-mode");
+  await has(".opt", "YOLO");
+  await shot(`17-modes-${w}`);
+  assert.deepEqual(await js("const l = document.querySelector('#pop-list').getBoundingClientRect(); return [...document.querySelectorAll('.opt')].filter(o => { const r = o.getBoundingClientRect(); return r.height && r.top >= l.top - 1 && r.bottom <= l.bottom + 1 && r.top >= 0 && r.bottom <= innerHeight; }).map(o => o.querySelector('span').textContent)"), ["Ask first", "Auto", "Plan", "YOLO"], "the menu shows every mode at " + w);
+  await js("document.querySelector('#mode').click()");
+  await shot(`17-modes-${w}-other-light`);
+  await js("document.querySelector('#pop').hidePopover()");
+}
+await wd("DELETE", `/session/${id}`);
+done("the mode menu shows every mode above a line that wraps");
 process.exit(0);
