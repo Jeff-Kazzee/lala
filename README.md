@@ -23,16 +23,28 @@ Agents get everything that is turned on in Pi. Mazu adds plugins at one exact ve
 
 ## How much it asks
 
-Pick one per session, next to the message box.
+Pick one per session, next to the message box. Setup, Guardrails has the one new sessions start with.
 
 - **Ask first.** Every changed file, every connected service, and every command that does more than read waits for a yes.
-- **Auto.** Agents work on their own in the session's copy. The list below asks.
+- **Auto.** Agents work on their own in the session's copy. A model judges each risky step, and what it doesn't call safe waits for your yes.
 - **Plan.** Mazu writes a plan and nothing runs until you say yes to it.
-- **Full access.** Nothing asks.
+- **YOLO.** Nothing asks. Every permission is given.
 
-## What asks first
+Every question has an **Always allow** button. It adds that command, tool or folder to a list for this project, and Setup, Guardrails shows the list, takes things off it, and allows a command for every project.
 
-Pushing, publishing, changing things on GitHub, touching live services, deleting, admin rights, reaching other computers, sending data out, starting other agents, using any MCP tool its server does not mark as read-only, and changing files outside the project.
+## The judge
+
+In Auto, plain reading, editing the project and everyday commands such as `npm test` just run. Anything else is shown to the judge first, together with what you wrote in the session. If you asked for a push, it can let the push go. It answers yes or no with a reason. A no, an unclear answer or no answer in 45 seconds all end at you.
+
+The judge is the session's own model unless you pick another one under Setup, Guardrails. Its cost counts towards the session's limits and shows in Usage. A risky step it lets go gets a line in the chat.
+
+It is a model, so it can be wrong. For work where one wrong push would hurt, use Ask first.
+
+## What counts as risky
+
+Pushing, publishing, changing things on GitHub, touching live services, deleting, admin rights, reaching other computers, sending data out, opening sign-ins or keys, starting other agents, using any MCP tool its server does not mark as read-only, and changing files outside the project.
+
+In Plan these wait for your yes. In Auto they go to the judge, and so does any command Mazu doesn't know. Changing Mazu's or Pi's own settings always asks you, except in YOLO.
 
 Mazu also asks before it keeps a fact for later sessions.
 
