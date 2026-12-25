@@ -2,7 +2,7 @@
 
 Lala collects nothing. It has no account, no tracking, no crash reports and no update check, and the people who make it never hear from it. Your chats, notes and settings are plain files in `~/Lala` on your computer.
 
-Agents need a model, though, and you may connect other services. This is what leaves the computer, when, and who gets it.
+Agents need a model, though, and you may connect other services. This is what leaves the computer, when, and who gets it. We measured it on Linux and Windows, and not yet on a Mac.
 
 | What | When | Who gets it |
 |---|---|---|
@@ -15,9 +15,10 @@ Agents need a model, though, and you may connect other services. This is what le
 | Which repositories you ask about | When you open Issues or Pull requests, with a project that is on GitHub | GitHub, through the `gh` program and your sign-in there |
 | A branch, or a pull request | When you press the button for it | GitHub, or wherever your project is kept |
 | A question about how much of your plan is used | When you open Usage | Anthropic, OpenAI, xAI or OpenCode, through their own programs, and only the ones you have installed |
-| What an agent asks a server or plugin | When you added one and it is on | That server, or whoever the plugin talks to |
+| What an agent asks a server or plugin, and what a plugin sends by itself | When you added one and it is on | That server, or whoever the plugin talks to |
+| What an agent is about to do or has just done, if a hook's command sends it on | When you wrote a hook and it is on | Whoever that command talks to |
 
-A link you click opens in your browser.
+A link you click opens in your browser, so that site knows you came.
 
 ## Pi
 
