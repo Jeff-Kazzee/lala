@@ -227,10 +227,10 @@ fn an_ensemble_is_never_pointed_at_the_users_own_copy() {
     let w = world();
     let m = w.open();
     let p = m.add_project(&w.repo).unwrap();
-    let id = m.new_run(&p.id, "build", &format!("Look at {}/README.md case-path", p.path)).unwrap();
+    let id = m.new_run(&p.id, "build", &format!("Look at {0}/README.md, not {0}-two. case-path", p.path)).unwrap();
     asked(&m, &id, Kind::End);
     let task = m.session(&id).unwrap().run.unwrap().task;
-    assert_eq!(task, format!("Look at {}/README.md case-path", m.own(&id).display()));
+    assert_eq!(task, format!("Look at {}/README.md, not {}-two. case-path", m.own(&id).display(), p.path));
 }
 
 #[test]

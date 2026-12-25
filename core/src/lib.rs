@@ -667,8 +667,14 @@ impl Mazu {
             if old { s.base } else { Some(at) }
         };
         // The lead reads the user's folder, so its task may name it. Point the ensemble at the session's copy instead.
-        let from = files::plain(&project);
-        let task = if own.is_dir() { task.trim().replace(&from, &files::plain(&own)) } else { task.trim().to_string() };
+        let mut task = task.trim().to_string();
+        if own.is_dir() {
+            let (from, to) = (files::plain(&project), files::plain(&own));
+            task = repoint(&task, &from, &to);
+            if from.contains('\\') {
+                task = repoint(&task, &from.replace('\\', "/"), &to.replace('\\', "/"));
+            }
+        }
         self.edit(id, |s| {
             s.base = base;
             // A new ensemble replaces an unanswered question about the last one.
@@ -908,6 +914,24 @@ fn limit(r: &Run) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Swap one folder for another in a text, but leave neighbours like repo-two alone.
+fn repoint(text: &str, from: &str, to: &str) -> String {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(i) = rest.find(from) {
+        let after = &rest[i + from.len()..];
+        let mut next = after.chars();
+        let whole = match next.next() {
+            None => true,
+            Some('.') => !next.next().is_some_and(char::is_alphanumeric),
+            Some(c) => !(c.is_alphanumeric() || c == '-' || c == '_'),
+        };
+        out += &rest[..i];
+        out += if whole { to } else { from };
+        rest = after;
+    }
+    out + rest
 }
 
 fn quote(t: &str) -> String {
