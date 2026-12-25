@@ -658,15 +658,23 @@ impl Mazu {
         self.answer(id, ask, true)
     }
 
-    /// Hold a tool call until the user answers. Stopping counts as no.
+    /// Hold a tool call until the judge may let it go or the user answers. Stopping counts as no.
     fn gate(&self, id: &str, who: &str, g: &Value, stop: &AtomicBool) -> bool {
-        let always = serde_json::from_value::<Rule>(g["rule"].clone()).ok().map(|r| Rule { project: self.get(id).ok().map(|s| s.project), ..r });
-        let what = g["what"].as_str().unwrap_or_default();
+        let Ok(s) = self.get(id) else { return false };
+        let (what, said) = (g["what"].as_str().unwrap_or_default(), pi::plain(g["judged"]["why"].as_str().unwrap_or_default()));
+        if guard::judge_may(s.mode, g) {
+            if g["loud"] == true {
+                let line: String = pi::plain(what).lines().next().unwrap_or_default().chars().take(200).collect();
+                self.write_chat(id, "note", format!("The judge let `{}` go ahead. {said}", line.replace('`', "'")).trim());
+            }
+            return true;
+        }
+        let always = serde_json::from_value::<Rule>(g["rule"].clone()).ok().map(|r| Rule { project: Some(s.project), ..r });
         let why = match what.char_indices().nth(20_000) {
             Some((at, _)) => format!("{}\n\nThere is more: {} characters in all.", &what[..at], what.chars().count()),
             None => what.into(),
         };
-        self.hold_for(id, Ask { who: who.into(), q: format!("Let {who} do this? It {}.", g["why"].as_str().unwrap_or_default()), why, yes: "Allow once".into(), no: "Don't allow".into(), note: g["note"].as_str().unwrap_or_default().into(), always, ..ask(Kind::Gate) }, stop).0
+        self.hold_for(id, Ask { who: who.into(), q: format!("Let {who} do this? It {}.", g["why"].as_str().unwrap_or_default()), why, yes: "Allow once".into(), no: "Don't allow".into(), note: said, always, ..ask(Kind::Gate) }, stop).0
     }
 
     /// Put a question in the session and wait here for the answer.
@@ -723,12 +731,6 @@ impl Mazu {
                     self.write_chat(id, "note", &text);
                 }
                 return;
-            }
-            Some("setStatus") if r["statusKey"] == "mazu:passed" => {
-                let v: Value = serde_json::from_str(r["statusText"].as_str().unwrap_or_default()).unwrap_or_default();
-                let t = |k: &str| pi::plain(v[k].as_str().unwrap_or_default());
-                let what: String = t("what").lines().next().unwrap_or_default().chars().take(200).collect();
-                return self.write_chat(id, "note", &format!("The judge let `{}` go ahead. {}", what.replace('`', "'"), t("why")));
             }
             Some("setStatus") => (s("statusKey"), s("statusText")),
             Some("setWidget") => (s("widgetKey"), r["widgetLines"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).map(pi::plain).collect::<Vec<_>>().join("\n")),

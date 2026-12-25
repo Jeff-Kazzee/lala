@@ -96,7 +96,7 @@ const change = ({ path, content, edits, ...rest }: any) => [String(path ?? ""), 
   : Array.isArray(edits) ? edits.map((x: any) => [["-", x.oldText], ["+", x.newText]].map(([sign, t]) => String(t ?? "").replace(/^/gm, `${sign} `)).join("\n")).join("\n\n") : JSON.stringify(rest)].join("\n\n");
 
 /// What stands in the way of a call. `kind` and `text` are what the list is asked about, `rule` is what it would get.
-/// `loud` is worth a line in the chat when the judge lets it go.
+/// Without a `kind` only the user can say yes. `loud` is worth a line in the chat when the judge lets it go.
 type Held = { why: string; what: string; kind?: string; text?: string; rule?: string; hit?: RegExp; loud?: boolean };
 
 const judging = `You guard a person's computer. An AI agent wants to make one tool call while the person is away. You decide if it may go ahead without asking them.
@@ -261,19 +261,15 @@ export default function (pi: any) {
     const cwd = ctx.cwd ?? process.cwd(), h = check(e, cwd, ctx.isProjectTrusted?.() ? cwd : "");
     if (!h) return;
     if (typeof h === "string") return { block: true, reason: h };
-    let note = "";
+    let judged;
     if (h.kind) {
       const { rules = [], asked = [] } = JSON.parse((await ctx.ui.input("mazu:may", JSON.stringify({ kind: h.kind, text: h.text }))) || "{}");
       // "npm run *" doesn't reach as far as "npm run x publish". A rule covers a command on the list above only when it names it.
       if (rules.some((r: string) => !h.hit || r === h.text || h.hit.test(r))) return;
-      if (mode === "auto") {
-        const v = await judge(ctx, e.toolName, h, asked);
-        if (v.safe && h.loud && v.why) ctx.ui.setStatus("mazu:passed", JSON.stringify({ what: h.what, why: v.why }));
-        if (v.safe) return;
-        note = v.why;
-      }
+      if (mode === "auto") judged = await judge(ctx, e.toolName, h, asked);
     }
-    const ok = await ctx.ui.confirm("mazu:gate", JSON.stringify({ why: h.why, what: h.what, note, rule: h.rule ? { kind: h.kind, text: h.rule } : null }));
+    // Mazu decides: it counts the judge's yes, or asks the user.
+    const ok = await ctx.ui.confirm("mazu:gate", JSON.stringify({ why: h.why, what: h.what, kind: h.kind, loud: h.loud, judged, rule: h.rule ? { kind: h.kind, text: h.rule } : null }));
     if (!ok) return { block: true, reason: "The user said no. Don't try another way around it. Carry on without it, or say what is blocked." };
   });
 }

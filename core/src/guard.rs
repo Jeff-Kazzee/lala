@@ -1,6 +1,6 @@
 //! What agents may do without asking: the list behind "Always allow".
 //! It is allowed.json in Mazu's folder. The gate in mazu.ts says what an agent wants, and this says what the user allowed.
-use crate::store::Message;
+use crate::store::{Message, Mode};
 use crate::{Mazu, hold, store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -58,6 +58,12 @@ impl Rule {
             What::Folder => format!("changes in {}", self.text),
         }
     }
+}
+
+/// If the judge's yes is enough for this call. It only speaks for the user in Auto,
+/// and never about a call without a kind, such as one that changes Mazu's own settings.
+pub(crate) fn judge_may(mode: Mode, g: &Value) -> bool {
+    mode == Mode::Auto && serde_json::from_value::<What>(g["kind"].clone()).is_ok() && g["judged"]["safe"] == true
 }
 
 impl Mazu {
@@ -120,6 +126,18 @@ impl Mazu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_judge_only_speaks_in_auto_and_never_about_settings() {
+        let yes = json!({ "kind": "run", "judged": { "safe": true, "why": "Fine." } });
+        assert!(judge_may(Mode::Auto, &yes));
+        for mode in [Mode::Ask, Mode::Plan] {
+            assert!(!judge_may(mode, &yes));
+        }
+        for g in [json!({ "judged": { "safe": true } }), json!({ "kind": "settings", "judged": { "safe": true } }), json!({ "kind": "run", "judged": { "safe": false } }), json!({ "kind": "run", "judged": { "safe": "true" } }), json!({ "kind": "run" })] {
+            assert!(!judge_may(Mode::Auto, &g), "{g}");
+        }
+    }
 
     #[test]
     fn a_rule_covers_what_it_says_and_no_more() {
