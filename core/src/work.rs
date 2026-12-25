@@ -338,15 +338,20 @@ impl Mazu {
         let own = self.still(id)?;
         let base = self.session(id)?.base.ok_or("This session has no copy of its own yet.")?;
         if tools::git(&own, &["cat-file", "-e", &format!("{base}:{path}")]).is_ok() {
-            tools::git(&own, &["checkout", &base, "--", path])?;
-            tools::git(&own, &["reset", "-q", "--", path])?;
+            // A name like [id].tsx means that file, not a pattern.
+            tools::git(&own, &["--literal-pathspecs", "checkout", &base, "--", path])?;
+            tools::git(&own, &["--literal-pathspecs", "reset", "-q", "--", path])?;
         } else {
-            let real = own.canonicalize().map_err(|e| e.to_string())?;
-            let full = own.join(path).canonicalize().map_err(|_| format!("{path} is not there any more."))?;
-            if !full.starts_with(&real) || !full.is_file() {
+            let (full, real) = (own.join(path), own.canonicalize().map_err(|e| e.to_string())?);
+            if !full.parent().and_then(|d| d.canonicalize().ok()).is_some_and(|d| d.starts_with(&real)) {
                 return Err("That file is outside this project.".into());
             }
-            std::fs::remove_file(full).map_err(|e| e.to_string())?;
+            // A link goes by itself. What it points to stays.
+            let is = full.symlink_metadata().map_err(|_| format!("{path} is not there any more."))?;
+            if is.is_dir() {
+                return Err(format!("{path} is a folder."));
+            }
+            std::fs::remove_file(&full).or_else(|e| if is.is_symlink() { std::fs::remove_dir(&full) } else { Err(e) }).map_err(|e| e.to_string())?;
         }
         self.changed(id);
         Ok(())

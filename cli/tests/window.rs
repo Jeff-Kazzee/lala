@@ -330,6 +330,12 @@ fn the_user_can_save_share_and_undo_the_work() {
     m.discard(&id, "README.md").unwrap();
     m.discard(&id, "extra.txt").unwrap();
     assert!(m.discard(&id, "../../mazu.db").is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("hello.txt", own.join("short")).unwrap();
+        m.discard(&id, "short").unwrap();
+        assert!(own.join("short").symlink_metadata().is_err() && own.join("hello.txt").exists(), "only the link goes");
+    }
     assert_eq!(m.changes(&id).unwrap().unwrap().files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["hello.txt"]);
     assert!(m.merge(&id).is_err(), "loose changes come first");
     m.commit(&id, "Add hello").unwrap();
