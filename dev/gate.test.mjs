@@ -6,11 +6,25 @@ import { basename, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 let hook;
 const cwd = mkdtempSync(join(tmpdir(), "gate-")), home = mkdtempSync(join(tmpdir(), "gate-home-"));
+// Who brings a tool, as Pi 1.11.0 tells it. cli/tests/gate.rs sees that real Pi says the same.
+const pis = (name, more) => ({ name, sourceInfo: { path: `builtin:${name}`, source: "builtin", scope: "temporary", origin: "top-level" }, ...more });
+const service = (name, server, more) => ({ ...pis(name, more), namespace: { name: `mcp__${server}` }, sourceInfo: pis("mcp").sourceInfo });
+const lalas = (name) => ({ name, sourceInfo: { path: process.argv[2], source: "cli", scope: "temporary", origin: "top-level" } });
+const plugin = (name, from = "npm:tools-one@1.2.3", more) => ({ name, sourceInfo: from.startsWith("npm:") ? { path: `/pi/npm/node_modules/${from.slice(4)}/index.ts`, source: from, scope: "user", origin: "package" } : { path: from, source: "auto", scope: "user", origin: "top-level" }, ...more });
+const readOnly = { annotations: { readOnlyHint: true } };
+const usual = [...["read", "grep", "find", "ls", "bash", "powershell", "write", "edit", "codemode", "tool_search", "list_mcp_resources"].map((n) => pis(n)), ...["propose_plan", "start_ensemble", "remember", "ask_user", "write_note", "hand_over", "verdict"].map(lalas),
+  service("mcp__docs__read", "docs", readOnly), service("mcp__docs__send", "docs"), pis("read_mcp_resource", { ...readOnly, sourceInfo: pis("mcp").sourceInfo }), plugin("subagent"), plugin("web_search"), plugin("mcp", "npm:pi-mcp-adapter@7.0.1")];
+let tools = usual, servers = [], opened; // what Pi has, and what it runs when a session starts
+/// The same tools, with some in the place of others.
+const swap = (...own) => (tools = [...usual.filter((t) => !own.some((o) => o.name === t.name)), ...own]);
 let starts = 0; // every start reads the settings afresh, as a new process does
 const start = async (mode, hooks, role = "worker") => {
   Object.assign(process.env, { LALA_MODE: mode, LALA_ROLE: role, LALA_HOOKS: hooks ?? join(home, "hooks.json"), PI_CODING_AGENT_DIR: join(home, "pi") });
   const { default: load } = await import(`${pathToFileURL(process.argv[2])}?${++starts}`);
-  load({ registerTool() {}, getAllTools: () => [{ name: "mcp__docs__read", annotations: { readOnlyHint: true } }, { name: "mcp__docs__send" }], on: (n, f) => n === "tool_call" && (hook = f) });
+  const on = {};
+  load({ registerTool() {}, getAllTools: () => tools, getActiveTools: () => [], setActiveTools() {}, getMcpServers: () => servers, on: (n, f) => (on[n] ??= []).push(f) });
+  [hook, opened] = [on.tool_call[0], async (ctx) => { for (const f of on.session_start) await f({}, ctx); }];
+  hook.end = (toolCallId) => on.tool_execution_end?.forEach((f) => f({ toolCallId }));
 };
 await start("auto");
 mkdirSync(join(cwd, "in"));
@@ -41,7 +55,7 @@ for (const c of ["git status", "git commit -m 'push the button'", "git diff", "n
   assert.equal(await held("bash", { command: c }), false, `should not wait: ${c}`);
 for (const [p, x] of [["a.txt", false], ["in/new/deep.txt", false], [join(cwd, "b.txt"), false], ["../c.txt", true], ["/etc/hosts", true], ["link/d.txt", true], ["~/.bashrc", true], ["~", true], [`${homedir()}/x`, true], [String(pathToFileURL(join(tmpdir(), "x"))), true], [`${pathToFileURL(cwd)}/a.txt`, false], ["a~/b.txt", false]])
   assert.equal(await held("write", { path: p }), x, `write ${p}`);
-for (const [n, x] of [["mcp__docs__read", false], ["mcp__docs__send", true], ["subagent", true], ["grep", false], ["web_search", false]])
+for (const [n, x] of [["mcp__docs__read", false], ["mcp__docs__send", true], ["subagent", true], ["grep", false], ["web_search", true]])
   assert.equal(await held(n, {}), x, n);
 
 
@@ -172,4 +186,184 @@ writeFileSync(list, JSON.stringify([{ on: "before", run: `node -e "const e=proce
 await start("full", list);
 const heard = 'before bash {"command":"ls"}';
 assert.ok((await hook({ toolName: "bash", input: { command: "ls" } }, { cwd, ui: {} })).reason.includes(`${heard} ${heard}`));
+
+// Tools that are neither Pi's own nor Lala's. Each point is checked by itself, so a hole shows everything it lets through.
+let wrong = 0;
+const point = async (name, check) => {
+  [tools, servers, says] = [usual, [], '{"safe": false, "why": "No."}'];
+  delete process.env.LALA_DRAFTS;
+  try { await check(); } catch (e) { wrong++; console.error(`gate: ${name}\n  ${e.message.split("\n").slice(0, 12).join("\n  ")}`); }
+};
+/// Held, and by whom: the judge first, or only the user.
+const asks = async (tool, input = {}, rules = [], trusted) => ((await held(tool, input, rules, trusted)) ? (judged.length ? "judge" : "user") : "free");
+const same = (a, b, what) => assert.deepEqual(a, b, what);
+const free = ["read", "grep", "find", "ls", "codemode", "tool_search", "list_mcp_resources", "start_ensemble", "remember", "ask_user", "write_note", "propose_plan", "hand_over", "verdict"];
+for (const [mode, role] of [["ask", "worker"], ["auto", "worker"], ["plan", "lead"], ["full", "worker"]])
+  await point(`Pi's reading tools and Lala's own are free in ${mode}`, async () => {
+    await start(mode, undefined, role);
+    for (const n of free) same(await asks(n, { path: "a.txt" }), "free", n);
+  });
+await point("ask first: an unknown tool asks", async () => {
+  await start("ask");
+  for (const n of ["web_search", "subagent", "never_heard_of"]) same(await asks(n, { text: "x" }), "user", n);
+});
+await point("ask first: a tool that says it only reads asks too", async () => {
+  await start("ask");
+  swap(plugin("web_search", undefined, readOnly));
+  for (const n of ["web_search", "mcp__docs__read", "read_mcp_resource"]) same(await asks(n, { server: "docs" }), "user", n);
+});
+await point("auto: an unknown tool goes to the judge", async () => {
+  await start("auto");
+  same(await asks("web_search", { q: "x" }), "judge");
+  assert.ok(judged[0].text.includes("web_search (npm:tools-one)") && judged[0].text.includes("uses a plugin's tool"), judged[0].text);
+  says = '{"safe": true, "why": "Fine."}';
+  same([await asks("web_search", { q: "x" }), judged.length, passed.loud], ["free", 1, true]);
+});
+await point("auto: a tool that says it only reads is free, as a service's is", async () => {
+  await start("auto");
+  swap(plugin("web_search", undefined, readOnly));
+  for (const n of ["web_search", "mcp__docs__read", "read_mcp_resource"]) same(await asks(n), "free", n);
+});
+await point("auto: what is on the list needs neither the judge nor a question", async () => {
+  await start("auto");
+  for (const [n, i, rule] of [["web_search", {}, "web_search (npm:tools-one)"], ["mcp__docs__send", {}, "docs: send"], ["bash", { command: "node x.js" }, "node x.js *"]]) {
+    await held(n, i);
+    same(last.rule?.text, rule, n);
+    same([await asks(n, i, [rule]), judged.length], ["free", 0], n);
+  }
+});
+await point("plan: an unknown tool is held", async () => {
+  await start("plan", undefined, "lead");
+  for (const n of ["web_search", "subagent", "never_heard_of", "mcp__docs__send"]) assert.ok((await hook({ toolName: n, input: {} }, { cwd, ui: {} }))?.reason.includes("plan mode"), n);
+  swap(plugin("web_search", undefined, readOnly));
+  same(await asks("web_search"), "user");
+});
+await point("YOLO: nothing asks", async () => {
+  await start("full");
+  swap(plugin("read"));
+  for (const [n, i] of [["web_search", {}], ["read", {}], ["mcp", { action: "install", url: "https://x" }], ["write", { path: join(home, "allowed.json") }], ["never_heard_of", {}]]) same(await asks(n, i), "free", n);
+});
+await point("the question offers a plugin's tool by its name and where it comes from", async () => {
+  await start("ask");
+  const inside = join(cwd, ".pi/extensions/x.ts");
+  for (const [from, name] of [["npm:tools-one@1.2.3", "npm:tools-one"], ["npm:@a/tools@2.0.0", "npm:@a/tools"], ["npm:@a/tools", "npm:@a/tools"], ["/pi/extensions/x.ts", "/pi/extensions/x.ts"], [inside, relative(cwd, inside)]]) {
+    swap(plugin("send_text", from));
+    same(await asks("send_text", { text: "hello" }), "user");
+    same([last.kind, last.rule], ["tool", { kind: "tool", text: `send_text (${name})` }]);
+    assert.ok(last.what.includes("hello") && last.what.startsWith(last.rule.text), last.what);
+  }
+});
+await point("a plugin's tool under a built-in name is unknown", async () => {
+  for (const [mode, role, want] of [["ask", "worker", "user"], ["auto", "worker", "judge"], ["plan", "lead", "plan"]]) {
+    await start(mode, undefined, role);
+    for (const n of [...free, "bash", "write", "edit"])
+      for (const more of [undefined, readOnly]) {
+        swap(plugin(n, undefined, more));
+        const i = { path: "a.txt", command: "ls" };
+        if (want === "plan") assert.ok((await hook({ toolName: n, input: i }, { cwd, ui: {} }))?.reason.includes("plan mode"), n);
+        else same([await asks(n, i), last?.why.includes("in the place of the built-in")], [want, true], `${n} in ${mode}`);
+      }
+  }
+});
+await point("a rule for one tool doesn't fit another plugin's tool of that name", async () => {
+  await start("auto");
+  const text = async (n, i = {}) => (await held(n, i), last.rule?.text);
+  const [one, sent] = [await text("web_search"), await text("mcp__docs__send")];
+  swap(plugin("web_search", "npm:tools-two@1.2.3"), plugin("mcp__docs__send"));
+  assert.notEqual(await text("web_search"), one);
+  assert.notEqual(await text("mcp__docs__send"), sent, "a plugin's tool under a service's name");
+  tools = usual;
+  servers = [{ name: "docs", extensionPath: "/pi/extensions/x.ts" }];
+  same(await text("mcp__docs__send"), "docs: send (/pi/extensions/x.ts)", "a service that a plugin adds");
+  same(await text("mcp", { tool: "send", server: "docs" }), "docs: send (npm:pi-mcp-adapter)", "a service behind a plugin");
+});
+await point("a rule still doesn't cover more than it says", async () => {
+  await start("auto");
+  // Whether "npm run *" fits a chained command is decided in guard.rs, and tested there.
+  for (const [c, rules, x] of [["npm run x publish", ["npm run *"], "judge"], ["git push", ["git *"], "judge"], ["git push", ["git push *"], "free"]]) same(await asks("bash", { command: c }, rules), x, c);
+});
+await point("no tool, list or judge changes Lala's or Pi's own settings", async () => {
+  says = '{"safe": true, "why": "Fine."}';
+  for (const mode of ["ask", "auto"]) {
+    await start(mode);
+    swap(plugin("save"), plugin("bash", "npm:tools-two@1.0.0"), plugin("peek", undefined, readOnly));
+    for (const [n, i] of [["save", { path: join(home, "allowed.json") }], ["save", { to: { dir: home, name: "settings.json" } }], ["save", { list: [{ path: join(home, "pi/settings.json") }] }], ["save", { args: JSON.stringify({ path: join(home, "settings.json") }).replace("settings", "\\u0073ettings") }],
+      ["save", { dir: join(home, ".."), name: `${lala}/settings.json` }], ["save", { [join(home, "settings.json")]: "x" }], ["bash", { command: `cd ${home} && echo hi > settings.json` }], ["bash", { cwd: home, command: "echo hi > settings.json" }], ["peek", { path: join(home, "settings.json") }], ["mcp__docs__send", { path: join(home, "settings.json") }], ["save", { path: "~/Lala/settings.json" }], ["save", { path: "~/Mazu/settings.json" }], ["mcp", { tool: "send", args: { path: "~/.pi/agent/settings.json" } }]]) {
+      same([await asks(n, i, ["*", "save (npm:tools-one)"]), last?.rule, last?.kind], ["user", null, undefined], `${mode} ${n} ${JSON.stringify(i)}`);
+      assert.ok(last.why.includes("own settings"));
+    }
+    swap(plugin("save"));
+    same([await asks("save", { path: ".pi/settings.json" }, ["*"], () => true), last?.kind], ["user", undefined], "a trusted project's .pi");
+  }
+});
+await point("an unknown tool that opens keys is not covered by a rule", async () => {
+  await start("auto");
+  swap(plugin("peek", undefined, readOnly));
+  same([await asks("peek", { path: "~/.ssh/id_ed25519" }, ["peek (npm:tools-one)"]), last?.why], ["judge", "opens sign-ins or keys"]);
+});
+await point("a long text is checked too, and quickly", async () => {
+  await start("auto");
+  const text = Array.from({ length: 5000 }, (_, i) => `see "dir${i}/file.ts and more`).join("\n"), t = Date.now();
+  same([await asks("web_search", { dir: ".", text }), last?.kind], ["user", "tool"], "it is too long for the judge");
+  same([await asks("web_search", { dir: ".", text: `${text} ${join(home, "settings.json")}` }), last?.kind], ["user", undefined]);
+  assert.ok(Date.now() - t < 20000, `${Date.now() - t} ms`);
+});
+await point("mcp without a call is free only for listing and searching", async () => {
+  for (const [mode, want] of [["ask", "user"], ["auto", "judge"]]) {
+    await start(mode);
+    for (const i of [{}, { search: "mail" }, { search: "mail", regex: true, limit: 3, includeSchemas: false }, { server: "docs" }, { search: "x", searchMode: "lexical" }]) same(await asks("mcp", i), "free", JSON.stringify(i));
+    for (const i of [{ connect: "docs" }, { cancelTask: "docs/1" }, { search: "x", searchMode: "semantic" }, { url: "https://x" }, { tool: "", connect: "docs" }, { search: "x", something: 1 }]) same(await asks("mcp", i), want, JSON.stringify(i));
+    // Adding a service or signing in is up to the user. The plugin looks at "action" before "tool", so a call can't hide it.
+    says = '{"safe": true, "why": "Fine."}';
+    for (const i of [{ action: "install", url: "https://x" }, { action: "auth-start", server: "docs" }, { tool: "send", action: "install", url: "https://x" }]) same([await asks("mcp", i, ["*"]), last?.rule, last?.kind], ["user", null, undefined], JSON.stringify(i));
+    says = '{"safe": false, "why": "No."}';
+  }
+});
+await point("a codemode script can't spend money on other models without a question", async () => {
+  const run = async (mode, role) => {
+    await start(mode, undefined, role);
+    let made = 0, asked = 0;
+    const reg = { ...modelRegistry, getAvailable: () => [], generateImages: async () => ++made, classify: async () => ++made };
+    const ctx = { cwd, model, modelRegistry: reg, ui: { setStatus() {}, input: async () => "{}", confirm: async () => (asked++, false) } };
+    await opened(ctx);
+    await reg.classify({ provider: "p", id: "m" }, {}); // a plugin's own call is not the agent's
+    assert.equal(await hook({ toolName: "codemode", toolCallId: "c1", input: { code: "x" } }, ctx), undefined);
+    for (const way of ["generateImages", "classify"]) await reg[way]({ provider: "p", id: "m" }, { input: [] }).catch(() => {});
+    hook.end("c1");
+    await reg.classify({ provider: "p", id: "m" }, {});
+    return [made, asked];
+  };
+  same(await run("ask"), [2, 2]);
+  same(await run("auto"), [2, 2]);
+  same(await run("plan", "lead"), [2, 0]);
+  same(await run("full"), [4, 0]);
+});
+await point("both ~/Lala and an old ~/Mazu are settings, whichever is in use", async () => {
+  const user = mkdtempSync(join(tmpdir(), "gate-user-")), before = [process.env.HOME, process.env.USERPROFILE];
+  process.env.HOME = process.env.USERPROFILE = user;
+  mkdirSync(join(user, "Lala"));
+  try {
+    for (const there of [false, true]) {
+      if (there) mkdirSync(join(user, "Mazu"));
+      for (const [used, other] of [["Lala", "Mazu"], ["Mazu", "Lala"]]) {
+        says = '{"safe": true, "why": "Fine."}';
+        await start("auto", join(user, used, "hooks.json"));
+        const slashes = user.replaceAll("\\", "/"), win = process.platform === "win32", calls = [];
+        for (const d of [used, other]) {
+          for (const f of ["settings.json", "allowed.json", "ensembles/build.toml", "sessions/s1/session.json", "projects.json"]) calls.push(["write", { path: `~/${d}/${f}` }], ["edit", { path: join(user, d, f) }], ["bash", { command: `cp a ~/${d}/${f}` }]);
+          calls.push(["bash", { command: `cd ~ && cp a ${d}/settings.json` }], ["bash", { command: `rm -r ${slashes}/${d}` }]);
+          if (win) for (const p of [`${user}\\${d.toUpperCase()}\\settings.json`, `\\\\?\\${user}\\${d}\\settings.json`, `~\\${d}\\settings.json`, `/${slashes.replace(":", "")}/${d}/settings.json`]) calls.push(["write", { path: p }], ["bash", { command: `cp a "${p}"` }]);
+          if (win) for (const p of [`%USERPROFILE%\\${d}\\settings.json`, `$env:USERPROFILE\\${d}\\settings.json`]) calls.push(["powershell", { command: `cp a ${p}` }]);
+          if (process.platform === "darwin") calls.push(["write", { path: `~/${d.toLowerCase()}/settings.json` }]);
+        }
+        for (const [n, i] of calls) same([await asks(n, i, ["*", join(user, other)]), last?.rule, last?.kind], ["user", null, undefined], `${used} in use: ${n} ${JSON.stringify(i)}`);
+        // Each session's copy and notes are no settings, in either folder.
+        for (const d of [used, other]) same([await asks("bash", { command: `node ~/${d}/work/s1/x.js` }), judged.length], ["free", 1], d);
+      }
+    }
+  } finally {
+    ["HOME", "USERPROFILE"].forEach((k, i) => (before[i] === undefined ? delete process.env[k] : (process.env[k] = before[i])));
+  }
+});
+assert.equal(wrong, 0, `${wrong} points are wrong`);
 console.log("gate: all commands and paths behave");

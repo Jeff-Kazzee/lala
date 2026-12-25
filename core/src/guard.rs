@@ -11,7 +11,7 @@ use std::path::Path;
 pub enum What {
     /// A command. A text that ends in " *" allows everything that starts with the words before it.
     Run,
-    /// A tool by its name, such as a connected service's.
+    /// A tool by its name, such as a connected service's. A plugin's has the plugin behind it, so another plugin's never fits.
     Tool,
     /// Changing files under a folder. "." is the project itself.
     Folder,
@@ -149,6 +149,10 @@ mod tests {
         assert!(run("git push origin main && ls").fits(What::Run, "git push origin main && ls"));
         assert!(!run("git push origin main").fits(What::Run, "git push origin main --force"));
         assert!(!run("npm run *").fits(What::Tool, "npm run x"));
+        let tool = Rule { kind: What::Tool, text: "send (npm:one)".into(), project: None };
+        for (t, ok) in [("send (npm:one)", true), ("send (npm:two)", false), ("send", false), ("send (npm:one) x", false), ("resend (npm:one)", false)] {
+            assert_eq!(tool.fits(What::Tool, t), ok, "{t}");
+        }
         let dir = |t: &str| Rule { kind: What::Folder, text: t.into(), project: None };
         assert!(dir("/home/a/notes").fits(What::Folder, "/home/a/notes/deep"));
         assert!(!dir("/home/a/notes").fits(What::Folder, "/home/a/notes-old"));

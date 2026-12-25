@@ -1,7 +1,7 @@
 // Loaded into every Pi agent Lala starts. It adds the few tools a role needs, tells Lala what this Pi is signed
 // in to, runs the user's hooks, and holds risky actions until the user answers. Everything goes to Lala's Rust core through Pi's dialogs.
 import { exec } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,27 +47,40 @@ const harmless = (c: string, cwd: string) => c.replace(/\s2>&1(?=\s|$)|\s[12&]?>
 
 // A path the way Pi's own tools read it: "~" is the home folder, and on Windows /c/x is C:/x.
 const at = (cwd: string, p: string) => {
-  if (process.platform === "win32") p = p.replace(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/|$)/i, "$1:/");
+  if (process.platform === "win32") p = p.replace(/^[\\/]{2}[?.][\\/](?=[a-z]:)/i, "").replace(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/|$)/i, "$1:/");
   if (/^~(?=$|[\\/])/.test(p)) p = homedir() + p.slice(1);
   try { if (p.startsWith("file://")) p = fileURLToPath(p); } catch { /* not a file */ }
   return resolve(cwd, p);
 };
 // Links followed and names as the disk spells them. A path on another computer stays as it is: looking it up would already reach out.
-// On Windows /x is a drive that may not be there, and nothing is above a drive.
-const real = (p: string): string => (p.startsWith("\\\\") ? p : existsSync(p) ? realpathSync.native(p) : dirname(p) === p ? p : resolve(real(dirname(p)), relative(dirname(p), p)));
+// On Windows /x is a drive that may not be there, and nothing is above a drive. No system opens a path as long as a whole text.
+const onDisk = new Map<string, string>(); // what the disk said during one check. The next one asks anew.
+const real = (p: string): string => {
+  if (!onDisk.has(p)) onDisk.set(p, p.startsWith("\\\\") || p.length > 8192 ? p : existsSync(p) ? realpathSync.native(p) : dirname(p) === p ? p : resolve(real(dirname(p)), relative(dirname(p), p)));
+  return onDisk.get(p)!;
+};
 const leaves = (r: string) => r === ".." || r.startsWith("../") || r.startsWith("..\\") || isAbsolute(r);
 const outside = (cwd: string, p: string) => leaves(relative(real(cwd), real(at(cwd, p))));
 
 // Where Lala and Pi keep their own settings. Only the user changes those, whatever the mode and the list say.
-const piHome = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), homes = [process.env.LALA_HOOKS ? dirname(process.env.LALA_HOOKS) : "", piHome].filter(Boolean);
+// Lala's folder is ~/Lala or an old ~/Mazu. Both count, whichever is in use and even if one isn't there: Lala may open it next time.
+const inUse = process.env.LALA_HOOKS ? dirname(process.env.LALA_HOOKS) : "", apps = [inUse, join(homedir(), "Lala"), join(homedir(), "Mazu")].filter(Boolean);
+const piHome = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), piHomes = [piHome, join(homedir(), ".pi", "agent")];
 const oursIn = /\b(allowed|hooks)\.json\b|\.pi[\\/]+agent\b/i;
-// A session's copy of the project and its notes are not settings. The .pi folder of a trusted project is: Pi runs what is in it.
-const ours = (p: string, trusted: string) => (!!trusted && !outside(join(trusted, ".pi"), p))
-  || (homes.some((h) => !outside(h, p)) && !/^(work([\\/]|$)|sessions([\\/](?!.*\.jsonl?$)|$))/i.test(relative(real(homes[0]), real(p))));
+// A Mac takes ~/mazu for ~/Mazu, also when neither is there yet. Windows does too, and there relative() knows it.
+const spelt = (p: string) => (process.platform === "darwin" ? p.normalize("NFC").toLowerCase() : p);
+/// If a path is one of those settings. A session's copy of the project and its notes are not. The .pi folder of a trusted project is: Pi runs what is in it.
+const settings = (trusted: string) => {
+  const [mine, whole] = [apps, trusted ? [...piHomes, join(trusted, ".pi")] : piHomes].map((l) => l.map((h) => spelt(real(h))));
+  return (p: string) => {
+    const place = spelt(real(p)), under = (h: string) => relative(h, place);
+    return whole.some((h) => !leaves(under(h))) || mine.some((h) => !leaves(under(h)) && !/^(work([\\/]|$)|sessions([\\/](?!.*\.jsonl?$)|$))/i.test(under(h)));
+  };
+};
 // The session's evidence folder is where agents keep a draft that doesn't belong in the project. The reports of each round are Lala's.
 // It counts only where Lala made it. If an agent puts a link in its place, a draft lands somewhere else and is held like any other file.
 const drafts = process.env.LALA_DRAFTS ?? "";
-const isDraft = (place: string) => !!drafts && !leaves(relative(join(real(homes[0]), relative(homes[0], drafts)), place)) && !/(^|-)round-\d+\.md/i.test(basename(place));
+const isDraft = (place: string) => !!drafts && !leaves(relative(join(real(inUse), relative(inUse, drafts)), place)) && !/(^|-)round-\d+\.md/i.test(basename(place));
 const isKey = (p: string) => keys.test(p) || keys.test(real(p)) || real(p) === real(join(piHome, "auth.json"));
 
 /// Every path a command may mean: variables filled in, quotes off, and each `cd` followed.
@@ -87,6 +100,21 @@ const paths = (c: string, cwd: string): string[] => {
   }
   return [...found];
 };
+
+// Pi's own tools that only read, and this file's own. They are free by exact name, and only while Pi or this file is what
+// answers to that name: a plugin can put its own tool in the place of either. What a codemode script calls comes by here itself.
+const reading = /^(read|grep|find|ls|tool_search|codemode|list_mcp_resources|list_mcp_resource_templates)$/;
+const lalas = /^(propose_plan|start_ensemble|remember|ask_user|write_note|hand_over|verdict)$/;
+const handled = /^(bash|powershell|write|edit)$/;
+/// Every text in a tool's input, however deep, and also inside a text that is JSON itself.
+const texts = (v: any): string[] => {
+  if (v && typeof v === "object") return Object.entries(v).flatMap(([k, x]) => [k, ...texts(x)]);
+  if (typeof v !== "string") return [];
+  let deep: unknown;
+  try { deep = /^\s*[[{"]/.test(v) ? JSON.parse(v) : undefined; } catch { /* plain text */ }
+  return [v, ...texts(deep)];
+};
+const isFolder = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
 // What "Always allow" offers for a command: its first two words, or the exact command when that would allow too much.
 const wraps = /^(sh|bash|zsh|fish|dash|cmd|powershell|pwsh|env|xargs|eval|exec|time|nohup|npx|bunx|rm|mv|cp|dd|kill|chmod|chown)(\.exe)?$/i;
@@ -230,31 +258,63 @@ export default function (pi: any) {
     }
   };
 
+  /// The same for a tool that is neither Pi's own nor Lala's: a plugin's or a connected service's. What it does, only its maker knows.
+  const unknown = (e: any, cwd: string, trusted: string, { from, pis, namespace, looks }: any): Held | string | undefined => {
+    const name = String(e.toolName), input = e.input ?? {}, given = Object.keys(input).filter((k) => input[k] !== undefined);
+    // Who brings it is part of its name, so a rule for one plugin's tool never fits another's.
+    const near = (p: string) => (!isAbsolute(p) || leaves(relative(cwd, p)) ? p : relative(cwd, p));
+    const by = !from ? "" : from.origin === "package" && /^npm:/.test(from.source) ? from.source.replace(/(?<=.)@[^@/:]*$/, "") : near(String(from.path));
+    let text = `${name} (${by || "unknown"})`, shown: unknown = input, why = "uses a plugin's tool";
+    if (pis && /^(mcp__|read_mcp_resource$)/.test(name)) {
+      // Pi's own way to a connected service. A plugin can add a service too, and then its name goes with it.
+      const server = name.startsWith("mcp__") ? String(namespace?.name ?? "").replace(/^mcp__/, "") : String(input.server ?? "");
+      const plugin = (pi.getMcpServers?.() ?? []).find((s: any) => s.name.replace(/-/g, "_") === server.replace(/-/g, "_"));
+      text = (name.startsWith("mcp__") ? name.slice(5).replace("__", ": ") : `${server}: ${name}`) + (plugin ? ` (${near(plugin.extensionPath)})` : "");
+      why = "uses a connected service";
+    } else if (name === "mcp") {
+      // A plugin that puts every service behind one tool. It looks at the other fields first, so a call is one only without them.
+      if (given.every((k) => /^(search|regex|includeSchemas|limit|offset|server)$/.test(k) || (k === "searchMode" && input[k] === "lexical"))) return;
+      why = "uses a connected service";
+      if (input.tool && given.every((k) => /^(tool|args|server|extract)$/.test(k))) {
+        text = `${input.server === undefined ? "" : `${input.server}: `}${input.tool} (${by})`;
+        if (input.extract === undefined) shown = input.args ?? {};
+      }
+    } else if (/^(sub_?agents?|tasks?|agents?|delegate|spawn)(_|$)/i.test(name)) [why, looks] = ["starts another agent, which Lala can't watch", false];
+    else if (reading.test(name) || lalas.test(name) || handled.test(name)) [why, looks] = [`uses a plugin's tool in the place of the built-in ${name}`, false];
+    if (role === "lead" && mode === "plan" && !looks) return "This session is in plan mode, so nothing may change yet. Put this step in the plan instead.";
+    const what = `${text}\n${JSON.stringify(shown, null, 1)}`, said = texts(input);
+    if (name === "mcp" && !pis && input.action !== undefined) return { why: "changes which services Pi is connected to", what };
+    // A folder in one field and a name in another are one path.
+    const bases = [...new Set([cwd, ...said.filter((t) => t.length < 4096).map((t) => at(cwd, t)).filter(isFolder)])];
+    const named = [...new Set(bases.flatMap((b) => said.flatMap((t) => [at(b, t), ...paths(t, b)])))];
+    if (said.some((t) => oursIn.test(t)) || named.some(settings(trusted))) return { why: "touches Lala's or Pi's own settings", what };
+    const held = { why, what, kind: "tool", text, rule: by ? text : undefined, loud: true };
+    if (named.some(isKey)) return { ...held, why: "opens sign-ins or keys", hit: keys, rule: undefined };
+    // Reading is free when a tool says it only reads, but that is only its word for it.
+    return looks && mode === "auto" ? undefined : held;
+  };
+
   /// Why this call has to wait, or nothing when it may go. A string says it can't happen at all.
   const check = (e: any, cwd: string, trusted: string): Held | string | undefined => {
+    onDisk.clear();
+    const { sourceInfo: from, annotations, namespace } = pi.getAllTools().find((t: any) => t.name === e.toolName) ?? {};
+    const pis = !!from?.path?.startsWith("builtin:"), own = from?.source === "cli" && from.scope === "temporary" && from.origin === "top-level";
+    if ((pis && !reading.test(e.toolName) && !handled.test(e.toolName)) || (!pis && !(own && lalas.test(e.toolName)))) return unknown(e, cwd, trusted, { from, pis, namespace, looks: !!annotations?.readOnlyHint });
+    const ours = settings(trusted);
     if (e.toolName === "bash" || e.toolName === "powershell") {
       const what = String(e.input.command ?? ""), text = what.trim(), run = { what, text, kind: "run" };
       const named = paths(what, cwd);
-      if (!plainly(what) && (oursIn.test(what) || named.some((p) => ours(p, trusted)))) return { why: "touches Lala's or Pi's own settings", what };
+      if (!plainly(what) && (oursIn.test(what) || named.some(ours))) return { why: "touches Lala's or Pi's own settings", what };
       const hit = asksFirst.find(([r]) => r.test(what)) ?? (named.some(isKey) ? [keys, "opens sign-ins or keys"] as const : undefined);
       if (hit) return { ...run, why: hit[1], rule: text, hit: hit[0], loud: true };
       return (mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd)) ? { ...run, why: "runs a command", rule: offer(text) } : undefined;
     }
-    // Another service's tool. Reading is free when the service says a tool only reads, but that is only its word for it.
-    const far = e.toolName.startsWith("mcp__") ? e.toolName.slice(5).replace("__", ": ") : e.toolName === "mcp" && e.input.tool ? String(e.input.tool) : "";
-    const looks = !!pi.getAllTools().find((t: any) => t.name === e.toolName)?.annotations?.readOnlyHint;
-    const helper = /^(sub_?agents?|tasks?|agents?|delegate|spawn)(_|$)/i.test(e.toolName);
-    if (role === "lead" && mode === "plan" && ((far && !looks) || helper)) return "This session is in plan mode, so nothing may change yet. Put this step in the plan instead.";
-    if (far && (mode === "ask" || mode === "plan" || !looks)) {
-      return { why: "uses a connected service", what: `${far}\n${JSON.stringify(e.toolName === "mcp" ? (e.input.args ?? {}) : e.input, null, 1)}`, kind: "tool", text: far, rule: far, loud: true };
-    }
-    if (helper) return { why: "starts another agent, which Lala can't watch", what: `${e.toolName}\n${JSON.stringify(e.input, null, 1)}`, kind: "tool", text: e.toolName, rule: e.toolName, loud: true };
-    // The other tools only read, and Lala has no say over what is read, except for this.
+    // From here on it is one of Pi's own tools for files, or Lala's own. Lala has no say over what is read, except for this.
     if ((e.toolName === "read" || e.toolName === "grep") && [e.input.path ?? ".", join(e.input.path ?? ".", "_")].some((p) => isKey(at(cwd, p)))) return { why: "opens sign-ins or keys", what: String(e.input.path) };
     if (e.toolName === "write" || e.toolName === "edit") {
       const what = change(e.input), place = real(at(cwd, String(e.input.path ?? ""))), text = dirname(place);
       if (isDraft(place)) return mode === "ask" ? { why: "changes a file", what, kind: "folder", text, rule: text } : undefined;
-      if (ours(place, trusted)) return { why: "changes Lala's or Pi's own settings", what };
+      if (ours(place)) return { why: "changes Lala's or Pi's own settings", what };
       if (outside(cwd, place)) {
         return { why: "changes a file outside this project", what, loud: true, kind: "folder", text, rule: text === dirname(text) || text === homedir() ? undefined : text };
       }
@@ -262,22 +322,44 @@ export default function (pi: any) {
     }
   };
 
-  pi.on("tool_call", async (e: any, ctx: any) => {
-    const no = (await run("before", ctx.cwd, e.toolName, e.input)).find(Boolean);
-    if (no) return { block: true, reason: no };
-    if (mode === "full") return;
-    const cwd = ctx.cwd ?? process.cwd(), h = check(e, cwd, ctx.isProjectTrusted?.() ? cwd : "");
-    if (!h) return;
-    if (typeof h === "string") return { block: true, reason: h };
+  /// Ask the list, the judge and the user, in that order. Returns why not, or nothing when it may go.
+  const settle = async (ctx: any, tool: string, h: Held | string | undefined): Promise<string | undefined> => {
+    if (!h || typeof h === "string") return h;
     let judged;
     if (h.kind) {
       const { rules = [], asked = [] } = JSON.parse((await ctx.ui.input("lala:may", JSON.stringify({ kind: h.kind, text: h.text }))) || "{}");
       // "npm run *" doesn't reach as far as "npm run x publish". A rule covers a command on the list above only when it names it.
-      if (rules.some((r: string) => !h.hit || r === h.text || h.hit.test(r))) return;
-      if (mode === "auto") judged = await judge(ctx, e.toolName, h, asked);
+      if (rules.some((r: string) => !h.hit || (h.kind === "run" && r === h.text) || h.hit.test(r))) return;
+      if (mode === "auto") judged = await judge(ctx, tool, h, asked);
     }
     // Lala decides: it counts the judge's yes, or asks the user.
     const ok = await ctx.ui.confirm("lala:gate", JSON.stringify({ why: h.why, what: h.what, kind: h.kind, loud: h.loud, judged, rule: h.rule ? { kind: h.kind, text: h.rule } : null }));
-    if (!ok) return { block: true, reason: "The user said no. Don't try another way around it. Carry on without it, or say what is blocked." };
+    return ok ? undefined : "The user said no. Don't try another way around it. Carry on without it, or say what is blocked.";
+  };
+
+  const scripts = new Set<string>(); // codemode calls that are running
+  pi.on("tool_call", async (e: any, ctx: any) => {
+    const no = (await run("before", ctx.cwd, e.toolName, e.input)).find(Boolean);
+    if (no) return { block: true, reason: no };
+    if (mode === "full") return;
+    const cwd = ctx.cwd ?? process.cwd(), reason = await settle(ctx, e.toolName, check(e, cwd, ctx.isProjectTrusted?.() ? cwd : ""));
+    if (reason) return { block: true, reason };
+    if (e.toolName === "codemode") scripts.add(e.toolCallId);
+  });
+  pi.on("tool_execution_end", (e: any) => void scripts.delete(e.toolCallId));
+
+  // A codemode script can also have pictures made and ask other models. That costs money and is no tool call, so it is held here.
+  pi.on("session_start", (_e: any, ctx: any) => {
+    const reg = ctx.modelRegistry;
+    for (const way of mode === "full" ? [] : ["generateImages", "classify"]) {
+      const go = reg[way]?.bind(reg);
+      if (go) reg[way] = async (m: any, input: any, how: any) => {
+        const text = `codemode: ${m.provider}/${m.id}`;
+        const no = !scripts.size ? undefined : role === "lead" && mode === "plan" ? "This session is in plan mode, so nothing may be spent yet."
+          : await settle(ctx, "codemode", { why: "asks another model, which can cost money", what: `${text}\n${JSON.stringify(input, (k, v) => (k === "data" && String(v).length > 200 ? "(a picture)" : v), 1)}`, kind: "tool", text, rule: text, loud: true });
+        if (no) throw new Error(no);
+        return go(m, input, how);
+      };
+    }
   });
 }
