@@ -453,11 +453,13 @@ for (const w of [1000, 390]) {
   await shot(`10-${w}-chat`);
   if (w < 640) for (const p of ["inbox", "files"]) { await click(`.mob [data-go=${p}]`); await shot(`10-${w}-${p}`); }
   await click("#open-setup");
-  await js("[...document.querySelectorAll('#setup-nav .row')].find(e => e.textContent === 'Guardrails').click()");
-  await has("#setup-main h2", "Always allowed");
-  assert.ok(await js("return document.documentElement.scrollWidth <= innerWidth"), "Setup fits at " + w);
-  await shot(`10-${w}-guardrails`);
-  if (w < 640) await click("#setup-list");
+  for (const [page, css, words] of [["Guardrails", "h2", "Always allowed"], ["Ensembles", "h3", "Names"]]) {
+    await js("[...document.querySelectorAll('#setup-nav .row')].find(e => e.textContent === arguments[0]).click()", page);
+    await has("#setup-main " + css, words);
+    assert.ok(await js("return document.documentElement.scrollWidth <= innerWidth"), page + " fits at " + w);
+    await shot(`10-${w}-${page.toLowerCase()}`);
+    if (w < 640) await click("#setup-list");
+  }
   await click("#setup-done");
   if (w < 640) await click(".mob [data-go=chat]");
 }
