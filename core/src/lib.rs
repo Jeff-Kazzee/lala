@@ -1505,7 +1505,7 @@ impl pi::Host for LeadHost<'_> {
     fn gate(&self, g: &Value) -> bool {
         self.m.gate(self.id, "Lala", g, self.stop)
     }
-    fn push(&self, g: &Value) -> Value {
+    fn push(&self, g: &Value) -> push::Command {
         self.m.agent_push(self.id, "Lala", g, self.stop)
     }
     fn may(&self, call: &Value) -> Value {
@@ -1566,7 +1566,7 @@ impl pi::Host for MemberHost<'_> {
     fn gate(&self, g: &Value) -> bool {
         self.m.gate(self.id, self.who, g, self.stop)
     }
-    fn push(&self, g: &Value) -> Value {
+    fn push(&self, g: &Value) -> push::Command {
         self.m.agent_push(self.id, self.who, g, self.stop)
     }
     fn may(&self, call: &Value) -> Value {

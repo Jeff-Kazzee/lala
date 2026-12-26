@@ -38,7 +38,7 @@ Lala remembers the ignore rules it sees at the start of a crew and at each check
 
 When a crew finishes, the lead can report back or send more work if the goal still needs it.
 
-To share the branch before merging, open **Changes**. **Push** sends the branch to the project's `origin` remote. **Open a pull request** pushes first, then uses the GitHub CLI. Check where `origin` points before sharing.
+To share the branch before merging, open **Changes**. **Push** sends the branch to the project's `origin` remote. **Open a pull request** pushes first, then uses the GitHub CLI. Check where `origin` points before sharing. A narrow fetch setting can keep the branch out of the local list of remote branches. Lala sets its upstream after a successful push and keeps your fetch settings.
 
 ## Limits
 

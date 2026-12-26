@@ -1,7 +1,7 @@
 //! A push is a set of exact commit ids and destination branches. The words of a
 //! command can request that set, but never decide which commits the guard sees.
 use crate::{Lala, guard, tools, work};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +22,10 @@ pub(crate) struct Push {
 }
 
 fn config(dir: &Path, key: &str) -> Result<Option<String>, String> {
-    match tools::git_fed(dir, &["config", "-z", "--get-all", key], &[], String::new()) {
+    // Scalar settings use Git's last value, including local overrides. A list of
+    // upstream branches must still be unambiguous. Any configured refspec stops a default push.
+    let get = if key.ends_with(".merge") { "--get-all" } else { "--get" };
+    match tools::git_fed(dir, &["config", "-z", get, key], &[], String::new()) {
         Ok(values) => Ok(Some(values.strip_suffix('\0').filter(|v| !v.contains('\0')).ok_or(UNSUPPORTED)?.into())),
         Err((Some(1), _)) => Ok(None),
         Err(_) => Err(UNSUPPORTED.into()),
@@ -31,7 +34,7 @@ fn config(dir: &Path, key: &str) -> Result<Option<String>, String> {
 
 /// Only words we can pass literally in both shells. No option, expression, pattern or substitution.
 fn word(s: &str) -> bool {
-    s.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-/".contains(&c))
+    s.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-/#".contains(&c))
 }
 
 fn branch(name: &str) -> Result<&str, String> {
@@ -40,6 +43,24 @@ fn branch(name: &str) -> Result<&str, String> {
         return Err(UNSUPPORTED.into());
     }
     Ok(name)
+}
+
+/// A raw commit refspec cannot use Git's -u. After a successful push, set the
+/// same two keys as Git, even when the fetch settings exclude this branch.
+pub struct Tracking {
+    from: String,
+    remote: String,
+    to: String,
+}
+
+impl Tracking {
+    pub(crate) fn set(&self, dir: &Path) -> Result<(), &'static str> {
+        for (key, value) in [("remote", self.remote.as_str()), ("merge", self.to.as_str())] {
+            tools::git(dir, &["config", "--local", "--replace-all", &format!("branch.{}.{key}", self.from), value])
+                .map_err(|_| "The push succeeded, but Git couldn't set the upstream branch.")?;
+        }
+        Ok(())
+    }
 }
 
 impl Push {
@@ -151,20 +172,16 @@ impl Push {
         args
     }
 
-    // Git's -u does nothing with a raw commit id. Restore its behavior after a successful push.
-    fn track(&self) -> Vec<String> {
-        let (to, (from, _)) = self.branches.first_key_value().expect("one branch");
-        vec!["branch".into(), format!("--set-upstream-to=refs/remotes/{}/{to}", self.remote), "--".into(), from.clone()]
+    fn tracking(&self) -> Option<Tracking> {
+        let (to, (from, _)) = self.branches.first_key_value()?;
+        self.upstream.then(|| Tracking { from: from.clone(), remote: self.remote.clone(), to: format!("refs/heads/{to}") })
     }
 
     fn command(&self) -> Result<String, String> {
         if self.branches.is_empty() {
             return Ok("echo Everything up-to-date".into());
         }
-        let mut command = format!("git {}", self.args().join(" "));
-        if self.upstream {
-            command += &format!(" && git {}", self.track().join(" "));
-        }
+        let command = format!("git {}", self.args().join(" "));
         if command.len() > 30_000 {
             return Err("Too many branches for one push. Send them in smaller groups.".into());
         }
@@ -172,21 +189,25 @@ impl Push {
     }
 
     /// The Push and Open PR buttons use the same pinned refspec, even if Git has other defaults.
-    pub(crate) fn send(dir: &Path, branch: &str, checked: &work::Checked) -> Result<(), String> {
+    pub(crate) fn button(dir: &Path, branch: &str, checked: &work::Checked) -> Result<Self, String> {
         let push = Self::plan(dir, &format!("git push -u origin refs/heads/{branch}"))?;
         if branch != checked.branch || push.branches.get(branch).is_none_or(|(_, sha)| *sha != checked.tip) {
             return Err(CHANGED.into());
         }
-        let git = |a: Vec<String>| tools::git(dir, &a.iter().map(String::as_str).collect::<Vec<_>>());
-        git(push.args())?;
-        git(push.track()).map_err(|_| "The push succeeded, but Git couldn't set the upstream branch.")?;
-        Ok(())
+        Ok(push)
+    }
+
+    pub(crate) fn send(&self, dir: &Path) -> Result<Option<&'static str>, String> {
+        tools::git(dir, &self.args().iter().map(String::as_str).collect::<Vec<_>>())?;
+        Ok(self.tracking().and_then(|t| t.set(dir).err()))
     }
 }
 
+pub(crate) type Command = Result<(String, Option<Tracking>), String>;
+
 impl Lala {
-    pub(crate) fn agent_push(&self, id: &str, who: &str, g: &Value, stop: &AtomicBool) -> Value {
-        let check = || -> Result<String, String> {
+    pub(crate) fn agent_push(&self, id: &str, who: &str, g: &Value, stop: &AtomicBool) -> Command {
+        let check = || -> Command {
             let s = self.get(id)?;
             let own = self.own(id);
             let cwd = Path::new(g["cwd"].as_str().ok_or(UNSUPPORTED)?);
@@ -208,16 +229,46 @@ impl Lala {
             if stop.load(Ordering::Relaxed) || plan != Push::plan(&own, call)? || files != self.inspect(&self.get(id)?, &tips).map_err(|_| CHANGED)? {
                 return Err(CHANGED.into());
             }
-            Ok(command)
+            Ok((command, outgoing.tracking()))
         };
-        match check() {
-            Ok(command) => json!({ "command": command }),
-            Err(no) => {
-                if no == UNSUPPORTED || no == CHANGED {
-                    self.write_chat(id, "note", &no);
-                }
-                json!({ "no": no })
+        check().inspect_err(|no| {
+            if no == UNSUPPORTED || no == CHANGED {
+                self.write_chat(id, "note", no);
             }
+        })
+    }
+}
+
+#[test]
+fn an_upstream_push_runs_as_one_native_git_command() {
+    // Pi can fall back to Windows PowerShell 5.1, where a second command joined
+    // with && prevents even the push from running.
+    #[cfg(windows)]
+    let shells = ["powershell", "pwsh"];
+    #[cfg(not(windows))]
+    let shells = ["sh"];
+    for shell in shells {
+        if shell == "pwsh" && tools::find(shell).is_none() {
+            continue;
         }
+        let d = tempfile::tempdir().unwrap();
+        let (here, there) = (d.path().join("work"), d.path().join("remote.git"));
+        tools::git(d.path(), &["init", "-q", "-b", "topic", "work"]).unwrap();
+        tools::git(d.path(), &["init", "-q", "--bare", "remote.git"]).unwrap();
+        let git = |a: &[&str]| tools::git(&here, a).unwrap();
+        git(&["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "one", "--allow-empty"]);
+        git(&["remote", "add", "origin", there.to_str().unwrap()]);
+        git(&["config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main"]);
+        let plan = Push::plan(&here, "git push -u origin HEAD:fix/#12").unwrap();
+        let command = plan.command().unwrap();
+        assert!(!command.contains("&&"));
+        let flags: &[&str] = if shell == "sh" { &["-c"] } else { &["-NoProfile", "-NonInteractive", "-Command"] };
+        let out = tools::command(shell).args(flags).arg(&command).current_dir(&here).output().unwrap();
+        assert!(out.status.success(), "{shell}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(tools::git(&there, &["rev-parse", "refs/heads/fix/#12"]).unwrap(), git(&["rev-parse", "HEAD"]));
+        plan.tracking().unwrap().set(&here).unwrap();
+        assert_eq!(git(&["config", "branch.topic.remote"]), "origin");
+        assert_eq!(git(&["config", "branch.topic.merge"]), "refs/heads/fix/#12");
+        eprintln!("{shell} sent the pinned tip and Rust set the upstream");
     }
 }

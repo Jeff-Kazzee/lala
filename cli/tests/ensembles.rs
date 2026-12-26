@@ -1895,6 +1895,58 @@ fn accepting_the_final_edit_keeps_the_staged_version_out_of_history() {
     assert_eq!(origin(&w, &["for-each-ref", "refs/lala"]), "");
 }
 
+#[test]
+fn narrow_fetch_settings_do_not_stop_push_or_setting_upstream() {
+    for button in [true, false] {
+        let w = world();
+        let m = w.open();
+        let id = with_aside(&w, &m);
+        let own = m.own(&id);
+        let git = |a: &[&str]| tools::git(&own, a).unwrap();
+        let branch = format!("lala/{id}");
+        let fetch = "+refs/heads/main:refs/remotes/origin/main";
+        git(&["config", "remote.origin.fetch", fetch]);
+        if button {
+            m.push(&id).unwrap();
+            m.push(&id).unwrap();
+        } else {
+            m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: "git push -u origin HEAD".into(), project: None }).unwrap();
+            m.send_ensemble(&id, "build", "does <git push -u origin HEAD> case-track", &[]).unwrap();
+            assert_eq!(first_decision(&m, &id).kind, Kind::End);
+        }
+        assert_eq!(origin(&w, &["rev-parse", &branch]), git(&["rev-parse", "HEAD"]));
+        assert_eq!(git(&["config", &format!("branch.{branch}.remote")]), "origin");
+        assert_eq!(git(&["config", &format!("branch.{branch}.merge")]), format!("refs/heads/{branch}"));
+        assert_eq!(git(&["config", "remote.origin.fetch"]), fetch);
+        assert!(tools::git(&own, &["rev-parse", "--verify", &format!("refs/remotes/origin/{branch}")]).is_err());
+    }
+}
+
+#[test]
+fn repeated_push_defaults_and_hash_in_a_branch_name_keep_working() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "case-defaults");
+    let q = asked(&m, &id, Kind::End);
+    m.answer(&id, &q.id, true).unwrap();
+    let own = m.own(&id);
+    let git = |a: &[&str]| tools::git(&own, a).unwrap();
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["config", "--add", "push.default", "nothing"]);
+    git(&["config", "--add", "push.default", "current"]);
+    git(&["branch", "fix/#12"]);
+    for (n, call) in ["git push", "git push --all origin"].into_iter().enumerate() {
+        m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: call.into(), project: None }).unwrap();
+        m.send_ensemble(&id, "build", &format!("does <{call}> case-defaults-{n}"), &[]).unwrap();
+        let end = first_decision(&m, &id);
+        assert_eq!(end.kind, Kind::End);
+        m.answer(&id, &end.id, false).unwrap();
+        assert_eq!(origin(&w, &["rev-parse", &format!("lala/{id}")]), tip);
+        let other = tools::git(&w.repo.with_file_name("remote.git"), &["rev-parse", "--verify", "refs/heads/fix/#12"]);
+        assert_eq!(other.ok(), (n == 1).then(|| tip.clone()));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_formatting_hook_that_changed_the_commit_is_reported_accurately() {
@@ -1914,6 +1966,46 @@ fn a_formatting_hook_that_changed_the_commit_is_reported_accurately() {
     assert!(note.contains("commit was made"), "{note}");
     assert_eq!(m.session(&id).unwrap().agreed, agreed);
     assert_eq!(origin(&w, &["for-each-ref"]), "");
+}
+
+#[test]
+fn an_unsuccessful_agent_push_keeps_existing_upstream_settings() {
+    let w = world();
+    let m = w.open();
+    let id = with_aside(&w, &m);
+    let own = m.own(&id);
+    let git = |a: &[&str]| tools::git(&own, a).unwrap();
+    let remote = format!("branch.lala/{id}.remote");
+    let merge = format!("branch.lala/{id}.merge");
+    git(&["config", &remote, "previous"]);
+    git(&["config", &merge, "refs/heads/original"]);
+    git(&["remote", "set-url", "--push", "origin", w.home.with_file_name("missing.git").to_str().unwrap()]);
+    let call = "git push -u origin HEAD:topic";
+    m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: call.into(), project: None }).unwrap();
+    m.send_ensemble(&id, "build", &format!("does <{call}> case-unsent"), &[]).unwrap();
+    let q = first_decision(&m, &id);
+    assert_eq!(q.kind, Kind::End);
+    assert_eq!(git(&["config", &remote]), "previous");
+    assert_eq!(git(&["config", &merge]), "refs/heads/original");
+    assert_eq!(origin(&w, &["for-each-ref"]), "");
+    m.answer(&id, &q.id, false).unwrap();
+    git(&["config", "--unset", "remote.origin.pushurl"]);
+    let lock = w.repo.join(".git/config.lock");
+    std::fs::write(&lock, "").unwrap();
+    m.send_ensemble(&id, "build", &format!("does <{call}> case-locked"), &[]).unwrap();
+    let q = first_decision(&m, &id);
+    assert_eq!(q.kind, Kind::End);
+    assert_eq!(origin(&w, &["rev-parse", "refs/heads/topic"]), git(&["rev-parse", "HEAD"]));
+    assert!(note(&m, &id, "chat.jsonl").contains("The push succeeded, but Git couldn't set the upstream branch."));
+    assert_eq!(git(&["config", &remote]), "previous");
+    assert_eq!(git(&["config", &merge]), "refs/heads/original");
+    m.answer(&id, &q.id, false).unwrap();
+    std::fs::remove_file(lock).unwrap();
+    m.send_ensemble(&id, "build", &format!("does <{call}> case-delivered"), &[]).unwrap();
+    assert_eq!(first_decision(&m, &id).kind, Kind::End);
+    assert_eq!(git(&["config", &remote]), "origin");
+    assert_eq!(git(&["config", &merge]), "refs/heads/topic");
+    assert_eq!(origin(&w, &["rev-parse", "refs/heads/topic"]), git(&["rev-parse", "HEAD"]));
 }
 
 #[test]

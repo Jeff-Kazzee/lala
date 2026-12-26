@@ -878,7 +878,9 @@ impl Lala {
         let own = self.still(id)?;
         let branch = whole(&own, id)?;
         let checked = self.told(id)?;
-        crate::push::Push::send(&own, &branch, &checked)?;
+        if let Some(note) = crate::push::Push::button(&own, &branch, &checked)?.send(&own)? {
+            self.write_chat(id, "note", note);
+        }
         self.write_chat(id, "note", &format!("You pushed the branch {branch}."));
         Ok(())
     }

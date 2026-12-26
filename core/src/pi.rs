@@ -54,7 +54,7 @@ pub trait Host {
     /// Something needs the user: {why, what, rule}.
     fn gate(&self, g: &Value) -> bool;
     /// Ask for a push of an exact set of commits. The raw command is never run.
-    fn push(&self, g: &Value) -> Value;
+    fn push(&self, g: &Value) -> crate::push::Command;
     /// What the user already allowed that covers {kind, text}.
     fn may(&self, call: &Value) -> Value;
     fn call(&self, name: &str, args: Value) -> String;
@@ -369,6 +369,9 @@ fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &At
     let start = Instant::now();
     let mut waited = Duration::ZERO;
     let mut plans = Value::Null;
+    // Only the matching, successful shell call can set an upstream. On cancellation,
+    // failure or end of turn the pending setting is discarded.
+    let mut tracking = std::collections::HashMap::<String, crate::push::Tracking>::new();
     let mut failed: Option<String> = None;
     // A plugin's command answers without a run, but it may start one just after.
     let mut handled: Option<Instant> = None;
@@ -420,6 +423,14 @@ fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &At
                     host.said(&out.text);
                 }
             }
+            "tool_execution_end" => {
+                if let Some(track) = tracking.remove(s("toolCallId"))
+                    && matches!(s("toolName"), "bash" | "powershell") && v["isError"] == false
+                    && let Err(note) = track.set(&spec.cwd)
+                {
+                    host.show(&json!({ "method": "notify", "message": note }));
+                }
+            }
             "tool_execution_start" => {
                 let a = &v["args"];
                 let d = ["command", "path", "pattern"].iter().find_map(|k| a[*k].as_str()).unwrap_or_default();
@@ -432,7 +443,19 @@ fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &At
                     ("confirm", "lala:gate") => {
                         json!({"confirmed": host.gate(&serde_json::from_str(s("message")).unwrap_or_default())})
                     }
-                    ("input", "lala:push") => json!({"value": host.push(&serde_json::from_str(s("placeholder")).unwrap_or_default()).to_string()}),
+                    ("input", "lala:push") => {
+                        let call: Value = serde_json::from_str(s("placeholder")).unwrap_or_default();
+                        let reply = match host.push(&call) {
+                            Ok((command, track)) => {
+                                if let Some(track) = track && let Some(id) = call["toolCallId"].as_str().filter(|id| !id.is_empty()) {
+                                    tracking.insert(id.into(), track);
+                                }
+                                json!({ "command": command })
+                            }
+                            Err(no) => json!({ "no": no }),
+                        };
+                        json!({"value": reply.to_string()})
+                    }
                     ("input", "lala:may") => json!({"value": host.may(&serde_json::from_str(s("placeholder")).unwrap_or_default()).to_string()}),
                     ("input", title) if title.starts_with("lala:") => {
                         json!({"value": host.call(&title[5..], serde_json::from_str(s("placeholder")).unwrap_or_default())})

@@ -370,7 +370,7 @@ export default function (pi: any) {
   };
 
   /// Ask the list, the judge and the user, in that order. Returns why not, or nothing when it may go.
-  const settle = async (ctx: any, tool: string, h: Held | string | undefined, pin?: (command: string) => void): Promise<string | undefined> => {
+  const settle = async (ctx: any, tool: string, h: Held | string | undefined, pin?: (command: string) => void, toolCallId?: string): Promise<string | undefined> => {
     if (!h || typeof h === "string") return h;
     let judged, push = false, allowed = false;
     // A command involving protected settings has text but no kind. It still has to
@@ -391,7 +391,7 @@ export default function (pi: any) {
     const gate = { why: h.why, what: h.what, kind: h.kind, loud: h.loud, theirs: h.theirs, judged, rule: h.rule ? { kind: h.kind, text: h.rule } : null };
     if (push) {
       // Even a command on the list needs the exact history checked. Run only the resulting refspecs.
-      const reply = await ctx.ui.input("lala:push", JSON.stringify({ ...gate, allowed, cwd: ctx.cwd }));
+      const reply = await ctx.ui.input("lala:push", JSON.stringify({ ...gate, allowed, cwd: ctx.cwd, toolCallId }));
       const { command, no } = JSON.parse(reply || "{}");
       if (no || !pin || typeof command !== "string" || !command) return no || "Lala couldn't check this push. Nothing was sent.";
       pin(command);
@@ -408,7 +408,7 @@ export default function (pi: any) {
     if (mode === "full") return;
     const cwd = ctx.cwd ?? process.cwd(), before = JSON.stringify(e.input);
     let pinned: string | undefined;
-    const reason = await settle(ctx, e.toolName, check(e, cwd, ctx.isProjectTrusted?.() ? cwd : ""), (command) => { pinned = command; });
+    const reason = await settle(ctx, e.toolName, check(e, cwd, ctx.isProjectTrusted?.() ? cwd : ""), (command) => { pinned = command; }, e.toolCallId);
     if (reason) return { block: true, reason };
     if (JSON.stringify(e.input) !== before) return { block: true, reason: changed };
     if (pinned) e.input.command = pinned;

@@ -31,7 +31,13 @@ export async function make(kind) {
   git("commit", "-q", "-m", "first");
   git("push", "-q", "-u", "origin", "main");
 
-  program("gh", `case "$1" in
+  program("gh", `if [ "$1 $2" = "pr create" ]; then
+  [ "$3" = "--head" ] && git --git-dir="${at("remote")}" rev-parse --verify "refs/heads/$4" >/dev/null || exit 1
+  echo "$4" >> "${at("pr-heads")}"
+  echo https://example.invalid/pull/8
+  exit 0
+fi
+case "$1" in
   issue) ${says([{ number: 12, title: "Low tide is an hour late", body: "Since the clocks changed.", url: "https://github.com/someone/tide-clock/issues/12", updatedAt: "" }])} ;;
   pr) ${says([{ number: 7, title: "Draw the second hand", body: "It **ticks** now.", url: "https://github.com/someone/tide-clock/pull/7", updatedAt: "", isDraft: false, mergeable: "MERGEABLE", statusCheckRollup: [{ conclusion: "FAILURE" }] }])} ;;
   *) echo gh ;;
