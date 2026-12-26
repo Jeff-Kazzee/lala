@@ -189,6 +189,9 @@ pub fn home_in(user: &Path) -> PathBuf {
 /// An old Mazu takes this same file. Under another name the two could work in one folder at the same time.
 const LOCK: &str = "mazu.lock";
 
+/// This file is in a session's folder while its copy of the project is being made.
+const COPYING: &str = "copying";
+
 impl Lala {
     pub fn open(home: &Path) -> Result<Arc<Lala>, String> {
         std::fs::create_dir_all(home).map_err(|e| format!("Couldn't create {}: {e}", home.display()))?;
@@ -208,6 +211,17 @@ impl Lala {
         let mut book = Book { projects: store::read_json(&home.join("projects.json")).unwrap_or_default(), ..Default::default() };
         for d in std::fs::read_dir(home.join("sessions")).into_iter().flatten().flatten() {
             let Some(mut s) = store::read_json::<Session>(&d.path().join("session.json")) else { continue };
+            // A fork that was cut short still has the name of the session it came from.
+            if *d.file_name() != *s.id {
+                continue;
+            }
+            // So was this copy.
+            let mark = d.path().join(COPYING);
+            if let Some(p) = book.projects.iter().find(|p| p.id == s.project && mark.exists()) {
+                let p = Path::new(&p.path);
+                let made = work::sweep(p, &home.join("work").join(&s.id), &work::branch(p, &s.id), &mark);
+                s.base = s.base.or(made);
+            }
             // A held tool call died with the last process. Its agent will ask again.
             s.asks.retain(|a| !matches!(a.kind, Kind::Gate | Kind::Plugin));
             // A member could be called Lala while the lead was Mazu. There can only be one, so the member goes by its role.
@@ -508,22 +522,55 @@ impl Lala {
             let p = PathBuf::from(self.project(&self.get(id)?.project)?.path);
             let _ = tools::git(&p, &["worktree", "remove", &files::plain(&own)]);
         }
-        if !on {
-            self.bring_back(&self.get(id)?);
-        }
+        let back = if on { Ok(()) } else { self.bring_back(&self.get(id)?) };
         self.edit(id, |s| {
             s.settled = on;
             s.pinned &= !on;
-        })
+        })?;
+        back
     }
 
-    /// Settling removes a session's clean copy. Make it again from the session's branch.
-    fn bring_back(&self, s: &Session) {
-        let own = self.own(&s.id);
-        if let Some(p) = s.base.as_ref().filter(|_| !own.is_dir()).and_then(|_| self.project(&s.project).ok()) {
-            let p = Path::new(&p.path);
-            let _ = tools::git(p, &["worktree", "add", &files::plain(&own), &work::branch(p, &s.id)]);
+    /// Settling removes a session's clean copy. Make it again from the session's branch, if there still is one.
+    fn bring_back(&self, s: &Session) -> Result<(), String> {
+        if s.base.is_none() || self.own(&s.id).is_dir() {
+            return Ok(());
         }
+        let p = PathBuf::from(self.project(&s.project)?.path);
+        let sorry = |e| format!("Couldn't make the session's own copy again. {e}. Fix that, then try again.");
+        if tools::git(&p, &["rev-parse", "--verify", &format!("refs/heads/{}", work::branch(&p, &s.id))]).is_err() {
+            return work::beginning(&p).map(|_| ()).map_err(sorry);
+        }
+        self.copy_out(&p, &s.id, "").map_err(sorry)
+    }
+
+    /// Make the session's own copy of the project: from its branch, or with a new branch at `made`. Lala can close at any
+    /// point in here, and half a copy must not pass for a whole one later.
+    fn copy_out(&self, project: &Path, id: &str, made: &str) -> Result<(), String> {
+        let (own, branch, mark) = (self.own(id), work::branch(project, id), self.dir(id).join(COPYING));
+        std::fs::create_dir_all(self.home.join("work")).map_err(|e| e.to_string())?;
+        store::write(&mark, made)?;
+        let dir = files::plain(&own);
+        let args = if made.is_empty() { vec!["worktree", "add", "-q", &dir, &branch] } else { vec!["worktree", "add", "-q", "-b", &branch, &dir, made] };
+        let mut end = tools::git(project, &args).map(|_| ()).map_err(|e| format!("Git says: {}", e.trim_start_matches("fatal: ").trim_end_matches('.')));
+        if end.is_err() {
+            work::sweep(project, &own, &branch, &mark);
+            return end;
+        }
+        if !made.is_empty() {
+            end = self.edit(id, |s| (s.base, s.agreed) = (Some(made.into()), None));
+        }
+        let _ = std::fs::remove_file(mark);
+        end
+    }
+
+    /// Where an ensemble works. That is the user's own folder only when there is nothing a copy could begin at.
+    fn ground(&self, s: &Session) -> Result<PathBuf, String> {
+        self.bring_back(s)?;
+        let own = self.own(&s.id);
+        if own.is_dir() || s.base.is_none() || work::beginning(Path::new(&self.project(&s.project)?.path))?.is_none() {
+            return self.place(s);
+        }
+        Err("The session's own copy of the project is gone, and so is its branch.".into())
     }
 
     pub fn stop(&self, id: &str) {
@@ -935,8 +982,12 @@ impl Lala {
             a.taken = n;
         }
         self.doing(id, Lane::Lead, "Lala", "thinking");
-        self.bring_back(&s);
-        self.mark(&s);
+        match self.bring_back(&s) {
+            Ok(()) => self.mark(&s),
+            // Talking still works, and may be how the user gets it fixed. Once is enough to say so.
+            Err(e) if self.chat(id, None).1.iter().any(|m| m.who == "note" && m.text == e) => {}
+            Err(e) => self.write_chat(id, "note", &e),
+        }
         let spec = self.lead_spec(&s)?;
         let host = LeadHost { m: self, id, stop };
         let mut prompt = s.pending[..n].iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n\n");
@@ -980,6 +1031,23 @@ impl Lala {
         }
     }
 
+    /// Make sure a session has its own copy before an ensemble goes out. It does without one only if the project isn't in git or
+    /// has no commit yet. If git can't tell, nobody works in the user's own folder.
+    fn copied(&self, s: &Session, project: &Path) -> Result<(), String> {
+        let (id, own) = (s.id.as_str(), self.own(&s.id));
+        if own.is_dir() {
+            return if own.join(".git").exists() { work::beginning(&own).map(|_| ()) } else { Err(format!("{} is no longer in git", files::plain(&own))) };
+        }
+        work::sweep(project, &own, &work::branch(project, id), &self.dir(id).join(COPYING));
+        let old = tools::git(project, &["rev-parse", "--verify", &format!("refs/heads/{}", work::branch(project, id))]).is_ok();
+        let Some(at) = work::beginning(project)? else { return if old { self.copy_out(project, id, "") } else { Ok(()) } };
+        self.copy_out(project, id, if old { "" } else { &at })?;
+        if !old && work::loose(project)? > 0 {
+            self.write_chat(id, "note", "Your project has changes that aren't committed. The agents work on a copy made from the last commit, so they don't see them.");
+        }
+        Ok(())
+    }
+
     /// Send an ensemble out. `names` are for its worker and its checker, if the lead gave any.
     pub fn send_ensemble(self: &Arc<Self>, id: &str, kind: &str, task: &str, names: &[String]) -> Result<String, String> {
         let e = ensemble::load(&self.home.join("ensembles"), kind)?;
@@ -1004,20 +1072,11 @@ impl Lala {
         // Each session gets its own copy of the project, so two sessions never trip over each other.
         let project = PathBuf::from(self.project(&s.project)?.path);
         let own = self.own(id);
-        let (base, agreed) = if own.is_dir() || tools::git(&project, &["rev-parse", "--verify", "HEAD"]).is_err() {
-            (s.base, s.agreed)
-        } else {
-            let at = tools::git(&project, &["rev-parse", "HEAD"])?;
-            std::fs::create_dir_all(self.home.join("work")).map_err(|e| e.to_string())?;
-            let branch = work::branch(&project, id);
-            let (dir, old) = (files::plain(&own), tools::git(&project, &["rev-parse", "--verify", &format!("refs/heads/{branch}")]).is_ok());
-            let args = if old { vec!["worktree", "add", &dir, &branch] } else { vec!["worktree", "add", "-b", &branch, &dir, &at] };
-            tools::git(&project, &args).map_err(|e| format!("Couldn't make a working copy of the project: {e}"))?;
-            if !old && work::loose(&project)? > 0 {
-                self.write_chat(id, "note", "Your project has changes that aren't committed. The agents work on a copy made from the last commit, so they don't see them.");
-            }
-            if old { (s.base, s.agreed) } else { (Some(at), None) }
-        };
+        self.copied(&s, &project).map_err(|e| {
+            let e = format!("Lala can't give the agents a copy of this project, so none of them started and nothing was changed. {}. Fix that, then try again.", e.trim_end_matches('.'));
+            self.write_chat(id, "note", &e);
+            e
+        })?;
         // The lead reads the user's folder, so its task may name it. Point the ensemble at the session's copy instead.
         let mut task = task.trim().to_string();
         if own.is_dir() {
@@ -1033,7 +1092,6 @@ impl Lala {
         let kept = || s.crews.get(kind).cloned().unwrap_or_default();
         let crew = if self.settings().names.is_empty() { vec![] } else { given.unwrap_or_else(kept) };
         let e = e.called(&crew);
-        self.edit(id, |s| (s.base, s.agreed) = (base, agreed))?;
         // The user may have said no to what lies there, whatever left it, or to a commit. If git can't tell, it isn't clean.
         // What git ignores doesn't count, but is written down: the ensemble may change what git ignores.
         let clean = own.is_dir() && self.accepted(&self.get(id)?) && work::loose(&own) == Ok(0) && ignored(&own).and_then(|t| store::write(&self.dir(id).join("ignored"), &t)).is_ok();
@@ -1079,7 +1137,13 @@ impl Lala {
                 return self.more(id, &e, &r, limit);
             }
             let working = r.phase == Phase::Work;
-            let place = self.place(&s)?;
+            let place = match self.ground(&s) {
+                Ok(p) => p,
+                Err(x) => {
+                    self.edit(id, |s| if let Some(r) = &mut s.run { r.resume = true })?;
+                    return self.ask(id, Ask { who: e.worker.name.clone(), q: format!("{} can't go on. Try again?", e.name), why: x, yes: "Try again".into(), no: "Stop here".into(), ..ask(Kind::More) });
+                }
+            };
             let got = Mutex::new(None);
             let before = (!working).then(|| files::fingerprint(&place));
             let end = self.member(&s, &r, &e, &place, &got, stop);

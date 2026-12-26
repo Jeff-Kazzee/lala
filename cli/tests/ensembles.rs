@@ -457,6 +457,153 @@ fn a_folder_without_a_commit_is_shown_as_one_agents_change_directly() {
     assert!(m.own(&id).join("hello.txt").exists(), "the next ensemble has a copy");
 }
 
+/// Every file in a folder outside git's own, with what is in it.
+fn all_files(dir: &std::path::Path) -> Vec<(String, String)> {
+    let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().is_file()).map(|f| (f.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(f.path()).unwrap())).collect();
+    v.sort();
+    v
+}
+
+/// The crew must not start, the chat has to say why, and the user's folder stays as it was.
+fn refused(w: &world::World, m: &std::sync::Arc<Lala>, id: &str, why: &str) {
+    let (before, chat) = (all_files(&w.repo), m.chat(id, None).1.len());
+    let got = m.send_ensemble(id, "build", "case-refused-start", &[]);
+    until(m, id, "everyone to rest", |m| !m.busy());
+    assert_eq!(all_files(&w.repo), before, "nobody may work in the user's own folder");
+    let e = got.expect_err("it must not start");
+    assert!(e.contains(why) && e.contains("none of them started"), "{e}");
+    assert!(m.chat(id, None).1[chat..].iter().any(|c| c.who == "note" && c.text == e), "the user has to hear of it");
+    assert!(!m.own(id).exists() && !m.dir(id).join("copying").exists(), "no half-made copy");
+}
+
+#[test]
+fn a_crew_does_not_start_when_git_cannot_read_the_project() {
+    let w = world();
+    let m = w.open();
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "which tools do you have. case-talk").unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    m.stop_all();
+    // Git works while Lala looks at the project for the first time.
+    assert_eq!(serde_json::to_value(m.view().projects).unwrap()[0]["git"], true);
+    let git = w.repo.join(".git");
+    for (file, broken, why) in [("refs/heads/main", Some("damaged\n"), "Git says"), ("refs/heads/main", None, "the commits of main are gone"), ("HEAD", None, "Git says"), ("config", Some("[broken\n"), "Git says")] {
+        let good = std::fs::read(git.join(file)).unwrap();
+        match broken {
+            Some(t) => std::fs::write(git.join(file), t).unwrap(),
+            None => std::fs::remove_file(git.join(file)).unwrap(),
+        }
+        refused(&w, &m, &id, why);
+        assert!(m.only_here(&id).is_err(), "what git can't count isn't nothing");
+        std::fs::write(git.join(file), good).unwrap();
+    }
+    m.send_ensemble(&id, "build", "case-readable", &[]).unwrap();
+    let q = asked(&m, &id, Kind::End);
+    assert!(m.own(&id).join("hello.txt").exists() && !w.repo.join("hello.txt").exists(), "once git works, it has its copy");
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    // The same for a session that had a copy.
+    m.settle(&id, true).unwrap();
+    assert!(!m.own(&id).exists());
+    let good = std::fs::read(git.join("HEAD")).unwrap();
+    std::fs::write(git.join("HEAD"), "damaged\n").unwrap();
+    assert!(m.settle(&id, false).unwrap_err().contains("Couldn't make the session's own copy again"));
+    refused(&w, &m, &id, "Git says");
+    std::fs::write(git.join("HEAD"), good).unwrap();
+    m.settle(&id, false).unwrap();
+    assert!(m.own(&id).join("hello.txt").exists());
+}
+
+#[test]
+fn a_copy_that_was_cut_short_is_made_again() {
+    let w = world();
+    let git = |a: &[&str]| tools::git(&w.repo, a).unwrap();
+    let blob = git(&["rev-parse", "HEAD:README.md"]);
+    let object = w.repo.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    let id = m.new_session(&p, "which tools do you have. case-talk").unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    let good = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    refused(&w, &m, &id, "Git says");
+    assert_eq!(git(&["branch", "--list", "lala/*"]), "", "nor a branch without a copy");
+    std::fs::write(&object, good).unwrap();
+    // Lala is killed while git still writes the files.
+    let (own, at, branch) = (m.own(&id), git(&["rev-parse", "HEAD"]), format!("lala/{id}"));
+    drop(m);
+    git(&["worktree", "add", "-q", "-b", &branch, own.to_str().unwrap()]);
+    std::fs::write(own.join(tools::git(&own, &["rev-parse", "--git-path", "locked"]).unwrap()), "initializing").unwrap();
+    std::fs::remove_file(own.join("README.md")).unwrap();
+    std::fs::write(w.home.join("sessions").join(&id).join("copying"), &at).unwrap();
+    let m = w.open();
+    assert!(!own.exists(), "half a copy is no copy");
+    m.send_ensemble(&id, "build", "case-whole", &[]).unwrap();
+    let q = asked(&m, &id, Kind::End);
+    assert!(own.join("README.md").exists() && own.join("hello.txt").exists());
+    assert_eq!(m.files(&id).unwrap().changed, ["hello.txt"]);
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    // A session made from this one is whole too, or it isn't there.
+    let good = std::fs::read(&object).unwrap();
+    let count = || (std::fs::read_dir(w.home.join("sessions")).unwrap().count(), std::fs::read_dir(w.home.join("work")).unwrap().count(), git(&["branch", "--list", "lala/*"]).lines().count());
+    std::fs::remove_file(&object).unwrap();
+    let before = count();
+    assert!(m.fork(&id, None).is_err(), "it would have no files");
+    assert_eq!(count(), before);
+    std::fs::write(&object, &good).unwrap();
+    m.settle(&id, true).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    let before = count();
+    assert!(m.fork(&id, None).is_err(), "nor here, where the copy has to come back first");
+    assert_eq!(count(), before);
+    std::fs::write(&object, good).unwrap();
+    let new = m.fork(&id, None).unwrap();
+    assert!(m.own(&new).join("hello.txt").exists());
+}
+
+#[test]
+fn a_run_whose_copy_is_gone_does_not_go_on_in_the_users_folder() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "case-gone");
+    asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    let own = m.own(&id);
+    drop(m);
+    // Lala was closed in the middle of the work. Then the copy and its branch went.
+    let file = w.home.join("sessions").join(&id).join("session.json");
+    let mut s: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    s["run"]["phase"] = "work".into();
+    s["asks"] = serde_json::json!([]);
+    std::fs::write(&file, s.to_string()).unwrap();
+    tools::git(&w.repo, &["worktree", "remove", "--force", own.to_str().unwrap()]).unwrap();
+    tools::git(&w.repo, &["branch", "-D", &format!("lala/{id}")]).unwrap();
+    let m = w.open();
+    m.resume();
+    let q = asked(&m, &id, Kind::More);
+    assert!(q.why.contains("own copy of the project is gone"), "{q:?}");
+    assert_eq!(all_files(&w.repo).len(), 1, "only the README");
+}
+
+#[test]
+fn without_git_or_a_commit_a_crew_works_in_the_folder_in_any_language() {
+    let w = world();
+    let (none, empty) = (w.home.with_file_name("none"), w.home.with_file_name("empty"));
+    std::fs::create_dir(&none).unwrap();
+    std::fs::create_dir(&empty).unwrap();
+    tools::git(&empty, &["init", "-q", "-b", "main"]).unwrap();
+    for dir in [&none, &empty] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_lala")).args(["run", dir.to_str().unwrap(), "build", "case-folder"]).env("LALA_HOME", &w.home).env("LC_ALL", "C.utf8").env("LANGUAGE", "de").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let t = Instant::now();
+        while !dir.join("hello.txt").exists() {
+            assert!(t.elapsed() < Duration::from_secs(90), "nobody worked in {}", dir.display());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
 #[test]
 fn a_loop_that_never_passes_stops_and_asks() {
     let w = world();

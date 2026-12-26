@@ -40,6 +40,53 @@ pub(crate) fn branch(dir: &Path, id: &str) -> String {
     both.iter().find(|b| is.lines().any(|l| l == *b)).unwrap_or(&both[0])["refs/heads/".len()..].to_string()
 }
 
+/// The commit a copy of a project can begin at. None is one of the two cases where agents work in the folder itself: it isn't
+/// in git, or it has no commit yet. Anything else git can't answer is an error. What git says is in the user's language, so only
+/// whether it worked counts here.
+pub(crate) fn beginning(dir: &Path) -> Result<Option<String>, String> {
+    let git = |a: &[&str]| tools::git(dir, a);
+    if !dir.is_dir() {
+        return Err(format!("There is no folder at {}", files::plain(dir)));
+    }
+    if let Ok(at) = git(&["rev-parse", "--verify", "HEAD"]) {
+        return Ok(Some(at));
+    }
+    // Look for git's folder and not at the error: git says the same about none and about one it can't use. It can be a file, or
+    // belong to a bigger project around this one.
+    let gone = |p: &Path| p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let empty = |p: &Path| std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_none());
+    if gone(&dir.join(".git")) && dir.ancestors().skip(1).map(|d| d.join(".git")).all(|g| gone(&g) || empty(&g)) {
+        return Ok(None);
+    }
+    let why = match git(&["symbolic-ref", "-q", "HEAD"]) {
+        // A branch that had commits has a history. Then they are lost, and not just missing yet.
+        Ok(branch) if git(&["reflog", "exists", &branch]).is_err() => return Ok(None),
+        Ok(branch) => format!("the commits of {} are gone", branch.trim_start_matches("refs/heads/")),
+        Err(_) => git(&["log", "-1"]).err().unwrap_or_else(|| "it can't find the last commit".into()),
+    };
+    Err(format!("Git says: {}", why.trim_start_matches("fatal: ").trim_end_matches('.')))
+}
+
+/// Look after a copy that was cut short, so the next try makes a whole one. `mark` is a file that is there while a copy is
+/// being made, with the commit in it if the copy gets a new branch. Gives that commit back if the copy is whole after all: git
+/// keeps one locked until all files are in it.
+pub(crate) fn sweep(project: &Path, own: &Path, branch: &str, mark: &Path) -> Option<String> {
+    let made = std::fs::read_to_string(mark).ok()?;
+    let whole = std::fs::read_to_string(own.join(".git")).is_ok_and(|t| t.strip_prefix("gitdir: ").is_some_and(|d| !own.join(d.trim_end()).join("locked").exists()));
+    if !whole {
+        let _ = std::fs::remove_dir_all(own);
+        let _ = tools::git(project, &["worktree", "remove", "-f", "-f", &files::plain(own)]);
+        if !made.is_empty() {
+            let _ = tools::git(project, &["update-ref", "-d", &format!("refs/heads/{branch}"), &made]);
+        }
+    }
+    // While git can't read the project, the rest has to wait for the next try.
+    if whole || beginning(project).is_ok() {
+        let _ = std::fs::remove_file(mark);
+    }
+    Some(made).filter(|m| whole && !m.is_empty())
+}
+
 type Git<'a> = &'a dyn Fn(&[&str]) -> Result<String, String>;
 
 /// Git can be told not to look at a file any more, and then says nothing of a change in it. Make it look again.
@@ -107,11 +154,10 @@ impl Lala {
             return;
         }
         let own = self.own(&s.id);
-        let files = own.is_dir().then(|| snapshot(&own).ok()).flatten();
-        if let Some(f) = &files {
-            // Git throws away commits that nothing points to.
-            let _ = tools::git(&own, &["update-ref", &format!("refs/{}/{at}", branch(&own, &s.id)), f]);
-        }
+        // Git throws away commits that nothing points to.
+        let keep = |f: String| tools::git(&own, &["update-ref", &format!("refs/{}/{at}", branch(&own, &s.id)), &f]).map(|_| f);
+        // Without the files there is no point to go back to: a session from there would begin without them.
+        let Ok(files) = own.is_dir().then(|| snapshot(&own).and_then(keep)).transpose() else { return };
         let memory = pi::memories(&dir.join("agents"), "lead").last().and_then(|f| last_entry(f));
         let notes = files::notes(&dir).into_iter().filter_map(|p| {
             let b = std::fs::read(dir.join(&p)).ok()?;
@@ -137,14 +183,26 @@ impl Lala {
         if hold(&self.book).active.keys().any(|(x, _)| x == id) {
             return Err("Agents are still working on this one. Stop them first.".into());
         }
-        let (old, new) = (self.dir(id), format!("{}-{}", store::slug(&s.title, 32), &new_id()[4..]));
+        let new = format!("{}-{}", store::slug(&s.title, 32), &new_id()[4..]);
+        self.bring_back(&s)?;
+        // Half a session would pass for the old one the next time Lala opens.
+        self.forked(&s, &new, at).inspect_err(|_| {
+            self.clear(&s.project, &new);
+            let _ = std::fs::remove_dir_all(self.dir(&new));
+        })?;
+        self.changed(&new);
+        Ok(new)
+    }
+
+    fn forked(&self, s: &Session, new: &str, at: Option<usize>) -> Result<(), String> {
+        let (id, old) = (s.id.as_str(), self.dir(&s.id));
         let mark = match at {
             Some(at) => Some(store::read_lines::<Mark>(&old.join("marks.jsonl")).into_iter().find(|m| m.chat == at).ok_or("Lala didn't keep that point.")?),
             None => None,
         };
-        let dir = self.dir(&new);
+        let dir = self.dir(new);
         copy(&old, &dir).map_err(|e| format!("Couldn't copy the session: {e}"))?;
-        let mut n = Session { id: new.clone(), created: now(), updated: now(), settled: false, pinned: false, asks: vec![], pending: vec![], ..s.clone() };
+        let mut n = Session { id: new.into(), created: now(), updated: now(), settled: false, pinned: false, asks: vec![], pending: vec![], ..s.clone() };
         if let Some(m) = &mark {
             let keep = |f: &str, n: usize| -> Result<(), String> {
                 let t = std::fs::read_to_string(dir.join(f)).unwrap_or_default();
@@ -180,14 +238,13 @@ impl Lala {
         }
         let _ = std::fs::remove_file(dir.join("usage.jsonl"));
         let own = self.own(id);
-        self.bring_back(&s);
         let from = match &mark {
             Some(m) => m.files.clone(),
             None => own.is_dir().then(|| snapshot(&own)).transpose()?,
         };
         match from {
             Some(sha) => {
-                let place = self.own(&new);
+                let place = self.own(new);
                 let to = files::plain(&place);
                 tools::git(&own, &["worktree", "add", "-q", "-b", &format!("lala/{new}"), &to, &format!("{sha}^")])?;
                 tools::git(&place, &["read-tree", "-u", "--reset", &sha])?;
@@ -203,11 +260,10 @@ impl Lala {
         }
         store::write_json(&dir.join("session.json"), &n)?;
         for m in store::read_lines::<Message>(&dir.join("chat.jsonl")) {
-            store::add_text(&hold(&self.db), &new, &m.text);
+            store::add_text(&hold(&self.db), new, &m.text);
         }
-        hold(&self.book).sessions.insert(new.clone(), n);
-        self.changed(&new);
-        Ok(new)
+        hold(&self.book).sessions.insert(new.into(), n);
+        Ok(())
     }
 
     /// Whether the session's copy is on a commit the user has accepted, or on the one it began with. If Lala can't tell, it isn't.
@@ -231,11 +287,45 @@ impl Lala {
     pub fn only_here(&self, id: &str) -> Result<(usize, usize), String> {
         let s = self.session(id)?;
         let p = self.project(&s.project)?;
-        let (own, branch) = (self.own(id), branch(Path::new(&p.path), id));
+        let dir = Path::new(&p.path);
+        let (own, branch) = (self.own(id), branch(dir, id));
+        let mut from = vec![];
+        if tools::git(dir, &["rev-parse", "--verify", &format!("refs/heads/{branch}")]).is_ok() {
+            from.push(branch.clone());
+        }
         // The copy can stand on a commit that no branch has.
-        let head = if own.is_dir() { tools::git(&own, &["rev-parse", "HEAD"])? } else { branch.clone() };
-        let commits = tools::git(Path::new(&p.path), &["rev-list", "--count", &branch, &head, "--not", &format!("--exclude={branch}"), "--branches", "--remotes"]).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+        if own.is_dir() {
+            from.push(tools::git(&own, &["rev-parse", "HEAD"])?);
+        }
+        let mut commits = 0;
+        if from.is_empty() {
+            // No branch is only an answer if git can read the project.
+            beginning(dir)?;
+        } else {
+            let (hide, mut args) = (format!("--exclude={branch}"), vec!["rev-list", "--count"]);
+            args.extend(from.iter().map(String::as_str));
+            args.extend(["--not", &hide, "--branches", "--remotes"]);
+            commits = tools::git(dir, &args)?.parse().map_err(|_| "Git gave no number.")?;
+        }
         Ok((commits, if own.is_dir() { unsaved(&own)? } else { 0 }))
+    }
+
+    /// Take away a session's copy, its branch and its bookmarks.
+    fn clear(&self, project: &str, id: &str) {
+        let own = self.own(id);
+        let _ = std::fs::remove_dir_all(&own);
+        let Ok(p) = self.project(project) else { return };
+        let p = Path::new(&p.path);
+        if !p.is_dir() {
+            return;
+        }
+        let _ = tools::git(p, &["worktree", "remove", "-f", "-f", &files::plain(&own)]);
+        for name in ["lala", "mazu"] {
+            let _ = tools::git(p, &["branch", "-D", &format!("{name}/{id}")]);
+            for r in tools::git(p, &["for-each-ref", "--format=%(refname)", &format!("refs/{name}/{id}/")]).unwrap_or_default().lines() {
+                let _ = tools::git(p, &["update-ref", "-d", r]);
+            }
+        }
     }
 
     /// Delete a session for good: its chat, its notes, its own copy of the project and its branch. The user's own
@@ -255,22 +345,13 @@ impl Lala {
         }
         self.term_close(id);
         if let Ok(p) = self.project(&s.project) {
-            let p = Path::new(&p.path);
-            let own = self.own(id);
+            let (p, own) = (Path::new(&p.path), self.own(id));
             // The folder may have been moved or deleted since. Then there is nothing of git's left to tidy.
-            if p.is_dir() {
-                if own.is_dir() {
-                    tools::git(p, &["worktree", "remove", "--force", &files::plain(&own)]).map_err(|e| format!("Couldn't remove its copy of the project, so nothing was deleted: {e}"))?;
-                }
-                for name in ["lala", "mazu"] {
-                    let _ = tools::git(p, &["branch", "-D", &format!("{name}/{id}")]);
-                    for r in tools::git(p, &["for-each-ref", "--format=%(refname)", &format!("refs/{name}/{id}/")]).unwrap_or_default().lines() {
-                        let _ = tools::git(p, &["update-ref", "-d", r]);
-                    }
-                }
+            if p.is_dir() && own.is_dir() {
+                tools::git(p, &["worktree", "remove", "--force", &files::plain(&own)]).map_err(|e| format!("Couldn't remove its copy of the project, so nothing was deleted: {e}"))?;
             }
         }
-        let _ = std::fs::remove_dir_all(self.own(id));
+        self.clear(&s.project, id);
         let mut b = hold(&self.book);
         // A message may have woken it in the meantime.
         if b.active.keys().any(|(x, _)| x == id) {
