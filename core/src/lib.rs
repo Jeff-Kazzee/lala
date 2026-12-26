@@ -107,6 +107,12 @@ pub struct ProjectView {
     pub git: bool,
     /// It is in git, but has no commit yet.
     pub unborn: bool,
+
+    /// Why git could not be read, when the repository is not simply empty.
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+
+    pub git_error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -596,8 +602,22 @@ impl Lala {
         let projects = projects.into_iter().map(|project| {
             let (dir, mut born) = (Path::new(&project.path), hold(&self.born));
             let there = dir.join(".git").exists();
-            let git = there && (born.contains(&project.path) || tools::git(dir, &["rev-parse", "--verify", "HEAD"]).is_ok() && born.insert(project.path.clone()));
-            ProjectView { git, unborn: there && !git, project }
+            let (git, git_error) = if !there || born.contains(&project.path) {
+            (there, None)
+        } else {
+            match tools::git(dir, &["rev-parse", "--verify", "HEAD"]) {
+                Ok(_) => {
+                    born.insert(project.path.clone());
+                    (true, None)
+                }
+                Err(e) if e.contains("unknown revision") || e.contains("ambiguous argument") || e.contains("Needed a single revision") => (false, None),
+                Err(e) => (false, Some(e)),
+            }
+        };
+        ProjectView {
+            git,
+            unborn: there && !git && git_error.is_none(),
+            git_error, project }
         }).collect();
         View { settings: self.settings(), projects, sessions, agents }
     }
