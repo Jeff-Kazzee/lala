@@ -2013,6 +2013,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "webkit2gtk",
 ]
 
 [[package]]

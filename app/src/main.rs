@@ -364,6 +364,43 @@ fn usable() {
     }
 }
 
+/// WebKit draws the page in a process of its own. When that one ends, the window keeps its last picture and nothing in it
+/// works any more. So the page is loaded again. The core and the agents never stopped.
+#[cfg(target_os = "linux")]
+fn come_back(app: &AppHandle) -> tauri::Result<()> {
+    use std::time::{Duration, Instant};
+    use tauri_plugin_dialog::MessageDialogButtons;
+    use webkit2gtk::WebViewExt;
+    let app = app.clone();
+    let load = |app: &AppHandle| {
+        if let (Some(w), Ok(url)) = (app.get_webview_window("main"), "tauri://localhost/#back".parse()) {
+            let _ = w.navigate(url);
+        }
+    };
+    let ends = std::cell::Cell::new(Vec::new());
+    app.get_webview_window("main").ok_or(tauri::Error::WindowNotFound)?.with_webview(move |w| {
+        w.inner().connect_web_process_terminated(move |_, _| {
+            // A sign-in in Setup may be waiting for an answer that only the lost page could give.
+            if let Ok(m) = &app.state::<Core>().0 {
+                m.desk_stop();
+            }
+            let mut lately: Vec<Instant> = ends.take();
+            lately.retain(|t| t.elapsed() < Duration::from_secs(120));
+            lately.push(Instant::now());
+            if lately.len() < 4 {
+                ends.set(lately);
+                return load(&app);
+            }
+            let again = app.clone();
+            app.dialog()
+                .message("It stopped four times in two minutes. Your work is kept, and agents keep working. If trying again doesn't help, close Lala and open it again.")
+                .title("Lala's window keeps stopping")
+                .buttons(MessageDialogButtons::OkCustom("Try again".into()))
+                .show(move |_| load(&again));
+        });
+    })
+}
+
 fn main() {
     // Links and file dialogs start programs by this process's own PATH.
     // SAFETY: nothing else runs yet that could read it at the same time.
@@ -386,6 +423,8 @@ fn main() {
             term_view, term_write, term_size, term_close, open_link, usable
         ])
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            come_back(app.handle())?;
             if let Ok(m) = &app.state::<Core>().0 {
                 let h = app.handle().clone();
                 m.listen(move |e: Event| {

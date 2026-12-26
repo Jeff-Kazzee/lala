@@ -517,7 +517,12 @@ export async function pick(id) {
   else body();
 }
 
+/// What the page needs to go on if it has to load again. WebKit keeps it in memory until Lala closes.
+function keepPlace() {
+  try { sessionStorage.setItem("place", JSON.stringify({ cur, project, draft: { ...draft, [cur ?? ""]: box.value } })); } catch { /* too long to keep */ }
+}
 const size = () => {
+  keepPlace();
   if (CSS.supports("field-sizing", "content")) return;
   box.style.height = "auto";
   box.style.height = box.scrollHeight + "px";
@@ -753,7 +758,10 @@ $("#why").innerHTML = heart;
 $(".wm").insertAdjacentHTML("beforeend", written);
 $("#water").innerHTML = her(0, ...lead) + '<path id="ribbon"/>';
 light(look());
-if (wanted()) wed();
+// The page's process ended and Lala loaded the page again: go on from where it was.
+const back = location.hash === "#back" ? JSON.parse(sessionStorage.getItem("place")) ?? {} : null;
+if (back) history.replaceState(null, "", "/");
+else if (wanted()) wed();
 document.body.classList.remove("wait");
 addEventListener("resize", label);
 addEventListener("panes", label);
@@ -776,7 +784,13 @@ try {
   V = await invoke("view"); // anything that happened before we were listening
   missing = await invoke("ready");
   sky();
-  await pick(V.sessions.find((s) => s.state === "needs")?.id ?? V.sessions.find((s) => !s.settled)?.id ?? null);
+  if (back) {
+    Object.assign(draft, back.draft);
+    project = back.project ?? null;
+    box.value = draft[""] ?? "";
+    toast("The window stopped, so Lala loaded it again. Agents kept working.");
+  }
+  await pick(back && (back.cur === null || session(back.cur)) ? back.cur : V.sessions.find((s) => s.state === "needs")?.id ?? V.sessions.find((s) => !s.settled)?.id ?? null);
   if (window.timing) requestAnimationFrame(() => requestAnimationFrame(() => invoke("usable"))); // dev/measure.mjs
   setInterval(left, 60_000);
   addEventListener("focus", refresh); // a first commit made elsewhere changes where agents work

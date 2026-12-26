@@ -1,7 +1,7 @@
 // Opens the real window on a virtual screen and uses it like a person would. Real Pi, pretend model, pretend GitHub.
 // dev/test-window runs this. Pictures land in .cache/shots.
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -645,9 +645,97 @@ assert.deepEqual(await js("return wrong"), []);
 await wd("DELETE", `/session/${id}`);
 done("no errors, nothing blocked");
 
-// ---- a Pi that is there and doesn't work, on a computer where it never did. bin/pi is broken in the way the file says.
+// ---- the page's own process ends, and the window comes back by itself. That is where the driver gives up, so from there on this
+// uses the mouse and looks at the screen: the same picture is the same session, question, words and light.
 driver.kill();
 await new Promise((r) => driver.once("exit", r));
+mkdirSync(at("back")); json("back/settings.json", { pi_dir: at("pi") });
+json("back/projects.json", [{ id: "clock", name: "Tide Clock", path: at("repo") }]);
+const third = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...process.env, LALA_HOME: at("back"), XDG_DATA_HOME: at("back-data") } });
+/// A process this driver started, never anyone else's. /proc/1/stat is "1 (name) state parent ...".
+const started = (name) => {
+  const all = readdirSync("/proc").filter(Number).flatMap((n) => { try { const [, name, state, up] = readFileSync(`/proc/${n}/stat`, "utf8").match(/\((.*)\) (\S) (\d+)/s); return state === "Z" ? [] : [{ n: +n, name, up: +up }]; } catch { return []; } });
+  const below = (n) => all.filter((p) => p.up === n).flatMap((p) => [p, ...below(p.n)]);
+  return below(third.pid).find((p) => p.name.startsWith(name))?.n;
+};
+const close = () => { const n = started("lala-app"); if (n) process.kill(n); third.kill(); };
+process.on("exit", close);
+const tool = (name, ...l) => execFileSync(name, l.map(String), { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+const look = (name) => tool("import", "-window", "root", `${shots}/${name}.png`);
+const wait = async (what, f) => {
+  for (const t = Date.now(); Date.now() - t < 60000; await sleep(100)) { const v = await f(); if (v) return v; }
+  look("failed");
+  throw new Error(`Waited too long for ${what}. See .cache/shots/failed.png.`);
+};
+const spot = (css) => js("const r = document.querySelector(arguments[0]).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round)", css);
+const hit = ([a, b, w, h]) => tool("xdotool", "mousemove", Math.round(a + w / 2), Math.round(b + h / 2), "click", 1);
+/// Does this place look as it did? A few dots may differ: letters are not drawn alike every time.
+const same = (name, [a, b, w, h]) => {
+  look("18-now");
+  const cut = ["-crop", `${w}x${h}+${a}+${b}`, "+repage"];
+  return tool("convert", `${shots}/${name}.png`, ...cut, "(", `${shots}/18-now.png`, ...cut, ")", "-metric", "AE", "-fuzz", "8%", "-compare", "-format", "%[distortion]", "info:") < 60;
+};
+/// The driver's own picture, once the screen shows the same. Without a graphics card the screen can be seconds behind the page.
+const caughtUp = async (name, place) => { await shot(name); await wait("the screen to show " + name, () => same(name, place)); };
+const silk = () => { const [r, g] = tool("convert", `${shots}/18-now.png`, "-format", "%[fx:p{20,450}.r] %[fx:p{20,450}.g]", "info:").split(" "); return r > 0.4 && g < 0.3; };
+const endPage = async () => { const n = await wait("a page", () => started("WebKitWebProc")); process.kill(n, "SIGKILL"); await wait("the page to end", () => started("WebKitWebProc") !== n); };
+const stopped = () => { try { return tool("xdotool", "search", "--name", "^Lala's window keeps stopping$"); } catch { return ""; } };
+const saved = () => git("log", "--all", "--format=%s").includes("Ring the bell");
+
+await open();
+await until("the opening", "return !!document.querySelector('#wedding canvas')");
+await key("x");
+await gone("#wedding");
+for (const words of ["Ring the bell. case-bell", "Paint the door. case-door"]) {
+  await click(".left .foot .link");
+  await clear();
+  await type("#m", words + "\uE007");
+  await has("#title", words.slice(0, 13));
+  await has(".ask h3", "Accept what Build did?");
+}
+await press("#inbox .row", "Ring the bell"); // a new start would open the other one
+await has("#title", "Ring the bell");
+await has(".doc h1", "Build, round 1");
+await click("#mode");
+await type("#m", "Not sent yet");
+const [all, [a, b, , h], terminal, accept] = [await spot(".panes"), await spot("#title"), await spot("#r-term"), await spot(".ask .go")];
+hit(terminal);
+await until("a prompt", "return document.querySelector('#term-screen').textContent.trim().length > 0");
+await type("#term-keys", "echo tide $((40+2))\uE007");
+await has("#term-screen div", "tide 42");
+const shell = await spot("#term");
+await caughtUp("18-terminal", shell);
+await click("#r-files");
+await has(".doc h1", "Build, round 1");
+await js("document.activeElement.blur()");
+tool("xdotool", "mousemove", 700, 60);
+await caughtUp("18-before", all);
+assert.ok(!saved());
+await endPage();
+await wait("the window to load again", () => !same("18-before", all)); // until then it shows its last picture
+look("18-right-after");
+let opened = false;
+await wait("the window to come back as it was", () => { const ok = same("18-before", all); opened ||= silk(); return ok; });
+assert.ok(!opened, "the opening doesn't play again");
+look("18-back");
+hit(terminal);
+await wait("the same shell, with what it said", () => same("18-terminal", shell));
+hit(accept);
+await wait("the work to be saved", saved);
+await sleep(1500);
+look("18-accepted");
+for (let n = 2; n <= 4; n++) { assert.equal(stopped(), "", `it still comes back after ${n - 1}`); await endPage(); await sleep(500); }
+await wait("Lala to say that it stops trying", stopped);
+await sleep(2000);
+assert.equal(started("WebKitWebProc"), undefined, "nothing is loaded until the person says so");
+look("18-stopped");
+tool("xdotool", "key", "Return");
+await wait("the window after Try again", () => same("18-before", [a, b, 150, h]));
+close();
+await new Promise((r) => third.once("exit", r));
+done("when the page's process ends, the window comes back with the session, its question, the words not sent and the terminal, and after four times it asks first");
+
+// ---- a Pi that is there and doesn't work, on a computer where it never did. bin/pi is broken in the way the file says.
 const pi = (how) => writeFileSync(at("how"), how);
 sh("pi", `case $(cat ${at("how")}) in
   node) exec /usr/bin/env no-node ;;
