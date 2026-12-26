@@ -120,6 +120,10 @@ pub struct Run {
     pub findings: String,
     /// The turn in this phase was cut short, so carry on instead of starting it over.
     pub resume: bool,
+    /// The session's own copy held nothing the user hadn't accepted when it started, and nothing git ignored then would be
+    /// saved now. Without this, saving always takes a yes.
+    #[serde(default)]
+    pub clean: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -134,6 +138,10 @@ pub struct Session {
     pub run: Option<Run>,
     /// The commit the session's own branch started from.
     pub base: Option<String>,
+    /// The commit the session's own copy was on after the last yes to it: the user accepted or saved the work or brought it in,
+    /// or an ensemble that doesn't have to ask finished. None is the base.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agreed: Option<String>,
     /// Messages the lead has not dealt with yet.
     pub pending: Vec<Said>,
     #[serde(default, flatten)]
@@ -218,6 +226,8 @@ pub struct Mark {
     /// A commit that holds the session's files as they were.
     pub files: Option<String>,
     pub run: Option<Run>,
+    #[serde(default)]
+    pub agreed: Option<String>,
     /// The notes as they were: each path, and the name its text is kept under in `kept`.
     #[serde(default)]
     pub notes: Option<Vec<(String, String)>>,

@@ -40,15 +40,55 @@ pub(crate) fn branch(dir: &Path, id: &str) -> String {
     both.iter().find(|b| is.lines().any(|l| l == *b)).unwrap_or(&both[0])["refs/heads/".len()..].to_string()
 }
 
-/// Save everything in a working copy as a commit that no branch points to, without touching the copy or its index.
-fn snapshot(dir: &Path) -> Result<String, String> {
-    let index = tools::git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "lala-index"])?;
-    let real = tools::git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+type Git<'a> = &'a dyn Fn(&[&str]) -> Result<String, String>;
+
+/// Git can be told not to look at a file any more, and then says nothing of a change in it. Make it look again.
+/// One that isn't on disk was left out on purpose.
+pub(crate) fn unhide(dir: &Path, git: Git) -> Result<(), String> {
+    let all = git(&["ls-files", "-v", "-z"])?;
+    for (tags, flag) in [("Ss", "--no-skip-worktree"), ("hs", "--no-assume-unchanged")] {
+        let odd: Vec<&str> = all.split('\0').filter(|l| l.starts_with(|c| tags.contains(c))).filter_map(|l| l.get(2..)).filter(|p| dir.join(p).symlink_metadata().is_ok()).collect();
+        for some in odd.chunks(200) {
+            git(&[&["update-index", flag, "--"], some].concat())?;
+        }
+    }
+    Ok(())
+}
+
+/// Look at a working copy with an index that hides nothing, without touching the copy or its own index.
+pub(crate) fn look<T>(dir: &Path, f: impl FnOnce(Git) -> Result<T, String>) -> Result<T, String> {
+    let at = |name: &str| tools::git(dir, &["rev-parse", "--path-format=absolute", "--git-path", name]);
+    let (index, real) = (at(&format!("lala-index-{}", new_id()))?, at("index")?);
     let _ = std::fs::copy(real, &index);
-    let git = |args: &[&str]| tools::output_with("git", args, Some(dir), 120, &[("GIT_INDEX_FILE", &index)]).map(|s| s.trim().to_string());
-    let done = git(&["add", "-A"]).and_then(|_| git(&["write-tree"])).and_then(|tree| git(&["-c", "user.name=Lala", "-c", "user.email=lala@localhost", "commit-tree", &tree, "-p", "HEAD", "-m", "Lala's copy of the files"]));
+    let git = |args: &[&str]| tools::git_with(dir, args, &[("GIT_INDEX_FILE", &index)]);
+    let done = unhide(dir, &git).and_then(|()| f(&git));
     let _ = std::fs::remove_file(&index);
     done
+}
+
+/// Save everything in a working copy as a commit that no branch points to.
+fn snapshot(dir: &Path) -> Result<String, String> {
+    look(dir, |git| {
+        git(&["add", "-A"])?;
+        let tree = git(&["write-tree"])?;
+        git(&["-c", "user.name=Lala", "-c", "user.email=lala@localhost", "commit-tree", &tree, "-p", "HEAD", "-m", "Lala's copy of the files"])
+    })
+}
+
+/// How many files in a copy a commit would take in.
+pub(crate) fn loose(dir: &Path) -> Result<usize, String> {
+    look(dir, |git| Ok(git(&["status", "--porcelain", "--ignore-submodules=none"])?.lines().count()))
+}
+
+/// How many files would go with a copy: the same, and each file git ignores, such as an .env. A folder it ignores as a
+/// whole, such as node_modules, can be made again.
+fn unsaved(dir: &Path) -> Result<usize, String> {
+    Ok(loose(dir)? + crate::ignored(dir)?.split('\0').filter(|p| !p.is_empty() && !p.ends_with('/')).count())
+}
+
+/// How many commits a copy stands on that its session's own branch doesn't have.
+fn astray(dir: &Path, id: &str) -> Result<usize, String> {
+    tools::git(dir, &["rev-list", "--count", "HEAD", "--not", &format!("refs/heads/{}", branch(dir, id))])?.parse().map_err(|_| "Git gave no number.".into())
 }
 
 fn last_entry(file: &Path) -> Option<String> {
@@ -82,7 +122,7 @@ impl Lala {
             }
             Some((p, name))
         }).collect();
-        let _ = store::append(&dir.join("marks.jsonl"), &Mark { chat: at, memory, files, run: s.run.clone(), notes: Some(notes) });
+        let _ = store::append(&dir.join("marks.jsonl"), &Mark { chat: at, memory, files, run: s.run.clone(), agreed: s.agreed.clone(), notes: Some(notes) });
     }
 
     /// Which chat messages the user can go back to.
@@ -132,7 +172,7 @@ impl Lala {
                     std::fs::create_dir_all(to.parent().unwrap_or(&dir)).and_then(|()| std::fs::copy(dir.join("kept").join(name), to)).map_err(|e| format!("Couldn't bring back {p}: {e}"))?;
                 }
             }
-            n.run = m.run.clone();
+            (n.run, n.agreed) = (m.run.clone(), m.agreed.clone());
         }
         // An unfinished run belongs to the old session. Its work comes along, its question doesn't.
         if let Some(r) = n.run.as_mut().filter(|r| r.phase != Phase::Done) {
@@ -170,14 +210,32 @@ impl Lala {
         Ok(new)
     }
 
+    /// Whether the session's copy is on a commit the user has accepted, or on the one it began with. If Lala can't tell, it isn't.
+    pub(crate) fn accepted(&self, s: &Session) -> bool {
+        tools::git(&self.own(&s.id), &["rev-parse", "HEAD"]).is_ok_and(|h| [&s.agreed, &s.base].into_iter().flatten().any(|a| *a == h))
+    }
+
+    /// Everything the session's copy stands on now has a yes.
+    pub(crate) fn agree(&self, id: &str) -> Result<(), String> {
+        let head = tools::git(&self.own(id), &["rev-parse", "HEAD"])?;
+        self.edit(id, |s| s.agreed = Some(head))
+    }
+
+    /// Whether a copy can go without taking anything along. If git can't tell, it can't.
+    pub(crate) fn spare(&self, id: &str) -> bool {
+        let own = self.own(id);
+        unsaved(&own) == Ok(0) && astray(&own, id) == Ok(0)
+    }
+
     /// Work that exists only in this session and would go with it: commits no other branch has, and files nobody committed.
     pub fn only_here(&self, id: &str) -> Result<(usize, usize), String> {
         let s = self.session(id)?;
         let p = self.project(&s.project)?;
         let (own, branch) = (self.own(id), branch(Path::new(&p.path), id));
-        let commits = tools::git(Path::new(&p.path), &["rev-list", "--count", &branch, "--not", &format!("--exclude={branch}"), "--branches", "--remotes"]).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
-        let loose = if own.is_dir() { tools::git(&own, &["status", "--porcelain"]).map_or(0, |t| t.lines().count()) } else { 0 };
-        Ok((commits, loose))
+        // The copy can stand on a commit that no branch has.
+        let head = if own.is_dir() { tools::git(&own, &["rev-parse", "HEAD"])? } else { branch.clone() };
+        let commits = tools::git(Path::new(&p.path), &["rev-list", "--count", &branch, &head, "--not", &format!("--exclude={branch}"), "--branches", "--remotes"]).ok().and_then(|n| n.parse().ok()).unwrap_or(0);
+        Ok((commits, if own.is_dir() { unsaved(&own)? } else { 0 }))
     }
 
     /// Delete a session for good: its chat, its notes, its own copy of the project and its branch. The user's own
@@ -324,7 +382,7 @@ impl Lala {
         let project = self.project(&s.project)?;
         let now = snapshot(&own)?;
         let git = |a: &[&str]| tools::git(&own, a);
-        let files = git(&["diff", "--numstat", "--no-renames", "-z", base, &now])?.split('\0').filter_map(|l| {
+        let files = git(&["diff", "--numstat", "--no-renames", "--ignore-submodules=none", "-z", base, &now])?.split('\0').filter_map(|l| {
             let mut p = l.split('\t');
             Some(Change { added: p.next()?.parse().unwrap_or(0), removed: p.next()?.parse().unwrap_or(0), path: p.next()?.to_string() })
         }).collect();
@@ -333,10 +391,10 @@ impl Lala {
         Ok(Some(Changes {
             files,
             ahead: git(&["rev-list", "--count", &format!("{into}..HEAD")]).ok().and_then(|n| n.parse().ok()).unwrap_or(0),
-            loose: git(&["status", "--porcelain"])?.lines().count(),
+            loose: loose(&own)?,
             remote: git(&["remote", "get-url", "origin"]).is_ok(),
             pushed: git(&["rev-parse", &format!("refs/remotes/origin/{branch}")]).is_ok_and(|r| git(&["rev-parse", "HEAD"]).is_ok_and(|h| h == r)),
-            diff: git(&["diff", "--no-renames", base, &now])?,
+            diff: git(&["diff", "--no-renames", "--ignore-submodules=none", base, &now])?,
             branch, into,
         }))
     }
@@ -354,11 +412,13 @@ impl Lala {
         let own = self.still(id)?;
         let s = self.session(id)?;
         let words = if words.trim().is_empty() { s.title.as_str() } else { words.trim() };
+        unhide(&own, &|a| tools::git(&own, a))?;
         tools::git(&own, &["add", "-A"])?;
         let named = tools::git(&own, &["config", "user.email"]).is_ok();
         let mut args = if named { vec![] } else { vec!["-c", "user.name=Lala", "-c", "user.email=lala@localhost"] };
         args.extend(["commit", "-q", "-m", words]);
         tools::git(&own, &args)?;
+        self.agree(id)?;
         self.write_chat(id, "note", &format!("You saved the changes as a commit: {words}"));
         Ok(())
     }
@@ -389,7 +449,7 @@ impl Lala {
 
     pub fn push(&self, id: &str) -> Result<(), String> {
         let own = self.still(id)?;
-        let branch = branch(&own, id);
+        let branch = whole(&own, id)?;
         tools::git(&own, &["push", "-u", "origin", &branch])?;
         self.write_chat(id, "note", &format!("You pushed the branch {branch}."));
         Ok(())
@@ -412,9 +472,10 @@ impl Lala {
         let s = self.session(id)?;
         let p = self.project(&s.project)?;
         let dir = Path::new(&p.path);
-        if !tools::git(&own, &["status", "--porcelain"])?.is_empty() {
+        if loose(&own)? > 0 {
             return Err("Commit the changes first.".into());
         }
+        let branch = whole(&own, id)?;
         if !tools::git(dir, &["status", "--porcelain", "-uno"])?.is_empty() {
             return Err("Your own folder has changes that aren't committed. Commit or put them away first.".into());
         }
@@ -422,10 +483,25 @@ impl Lala {
         if into.is_empty() {
             return Err("Your own folder isn't on a branch.".into());
         }
-        if let Err(e) = tools::git(dir, &["merge", "--no-edit", &branch(dir, id)]) {
+        // Git writes over a file it ignores without a word, and that one is in no commit. It can also lie where the work has a
+        // folder. A link counts as a file.
+        let new = tools::git(dir, &["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", &format!("HEAD...{branch}")])?;
+        let all = tools::git(dir, &["ls-tree", "-r", "-t", "--name-only", "--full-tree", "-z", "HEAD"])?;
+        let known: std::collections::HashSet<&str> = all.split('\0').collect();
+        for f in new.split('\0').filter(|f| !f.is_empty()) {
+            let parents = f.match_indices('/').map(|(i, _)| &f[..i]).filter(|p| dir.join(p).symlink_metadata().is_ok_and(|m| !m.is_dir()));
+            let same = Some(f).filter(|f| dir.join(f).symlink_metadata().is_ok());
+            // A folder there goes with all that is in it.
+            let inside = if dir.join(f).is_dir() { tools::git(dir, &["--literal-pathspecs", "ls-files", "--others", "-z", "--", f])? } else { String::new() };
+            if let Some(f) = parents.chain(same).find(|p| !known.contains(p)).or(inside.split('\0').find(|p| !p.is_empty())) {
+                return Err(format!("Your own folder has a file {f} that is in no commit, and this work brings one too. Move or rename yours first, so it isn't lost."));
+            }
+        }
+        if let Err(e) = tools::git(dir, &["merge", "--no-edit", &branch]) {
             let _ = tools::git(dir, &["merge", "--abort"]);
             return Err(format!("The two don't fit together, so nothing was changed. Ask Lala to bring {into} into this session first. Git said: {e}"));
         }
+        self.agree(id)?;
         self.write_chat(id, "note", &format!("You brought this work into {into} in {}.", p.path));
         Ok(())
     }
@@ -436,7 +512,7 @@ impl Lala {
         let mut v: Vec<Value> = std::fs::read_dir(self.home.join("work")).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| {
             let id = e.file_name().to_string_lossy().into_owned();
             let s = b.get(&id);
-            json!({"id": id, "title": s.map(|s| s.title.clone()), "settled": s.is_none_or(|s| s.settled), "loose": tools::git(&e.path(), &["status", "--porcelain"]).map_or(0, |t| t.lines().count())})
+            json!({"id": id, "title": s.map(|s| s.title.clone()), "settled": s.is_none_or(|s| s.settled), "loose": unsaved(&e.path()).unwrap_or(0), "astray": astray(&e.path(), &id).unwrap_or(0)})
         }).collect();
         v.sort_by_key(|x| x["id"].as_str().map(String::from));
         v
@@ -475,6 +551,15 @@ impl Lala {
     pub(crate) fn remember(&self, fact: &str) -> Result<(), String> {
         store::write(&self.home.join("memory.md"), format!("{}\n- {fact}\n", self.memory().trim_end()).trim_start())
     }
+}
+
+/// The session's branch, if it has everything its copy stands on. Sharing it would leave the rest behind without a word.
+fn whole(own: &Path, id: &str) -> Result<String, String> {
+    let branch = branch(own, id);
+    if astray(own, id)? > 0 {
+        return Err(format!("This session's copy has commits that are not on its branch {branch}, so they would stay behind. Ask Lala to put them on that branch first."));
+    }
+    Ok(branch)
 }
 
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {

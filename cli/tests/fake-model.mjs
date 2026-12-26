@@ -43,6 +43,10 @@ const plan = (m, tools, ask) => {
     if (all.includes("push")) steps.push(["bash", { command: "git push origin HEAD" }]);
     if (all.includes("slow") && !(seen[key + "slow"] ??= 0)) steps.push(["bash", { command: "sleep 47" }]);
     if (all.includes("draft")) for (const f of ["post.md", "round-1.md"]) steps.push(["write", { path: text(m[0]).match(/notes are in (.*?)\. A draft/)[1] + "/evidence/" + f, content: "Once upon a time\n" }]);
+    if (all.includes("unignore")) steps.push(["write", { path: ".gitignore", content: "" }], ["bash", { command: "git add -A" }]);
+    // A commit of its own, by hand or by a script.
+    if (all.includes("commits")) steps.push(["bash", { command: "git add -A && git commit -q -m agent" }]);
+    if (all.includes("scripted")) steps.push(["write", { path: "save.mjs", content: 'import { execSync } from "node:child_process";\nexecSync("git add -A"); execSync("git commit -q -m script");\n' }], ["bash", { command: "node save.mjs" }]);
     if (all.includes("wander")) steps.push(["write", { path: "../../../wandered.txt", content: "x" }]);
     if (steps[step]?.[1]?.command?.startsWith("sleep")) seen[key + "slow"]++;
     return steps[step] ?? ["hand_over", { summary: "Wrote hello.txt.", ...(all.includes("report") ? { report: "# Report" } : {}) }];

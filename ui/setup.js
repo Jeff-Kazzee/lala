@@ -154,7 +154,7 @@ const draws = {
   archive: () => {
     const l = V.sessions.filter((s) => s.settled), left = own?.copies.filter((c) => c.settled && c.title) ?? [];
     return head("Archive", "Sessions you settled. Writing in one brings it back.") +
-      (left.length ? `<h2>Still taking up space</h2>${left.map((c) => item(c.title, `Its copy of the project has ${c.loose} ${c.loose === 1 ? "file" : "files"} nobody committed.`, btn("Remove the copy", `data-do="copy-off" data-id="${E(c.id)}"`, true))).join("")}<h2>All</h2>` : "") +
+      (left.length ? `<h2>Still taking up space</h2>${left.map((c) => item(c.title, `Its copy of the project has ${[c.loose || !c.astray ? `${c.loose} ${c.loose === 1 ? "file" : "files"} nobody committed` : "", c.astray ? `${c.astray} ${c.astray === 1 ? "commit" : "commits"} the session's branch doesn't have` : ""].filter(Boolean).join(" and ")}.`, btn("Remove the copy", `data-do="copy-off" data-id="${E(c.id)}"`, true))).join("")}<h2>All</h2>` : "") +
       (l.map((s) => item(s.title, E(`${inProject(s.project)?.name ?? ""}, ${ago(s.updated)}${ago(s.updated) === "now" ? "" : " ago"}`), btn("Open", `data-s="${E(s.id)}"`) + btn("Delete", `data-do="s-delete" data-id="${E(s.id)}"`, true))).join("") || none("Nothing settled yet."));
   },
   look: () => {
@@ -340,7 +340,7 @@ const does = {
   "p-rename": async (d) => { await act.renameProject(d.id); draw(); },
   "p-delete": async (d) => { if (await act.deleteProject(d.id)) { if (where === d.id) where = ""; draw(); } },
   "s-delete": async (d) => { if (await act.remove(d.id)) refreshOwn(); },
-  "copy-off": async (d) => { if (await ask({ title: "Remove this copy?", text: "The files nobody committed are gone for good. Commits stay on the session's branch.", yes: "Remove", bad: true })) { await did("drop_copy", { id: d.id }); refreshOwn(); } },
+  "copy-off": async (d) => { if (await ask({ title: "Remove this copy?", text: "The files nobody committed are gone for good. Commits on the session's branch stay.", yes: "Remove", bad: true })) { await did("drop_copy", { id: d.id }); refreshOwn(); } },
   light: (_, el) => light(el.value),
   wed: () => wed(), // asked for, so it plays even when the computer wants less motion
   wedding: (_, el) => (el.checked ? localStorage.removeItem("wedding") : localStorage.setItem("wedding", "off")),

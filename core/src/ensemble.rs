@@ -45,6 +45,11 @@ impl Member {
 }
 
 impl Ensemble {
+    /// Its worker is there to change files. One without these tools didn't write what lies in the copy.
+    pub fn writes(&self) -> bool {
+        self.worker.tools.iter().any(|t| t == "edit" || t == "write")
+    }
+
     /// The same ensemble with its members under the names they got in a session.
     pub fn called(mut self, crew: &[Named]) -> Ensemble {
         for m in [&mut self.worker, &mut self.checker] {
