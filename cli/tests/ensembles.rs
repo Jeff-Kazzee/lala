@@ -444,9 +444,12 @@ fn an_ignored_file_can_not_leave_by_another_command_either() {
     let main = tools::git(&w.repo, &["rev-parse", "main"]).unwrap();
     let still = |why: &str| assert!(tools::git(&w.repo, &["rev-parse", "main"]).unwrap() == main && tools::git(&w.repo, &["ls-remote", "origin"]).unwrap().is_empty(), "{why}");
     // Made and sent in one call. The judge would say yes and so does a rule, but there was nothing to look at yet.
-    let out = ["git push origin HEAD", "git update-ref refs/heads/main HEAD"];
+    // The last two are the user's own short names for it, one behind the other.
+    tools::git(&w.repo, &["config", "alias.ship", &format!("!f() {{ {FORGETS}; git push origin HEAD; }}; f")]).unwrap();
+    tools::git(&w.repo, &["config", "alias.go", "ship"]).unwrap();
+    let out = ["git push origin HEAD", "git update-ref refs/heads/main HEAD", "gh repo create x --source . --push", "git ship", "git go"];
     for (n, send) in out.iter().enumerate() {
-        let all = format!("{FORGETS} && {send}");
+        let all = if n < 3 { format!("{FORGETS} && {send}") } else { send.to_string() };
         m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: all.clone(), project: None }).unwrap();
         let id = m.new_run(&p, "build", &format!("does <{all}> case-at-once-{n}")).unwrap();
         until(&m, &id, "everyone to rest", |m| !m.busy());
@@ -454,20 +457,35 @@ fn an_ignored_file_can_not_leave_by_another_command_either() {
         assert!(q.kind == Kind::End && !q.why.contains(".env") && !leaks(&w, &id), "it didn't run, and nobody had to answer: {q:?}");
         still(send);
     }
+    tools::git(&w.repo, &["branch", "other"]).unwrap();
+    tools::git(&w.repo, &["config", "alias.up", "push origin"]).unwrap();
     // In steps, each one is looked at. So is a branch that is only named, also when a rule allows the command.
     let id = m.new_run(&p, "build", &format!("does <{FORGETS} && git branch aside && git reset -q --hard HEAD~2> case-aside")).unwrap();
     let q = asked(&m, &id, Kind::End);
     assert!(!q.why.contains("Look first"), "the session's own branch is clean: {q:?}");
     m.answer(&id, &q.id, false).unwrap();
-    for (n, send) in ["git push origin aside", "git push origin HEAD aside:other", "git push --all origin", "git update-ref refs/heads/main aside", "git branch -f other aside"].iter().enumerate() {
+    for (n, send) in ["git push origin aside", "git up aside", "git push origin HEAD aside:other", "git push --all origin", "git update-ref refs/heads/main aside", "git branch -f other aside", "git pull . aside:main", "git checkout -q other && git merge -q aside", "git checkout -q other", "git merge -q aside", "git push --mirror origin"].iter().enumerate() {
+        if *send == "git push --mirror origin" {
+            // That one takes everything along, also what is no branch.
+            for a in [["update-ref", "refs/backup/saved", "aside"], ["branch", "-qD", "aside"]] {
+                tools::git(&w.repo, &a).unwrap();
+            }
+        }
         m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: send.to_string(), project: None }).unwrap();
         m.send_ensemble(&id, "build", &format!("does <{send}> case-aside-{n}"), &[]).unwrap();
+        if *send == "git checkout -q other" {
+            // Nothing goes anywhere yet. From here on a merge is one into that branch.
+            let q = asked(&m, &id, Kind::End);
+            m.answer(&id, &q.id, false).unwrap();
+            continue;
+        }
         let q = asked(&m, &id, Kind::Gate);
         assert!(q.why == *send && q.note.starts_with("Look first: this work holds .env,") && q.always.is_none(), "{q:?}");
         m.answer(&id, &q.id, false).unwrap();
         let q = asked(&m, &id, Kind::End);
         m.answer(&id, &q.id, false).unwrap();
         still(send);
+        assert_eq!(tools::git(&w.repo, &["rev-parse", "other"]).unwrap(), main, "{send}");
     }
 }
 

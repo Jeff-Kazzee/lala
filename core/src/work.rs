@@ -159,7 +159,7 @@ fn unhidden(own: &Path, project: &Path, id: &str, base: &str, before: &str, name
         tools::git_fed(own, &["cat-file", "--batch-check=%(objecttype) %(objectname)"], &[REAL], ask).map_err(|e| e.1)?
     };
     list.extend(more.lines().filter_map(|l| l.strip_prefix("commit ")));
-    for (all, options) in [("--branches", ["--all", "--mirror", "--branches"]), ("--tags", ["--tags", "--mirror", "--follow-tags"])] {
+    for (all, options) in [("--all", &["--mirror"][..]), ("--branches", &["--all", "--branches"]), ("--tags", &["--tags", "--follow-tags"])] {
         if names.iter().any(|n| options.contains(&n.as_str())) {
             list.push(all);
         }
@@ -437,6 +437,12 @@ impl Lala {
         let stay: HashSet<String> = store::read_json(&dir.join(STAY)).unwrap_or_default();
         found.retain(|f| !stay.contains(f));
         Ok(found)
+    }
+
+    /// Whether the session's copy stands on another branch than its own. What is moved there is not the session's.
+    pub(crate) fn away(&self, id: &str) -> bool {
+        let own = self.own(id);
+        tools::git(&own, &["symbolic-ref", "-q", "--short", "HEAD"]).is_ok_and(|b| b != branch(&own, id))
     }
 
     /// The user said yes to these.

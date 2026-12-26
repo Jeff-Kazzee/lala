@@ -787,8 +787,8 @@ impl Lala {
         let asked = g["what"].as_str().unwrap_or_default().replace("\r\n", "\n");
         let (what, said) = (pi::seen(&asked), pi::seen(&pi::plain(g["judged"]["why"].as_str().unwrap_or_default())));
         // The judge sees only the command, not what goes out with it.
-        let moves = guard::Moves::of(&asked);
-        let warning = if moves.leaves(g["theirs"] == true) { work::warning(&self.exposed(&s, &moves.names)).replace('`', "") } else { String::new() };
+        let moves = self.moves(id, &asked);
+        let warning = if moves.leaves(self.theirs(id, &moves, g)) { work::warning(&self.exposed(&s, &moves.names)).replace('`', "") } else { String::new() };
         if warning.is_empty() && guard::judge_may(s.mode, g) {
             if g["loud"] == true {
                 let line: String = what.lines().next().unwrap_or_default().chars().take(200).collect();
