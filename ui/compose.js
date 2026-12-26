@@ -23,7 +23,7 @@ export async function readPi(p = at(), fresh = false) {
   const get = async (fresh) => {
     const v = await invoke("look", { project: p || null, fresh }).catch((e) => {
       stopped = pi[p] ? null : String(e);
-      if (!stopped || cur || isOpen()) toast(String(e)); // the new-session screen says it by itself
+      if (!stopped || cur || isOpen()) toast(String(e)); bar(); // the new-session screen says it by itself
     });
     if (v) { stopped = null; pi[p] = v; bar(); refill(); }
     return v;
@@ -149,7 +149,7 @@ export function bar() {
   $("#b-mode").textContent = modes[c.mode][0];
   $("#b-mode").classList.toggle("bad", c.mode === "full");
   const t = level(m, c.level);
-  $("#b-model").textContent = c.real ? nameOf(c.real) + (t && t !== "off" ? `, ${t}` : "") : known() ? "Pick a model" : "Reading Pi";
+  $("#b-model").textContent = c.real ? nameOf(c.real) + (t && t !== "off" ? `, ${t}` : "") : known() ? "Pick a model" : stopped ? "No Pi yet" : "Reading Pi";
   const full = s?.context && m?.context ? Math.min(100, Math.round((s.context / m.context) * 100)) : 0;
   $("#b-full").hidden = !full;
   $("#b-full").textContent = `${full}% full`;
