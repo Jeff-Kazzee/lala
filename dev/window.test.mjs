@@ -649,6 +649,7 @@ await key(",", { ctrl: true });
 await press("#setup-nav .row", "Look and keys");
 await js("document.querySelector('[data-do=wedding]').click()");
 assert.deepEqual(await js("return wrong"), []);
+await sleep(500); // WebKit stores the choice a moment later
 await wd("POST", `/session/${id}/refresh`, {});
 await watch();
 await has("#inbox .note", "No projects yet.");
@@ -733,7 +734,7 @@ await has("#title", "Ring the bell");
 await has(".doc h1", "Build, round 1");
 await click("#mode");
 await type("#m", "Not sent yet");
-const [all, [a, b, , h], terminal, files, accept] = [await spot(".panes"), await spot("#title"), await spot("#r-term"), await spot("#r-files"), await spot(".ask .go")];
+const [all, [a, b, , h], terminal, files, accept, evidence] = [await spot(".panes"), await spot("#title"), await spot("#r-term"), await spot("#r-files"), await spot(".ask .go"), await spot("#files .row[aria-current=true]")];
 hit(terminal);
 await until("a prompt", "return document.querySelector('#term-screen').textContent.trim().length > 0");
 await type("#term-keys", "echo tide $((40+2))\uE007");
@@ -754,7 +755,8 @@ await answers();
 assert.ok(!opened, "the opening doesn't play again");
 hit(files);
 tool("xdotool", "mousemove", 700, 60);
-await wait("the window to come back as it was", () => same("18-before", all));
+// The click on the terminal can come before the page has opened the evidence. Then the files start with the goal.
+await wait("the window to come back as it was", async () => { if (same("18-before", all)) return true; hit(evidence); tool("xdotool", "mousemove", 700, 60); await sleep(1500); });
 look("18-back");
 hit(accept);
 await wait("the work to be saved", saved);
@@ -802,7 +804,7 @@ await sleep(50000); // it gets a minute
 await says("took too long");
 pi("works");
 await click("#again");
-await until("Pi to work", "return !document.querySelector('.fresh .ask') && !/Reading|Pick/.test(document.querySelector('#b-model').textContent)");
+await until("Pi to work", "return !document.querySelector('.fresh .ask') && !/Reading|Pick|No Pi/.test(document.querySelector('#b-model').textContent)");
 pi("old");
 await js("import('./compose.js').then((m) => m.readPi(undefined, true)).then(() => window.readAgain = true)");
 await until("another look", "return window.readAgain");
