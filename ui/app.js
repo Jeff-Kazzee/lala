@@ -366,6 +366,7 @@ function body() {
   if (!view.k) {
     if (!shown) return;
     if (shown.image) return sheet(view.path, [], '<img id="big" alt="">'), void ($("#big").src = shown.image);
+    if (editing && $("#editor")) return; // a new box would put the cursor at the top
     if (editing) return sheet(view.path, [], `<textarea class="edit" id="editor" data-k="editor" spellcheck="false" aria-label="${E(view.path)}">${E(editing.now)}</textarea><div class="act"><button class="btn go" id="keep">Save</button><button class="btn quiet" id="unedit">Cancel</button></div>`);
     const tabs = [...(view.path.endsWith(".md") ? ["Preview"] : []), ...(shown.note ? [] : ["Text"]), ...(shown.diff ? ["Changes"] : [])];
     if (!tabs.includes(how)) how = tabs[0] === "Text" && shown.diff ? "Changes" : tabs[0] ?? "";
@@ -378,8 +379,11 @@ function body() {
   sheet(`${repo} #${x.number}`, [], `<h1>${E(x.title)}</h1>${state}<div class="md">${x.body?.trim() ? md(x.body, new Set()) : '<p class="meta">Nothing written.</p>'}</div><div class="act"><button class="btn go" id="give">${k === "pr" ? "Ask Lala to review" : "Give to Lala"}</button><button class="btn quiet" data-url="${E(x.url)}">Open on GitHub</button></div>`);
 }
 
+/// Ask before typed words are lost.
+const mayLeave = async () => !editing || editing.now === editing.was || !!(await ask({ title: "Leave without saving?", text: `Your changes to ${view.path} aren't saved.`, yes: "Leave", no: "Stay", bad: true }));
+
 async function openFile(path, note, move = true) {
-  if (editing && editing.now !== editing.was && !(await ask({ title: "Leave without saving?", text: `Your changes to ${view.path} aren't saved.`, yes: "Leave", no: "Stay", bad: true }))) return;
+  if (!(await mayLeave())) return;
   editing = null;
   view = { path, note };
   shown = null;
@@ -482,7 +486,7 @@ function label() {
 }
 
 export async function pick(id) {
-  if (editing && editing.now !== editing.was && !(await ask({ title: "Leave without saving?", text: `Your changes to ${view.path} aren't saved.`, yes: "Leave", no: "Stay", bad: true }))) return;
+  if (!(await mayLeave())) return;
   if (isOpen()) closeSetup();
   draft[cur ?? ""] = box.value;
   cur = id;
@@ -597,7 +601,9 @@ const clicks = {
   go: (d) => go(d.go),
   again: (d) => openList(d.again, true),
   url: (d) => call("open_link", { url: d.url }),
-  gh: (d) => {
+  gh: async (d) => {
+    if (!(await mayLeave())) return;
+    editing = null;
     const [k, i, j] = d.gh.split(" "), r = github[k][i];
     view = { k, repo: r.repo, x: r.items[j] };
     side("gh");
