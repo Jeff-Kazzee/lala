@@ -1,6 +1,6 @@
 # The open windows of some programs, as a person sees them, and a hand to press their buttons.
 # try-update.ps1 list <programs>    every visible window of theirs, with its texts, buttons and boxes, as JSON
-# try-update.ps1 press <window>     press a button
+# try-update.ps1 press <window> <mouse|message|enter>   press a button: with the mouse, or without it
 # try-update.ps1 fill <window> <text>
 # try-update.ps1 close <programs>   what the cross in the corner does
 param([string]$do, [string]$what, [string]$text)
@@ -20,6 +20,20 @@ public static class W {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, StringBuilder s, uint how, uint ms, out IntPtr r);
   [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendText(IntPtr h, uint m, IntPtr w, string s, uint how, uint ms, out IntPtr r);
+  [StructLayout(LayoutKind.Sequential)] public struct Box { public int l, t, r, b; }
+  [StructLayout(LayoutKind.Sequential)] public struct At { public int x, y; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box b);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(At p);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+  /// Clicks with the mouse, unless something else is in front.
+  public static string Click(IntPtr h) {
+    Box b; GetWindowRect(h, out b); var p = new At { x = Math.Min(b.l + 40, (b.l + b.r) / 2), y = (b.t + b.b) / 2 };
+    var over = WindowFromPoint(p);
+    if (GetAncestor(over, 2) != GetAncestor(h, 2)) return "something is in front of it: " + Class(over) + " " + Text(GetAncestor(over, 2));
+    SetCursorPos(p.x, p.y); System.Threading.Thread.Sleep(200); mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(4, 0, 0, 0, IntPtr.Zero);
+    return "clicked at " + p.x + ", " + p.y;
+  }
   public static string Class(IntPtr h) { var s = new StringBuilder(200); GetClassName(h, s, 200); return s.ToString(); }
   public static string Text(IntPtr h) { var s = new StringBuilder(4000); IntPtr r; SendMessageTimeout(h, 0x000D, (IntPtr)4000, s, 2, 2000, out r); return s.ToString(); }
   public static bool Checked(IntPtr h) { IntPtr r; SendMessageTimeout(h, 0x00F0, IntPtr.Zero, null, 2, 2000, out r); return r == (IntPtr)1; }
@@ -54,7 +68,9 @@ switch ($do) {
     $h = [IntPtr][int64]$what
     [void][W]::SetForegroundWindow([W]::GetAncestor($h, 2))
     Start-Sleep -Milliseconds 300
-    [void][W]::PostMessage($h, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    if ($text -eq 'mouse') { [W]::Click($h) }
+    elseif ($text -eq 'enter') { Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); 'pressed Enter' }
+    else { [void][W]::PostMessage($h, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero); 'sent it a click' }
   }
   'fill' { [W]::Fill([IntPtr][int64]$what, $text) }
   'close' { Tops | ForEach-Object { [void][W]::PostMessage($_.h, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero) } }

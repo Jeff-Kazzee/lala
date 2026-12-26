@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq webkit2gtk-driver xvfb openbox wmctrl xdotool imagemagick dbus-x11
-          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" node dev/try-update.mjs new pictures ${{ matrix.way }}
+          xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- node dev/try-update.mjs new pictures ${{ matrix.way }}
       - if: runner.os == 'Windows'
         run: node dev/try-update.mjs new pictures ${{ matrix.way }}
       - if: always()

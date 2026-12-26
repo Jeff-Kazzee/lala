@@ -126,7 +126,7 @@ async function pickFolder(path) {
     hand("fill", field.h, path);
     await sleep(1);
     screen("the-folder-window");
-    hand("press", ok.h);
+    log("     " + hand("press", ok.h, "mouse").trim());
     return wait("the folder window to go", () => !windows("^lala-app$").some((w) => w.kind === "#32770"), 20);
   }
   const x = (...a) => { try { return run("xdotool", a).trim(); } catch { return ""; } }, find = () => x("search", "--onlyvisible", "--name", "Folder|Open|Select").split("\n").at(-1);
@@ -173,7 +173,7 @@ async function wizard(file, name, pick) {
   setup.on("error", (e) => (ended = e.message));
   setup.on("exit", (code) => (ended ??= code));
   for (const t = Date.now(); ended === null; await sleep(0.7)) {
-    if (Date.now() - t > 480_000) { screen(name + "-stuck"); setup.kill(); throw new Error("The setup program never ended. It says: " + last); }
+    if (Date.now() - t > 180_000) { screen(name + "-stuck"); setup.kill(); throw new Error("The setup program never ended. It says: " + last); }
     const all = windows("setup|uninst|^Un").filter((w) => w.in.length);
     // A question on top of the page comes first, then the old version's own uninstaller, then the setup program.
     const w = all.filter((w) => w.on).sort((a, b) => a.in.length - b.in.length || /setup/i.test(a.by) - /setup/i.test(b.by))[0];
@@ -184,9 +184,11 @@ async function wizard(file, name, pick) {
     if (still !== 1 && still % 15) continue; // it stood still once, or nothing came of pressing it
     if (still === 1 && !seen.includes(now)) { seen.push(now); log(`     ${w.by} says: ${now}`); screen(`${name}-${++pages}`); }
     const radio = pick && w.in.find((c) => c.text.replace("&", "") === pick && !c.checked);
-    if (radio) { hand("press", radio.h); log(`     picks "${pick}"`); continue; }
+    if (radio) { log(`     picks "${pick}": ${hand("press", radio.h, "mouse").trim()}`); continue; }
     const go = w.in.find((c) => c.kind === "Button" && c.id === 1 && c.on);
-    if (go) { log(`     presses "${go.text}"`); hand("press", go.h); }
+    // The mouse first. If the page stays, the other two ways, one after the other.
+    if (go) log(`     presses "${go.text}": ${hand("press", go.h, ["mouse", "message", "enter"][Math.floor(still / 15) % 3]).trim()}`);
+    if (still === 45) log("     what runs now:\n" + shell("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'lala|setup|webview|consent|WerFault' } | ForEach-Object { \"$($_.ProcessId) from $($_.ParentProcessId): $($_.CommandLine)\" }"));
   }
   log(`     the setup program ended with ${ended}`);
   assert.equal(ended, 0);
