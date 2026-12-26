@@ -22,6 +22,7 @@ Inside a session, `session.json` holds the state and questions. `chat.jsonl` hol
 - `evidence/` holds round records and drafts. A new report can replace `report.md`.
 - `agents/` holds prompts and Pi conversations. `pictures/` holds attachments.
 - `marks.jsonl` and `kept/` help Lala go back to earlier messages. `usage.jsonl` records this session's usage.
+- `ignored` lists what Git left out of the copy when the last crew started.
 
 Pi keeps its own settings and accounts separately. **Setup → Behaviour** shows Pi's folder. The window also remembers appearance and pane layout in local web storage.
 

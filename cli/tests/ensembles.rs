@@ -72,6 +72,378 @@ fn refused_work_is_not_saved_by_an_ensemble_that_only_reads() {
     assert!(git(&["log", "--name-only", "--format=", "main..HEAD"]).contains("hello.txt"));
 }
 
+/// A crew that writes files and never asks at the end. It has one round.
+fn quiet(m: &Lala) {
+    let t = std::fs::read_to_string(m.home.join("ensembles/build.toml")).unwrap();
+    std::fs::write(m.home.join("ensembles/quiet.toml"), t.replace("name = \"Build\"", "name = \"Quiet\"").replace("ask_at_end = true", "ask_at_end = false").replace("rounds = 4", "rounds = 1")).unwrap();
+}
+
+/// What is saved on the session's branch, and what still lies unsaved in its copy.
+fn saved(m: &Lala, id: &str) -> (String, String) {
+    let git = |a: &[&str]| tools::git(&m.own(id), a).unwrap();
+    (git(&["log", "--name-only", "--format=", "main..HEAD"]), git(&["status", "--porcelain", "-uall"]))
+}
+
+/// Everyone is done. The quiet crew asked this once, said why, and saved nothing.
+fn held(m: &Lala, id: &str, before: &str) -> lala_core::store::Ask {
+    until(m, id, "everyone to rest", |m| !m.busy());
+    assert_eq!(saved(m, id).0, before, "nobody said yes to this");
+    let q = m.session(id).unwrap().asks.into_iter().find(|a| a.kind == Kind::End).expect("it has to ask");
+    assert!(q.q == "Accept what Quiet did?" && q.why.contains("already held work that Lala has no yes for when Quiet started"), "{q:?}");
+    q
+}
+
+#[test]
+fn refused_work_is_not_saved_by_an_ensemble_that_never_asks() {
+    let w = world();
+    let m = w.open();
+    quiet(&m);
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "Make hello.txt. case-no").unwrap();
+    let q = asked(&m, &id, Kind::End);
+    until(&m, &id, "the lead to rest", |m| !m.busy());
+    m.answer(&id, &q.id, false).unwrap();
+    std::fs::rename(m.own(&id).join("hello.txt"), m.own(&id).join("refused.txt")).unwrap();
+    // The second one starts on what the first one had to leave.
+    for n in ["one", "two"] {
+        m.send_ensemble(&id, "quiet", &format!("Again. case-no-{n}"), &[]).unwrap();
+        let q = held(&m, &id, "");
+        m.answer(&id, &q.id, n == "two").unwrap();
+        until(&m, &id, "everyone to rest", |m| !m.busy());
+        assert_eq!(phase(&m, &id), if n == "two" { Phase::Done } else { Phase::Stopped });
+    }
+    assert_eq!(saved(&m, &id), ("hello.txt\nrefused.txt".into(), String::new()), "a yes saves all of it");
+    let told: String = std::fs::read_dir(m.dir(&id).join("agents")).unwrap().map(|f| f.unwrap().path()).filter(|f| f.to_string_lossy().ends_with("_lead.jsonl")).map(|f| std::fs::read_to_string(f).unwrap()).collect();
+    assert!(told.contains("and the user accepted it"), "{told}");
+}
+
+#[test]
+fn an_ensemble_that_never_asks_saves_its_own_work_in_a_clean_copy() {
+    let w = world();
+    let m = w.open();
+    quiet(&m);
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", "case-clean").unwrap();
+    until(&m, &id, "it to finish", |m| !m.busy());
+    assert_eq!((phase(&m, &id), saved(&m, &id)), (Phase::Done, ("hello.txt".into(), String::new())));
+    // Also as a later one in the session, once the copy is clean again.
+    tools::git(&m.own(&id), &["rm", "-q", "hello.txt"]).unwrap();
+    m.commit(&id, "away").unwrap();
+    m.send_ensemble(&id, "quiet", "case-clean-again", &[]).unwrap();
+    until(&m, &id, "it to finish", |m| !m.busy());
+    assert_eq!((phase(&m, &id), saved(&m, &id).1.as_str()), (Phase::Done, ""));
+    assert!(m.own(&id).join("hello.txt").exists() && !m.chat(&id, None).1.iter().any(|c| c.text.starts_with("Accept what")), "nobody was asked");
+}
+
+#[test]
+fn what_a_stopped_ensemble_left_waits_for_a_yes() {
+    let w = world();
+    let m = w.open();
+    quiet(&m);
+    let p = m.add_project(&w.repo).unwrap().id;
+    // Stopped by the user, or out of rounds and told to stop there.
+    for task in ["slow case-left-stop", "always fail case-left-limit"] {
+        let id = m.new_run(&p, "quiet", task).unwrap();
+        if task.starts_with("slow") {
+            until(&m, &id, "the slow command", |m| m.view().agents.iter().any(|a| a.doing.contains("sleep 47")));
+            m.stop(&id);
+        } else {
+            m.answer(&id, &asked(&m, &id, Kind::More).id, false).unwrap();
+        }
+        until(&m, &id, "it to stop", |m| !m.busy());
+        assert_eq!(phase(&m, &id), Phase::Stopped);
+        m.send_ensemble(&id, "quiet", &format!("Again. {}-again", &task[task.find("case").unwrap()..]), &[]).unwrap();
+        held(&m, &id, "");
+    }
+}
+
+#[test]
+fn what_the_user_left_in_the_copy_waits_for_a_yes() {
+    let w = world();
+    let m = w.open();
+    quiet(&m);
+    // Git can be told not to mention new files. They count all the same.
+    tools::git(&w.repo, &["config", "status.showUntrackedFiles", "no"]).unwrap();
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", "case-mine").unwrap();
+    until(&m, &id, "it to finish", |m| !m.busy());
+    assert_eq!(saved(&m, &id).0, "hello.txt", "a clean copy needs no yes");
+    std::fs::write(m.own(&id).join("mine.txt"), "mine").unwrap();
+    m.send_ensemble(&id, "quiet", "Again. case-mine-again", &[]).unwrap();
+    let q = held(&m, &id, "hello.txt");
+    m.answer(&id, &q.id, false).unwrap();
+    assert_eq!(std::fs::read_to_string(m.own(&id).join("mine.txt")).unwrap(), "mine");
+}
+
+#[test]
+fn a_file_git_ignored_before_waits_for_a_yes() {
+    let w = world();
+    let m = w.open();
+    quiet(&m);
+    std::fs::write(w.repo.join(".gitignore"), "kept*\n").unwrap();
+    tools::git(&w.repo, &["add", "-A"]).unwrap();
+    tools::git(&w.repo, &["commit", "-q", "-m", "ignore"]).unwrap();
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", "case-ignored").unwrap();
+    until(&m, &id, "it to finish", |m| !m.busy());
+    std::fs::create_dir(m.own(&id).join("kept")).unwrap();
+    std::fs::write(m.own(&id).join("kept/a.txt"), "a").unwrap();
+    std::fs::write(m.own(&id).join("kept b.txt"), "b").unwrap();
+    // As long as Git still ignores it, it isn't in the way.
+    tools::git(&m.own(&id), &["rm", "-q", "hello.txt"]).unwrap();
+    m.commit(&id, "away").unwrap();
+    m.send_ensemble(&id, "quiet", "case-ignored-still", &[]).unwrap();
+    until(&m, &id, "it to finish", |m| !m.busy());
+    assert_eq!((phase(&m, &id), saved(&m, &id).1.as_str()), (Phase::Done, ""));
+    let before = saved(&m, &id).0;
+    m.send_ensemble(&id, "quiet", "unignore case-ignored-no-more", &[]).unwrap();
+    let q = held(&m, &id, &before);
+    m.answer(&id, &q.id, true).unwrap();
+    assert!(saved(&m, &id).0.contains("kept/a.txt"), "a yes saves it");
+    // The same when it makes the commit itself.
+    std::fs::write(m.own(&id).join(".gitignore"), "late*\n").unwrap();
+    m.commit(&id, "ignore").unwrap();
+    std::fs::write(m.own(&id).join("late.txt"), "late").unwrap();
+    assert!(quietly(&m, &id, "unignore commits case-ignored-commit").is_some());
+}
+
+/// Send the quiet crew again. Whether it asked at the end, with what it said.
+fn quietly(m: &std::sync::Arc<Lala>, id: &str, task: &str) -> Option<lala_core::store::Ask> {
+    m.send_ensemble(id, "quiet", task, &[]).unwrap();
+    until(m, id, "everyone to rest", |m| !m.busy());
+    m.session(id).unwrap().asks.into_iter().find(|a| a.kind == Kind::End)
+}
+
+#[test]
+fn a_commit_nobody_accepted_waits_for_a_yes() {
+    let w = world();
+    let m = w.open();
+    quiet(&m);
+    let p = m.add_project(&w.repo).unwrap().id;
+    let head = |id: &str| tools::git(&m.own(id), &["rev-parse", "HEAD"]).unwrap();
+    for how in ["commits", "scripted"] {
+        let id = m.new_run(&p, "build", &format!("{how} case-own-{how}")).unwrap();
+        let q = asked(&m, &id, Kind::End);
+        assert!(saved(&m, &id).0.contains("hello.txt") && saved(&m, &id).1.is_empty(), "it is a commit already");
+        m.answer(&id, &q.id, false).unwrap();
+        until(&m, &id, "it to rest", |m| !m.busy());
+        let refused = head(&id);
+        let q = quietly(&m, &id, &format!("case-own-{how}-next")).expect("it has to ask");
+        assert!(q.why.contains("already held work that Lala has no yes for when Quiet started"), "{q:?}");
+        assert_eq!(head(&id), refused);
+        m.answer(&id, &q.id, true).unwrap();
+        // From here on it is accepted.
+        assert!(quietly(&m, &id, &format!("case-own-{how}-last")).is_none());
+    }
+}
+
+#[test]
+fn what_an_ensemble_that_never_asks_commits_itself_needs_no_yes() {
+    let w = world();
+    let m = w.open();
+    quiet(&m);
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", "commits case-itself").unwrap();
+    until(&m, &id, "it to finish", |m| !m.busy());
+    assert_eq!((phase(&m, &id), saved(&m, &id)), (Phase::Done, ("hello.txt".into(), String::new())));
+    assert!(quietly(&m, &id, "case-itself-again").is_none());
+    // One that only reads says nothing for what it commits.
+    let research = m.home.join("ensembles/research.toml");
+    assert!(std::fs::read_to_string(&research).unwrap().contains("ask_at_end = false"));
+    std::fs::write(m.own(&id).join("found.txt"), "x").unwrap();
+    m.send_ensemble(&id, "research", "commits case-itself-research", &[]).unwrap();
+    until(&m, &id, "it to finish", |m| !m.busy());
+    assert!(quietly(&m, &id, "case-itself-last").is_some());
+}
+
+#[test]
+fn what_the_user_saved_or_brought_in_is_accepted() {
+    let w = world();
+    let m = w.open();
+    quiet(&m);
+    let p = m.add_project(&w.repo).unwrap().id;
+    let refused = |task: &str| {
+        let id = m.new_run(&p, "build", &format!("commits {task}")).unwrap();
+        m.answer(&id, &asked(&m, &id, Kind::End).id, false).unwrap();
+        until(&m, &id, "it to rest", |m| !m.busy());
+        id
+    };
+    let id = refused("case-by-hand");
+    std::fs::write(m.own(&id).join("mine.txt"), "mine").unwrap();
+    m.commit(&id, "mine").unwrap();
+    assert!(quietly(&m, &id, "case-by-hand-next").is_none(), "saved by hand");
+    // Settled and brought back, it is the same.
+    m.settle(&id, true).unwrap();
+    assert!(!m.own(&id).exists());
+    m.settle(&id, false).unwrap();
+    assert!(quietly(&m, &id, "case-by-hand-back").is_none());
+    let id = refused("case-merged");
+    m.merge(&id).unwrap();
+    assert!(quietly(&m, &id, "case-merged-next").is_none(), "brought into the user's own branch");
+    // Bringing the user's branch into the session by hand is nothing Lala saw a yes for.
+    std::fs::write(w.repo.join("later.txt"), "later").unwrap();
+    tools::git(&w.repo, &["add", "-A"]).unwrap();
+    tools::git(&w.repo, &["commit", "-q", "-m", "later"]).unwrap();
+    tools::git(&m.own(&id), &["merge", "-q", "--no-edit", "main"]).unwrap();
+    assert!(quietly(&m, &id, "case-merged-other-way").is_some());
+}
+
+#[test]
+fn a_copy_of_a_session_and_an_older_one_know_what_was_accepted() {
+    let w = world();
+    let m = w.open();
+    quiet(&m);
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "Make hello.txt. commits case-forks").unwrap();
+    m.answer(&id, &asked(&m, &id, Kind::End).id, false).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    m.say(&id, "count here").unwrap();
+    until(&m, &id, "the lead to rest", |m| !m.busy());
+    let at = *m.marks(&id).last().unwrap();
+    let fork = m.fork(&id, None).unwrap();
+    assert!(quietly(&m, &fork, "case-forks-refused").is_some());
+    let q = quietly(&m, &id, "case-forks-next").unwrap();
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    let fork = m.fork(&id, None).unwrap();
+    assert!(quietly(&m, &fork, "case-forks-accepted").is_none());
+    let back = m.fork(&id, Some(at)).unwrap();
+    assert!(quietly(&m, &back, "case-forks-back").is_some(), "it was not accepted yet then");
+    let first = m.fork(&id, Some(0)).unwrap();
+    assert!(quietly(&m, &first, "case-forks-first").is_none(), "a fresh copy");
+    // A session from before Lala kept this.
+    m.close();
+    drop(m);
+    let f = w.home.join("sessions").join(&id).join("session.json");
+    let mut s: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    s.as_object_mut().unwrap().remove("agreed");
+    std::fs::write(f, s.to_string()).unwrap();
+    let m = w.open();
+    assert!(quietly(&m, &id, "case-forks-older").is_some());
+}
+
+#[test]
+fn the_question_says_when_the_work_is_a_commit_already() {
+    let w = world();
+    let m = w.open();
+    let mine = || tools::git(&w.repo, &["rev-parse", "main"]).unwrap();
+    let before = mine();
+    let id = w.run(&m, "commits case-says");
+    let q = asked(&m, &id, Kind::End);
+    assert_eq!(mine(), before, "a commit in the copy leaves the user's branch alone");
+    assert!(q.why.contains("already has a commit that Lala has no yes for"), "{q:?}");
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    m.send_ensemble(&id, "build", "case-says-again", &[]).unwrap();
+    assert!(!asked(&m, &id, Kind::End).why.contains("commit"));
+}
+
+#[test]
+fn a_commit_in_the_users_own_folder_waits_for_a_yes() {
+    let w = world();
+    let dir = w.home.with_file_name("fresh");
+    std::fs::create_dir(&dir).unwrap();
+    for a in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "Test"], &["config", "user.email", "test@example.com"]] {
+        tools::git(&dir, a).unwrap();
+    }
+    let m = w.open();
+    let id = m.new_run(&m.add_project(&dir).unwrap().id, "build", "commits case-direct").unwrap();
+    until(&m, &id, "a question", |m| !m.session(&id).unwrap().asks.is_empty());
+    let q = m.session(&id).unwrap().asks[0].clone();
+    assert!(q.kind == Kind::Gate && q.q.contains("your own project") && q.always.is_some(), "{q:?}");
+    m.answer(&id, &q.id, false).unwrap();
+    asked(&m, &id, Kind::End);
+    assert!(tools::git(&dir, &["rev-parse", "--verify", "HEAD"]).is_err());
+}
+
+#[test]
+fn a_question_that_was_not_saved_is_asked_again_and_an_open_one_only_once() {
+    let w = world();
+    // Close Lala, change what it kept, and open it again.
+    let again = |m: std::sync::Arc<Lala>, id: &str, change: &dyn Fn(&mut serde_json::Value)| {
+        m.close();
+        drop(m);
+        let f = w.home.join("sessions").join(id).join("session.json");
+        let mut s: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        change(&mut s);
+        std::fs::write(f, s.to_string()).unwrap();
+        let m = w.open();
+        m.resume();
+        std::thread::sleep(Duration::from_millis(500));
+        until(&m, id, "everyone to rest", |m| !m.busy());
+        m
+    };
+    let lost = |s: &mut serde_json::Value| s["asks"] = serde_json::json!([]);
+    let m = w.open();
+    quiet(&m);
+    let id = w.run(&m, "case-lost");
+    let q = asked(&m, &id, Kind::End);
+    let m = again(m, &id, &lost);
+    let asks = m.session(&id).unwrap().asks;
+    assert_eq!(asks.iter().map(|a| (a.kind, a.q.as_str(), a.why.as_str(), &a.file)).collect::<Vec<_>>(), [(Kind::End, q.q.as_str(), q.why.as_str(), &q.file)]);
+    let m = again(m, &id, &|_| ());
+    assert_eq!(m.session(&id).unwrap().asks.len(), 1, "it is there already");
+    m.answer(&id, &m.session(&id).unwrap().asks[0].id, true).unwrap();
+    assert_eq!((phase(&m, &id), saved(&m, &id).0.as_str()), (Phase::Done, "hello.txt"));
+    // A crew that never asks had only to finish.
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", "case-lost-quiet").unwrap();
+    until(&m, &id, "it to finish", |m| !m.busy());
+    let m = again(m, &id, &|s| s["run"]["phase"] = "decide".into());
+    assert_eq!((phase(&m, &id), m.session(&id).unwrap().asks.len()), (Phase::Done, 0));
+    // Out of rounds. The question stays the only one, and nobody goes on without an answer.
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", "always fail case-lost-more").unwrap();
+    let q = asked(&m, &id, Kind::More);
+    let m = again(m, &id, &|_| ());
+    assert_eq!(m.session(&id).unwrap().asks.iter().map(|a| a.id.clone()).collect::<Vec<_>>(), [q.id]);
+    let m = again(m, &id, &lost);
+    assert_eq!(m.session(&id).unwrap().asks.iter().map(|a| a.kind).collect::<Vec<_>>(), [Kind::More]);
+}
+
+#[test]
+fn a_yes_counts_only_for_the_work_it_was_asked_about() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "case-first");
+    let q = asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    // The next one goes out right after the answer, before Lala has saved anything.
+    let (n, x, once) = (std::sync::Arc::downgrade(&m), id.clone(), std::sync::atomic::AtomicBool::new(false));
+    m.listen(move |_| {
+        let Some(m) = n.upgrade() else { return };
+        if m.session(&x).is_ok_and(|s| s.asks.is_empty()) && !once.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            m.send_ensemble(&x, "build", "case-second", &[]).unwrap();
+        }
+    });
+    m.answer(&id, &q.id, true).unwrap();
+    let q = asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    assert_eq!((m.session(&id).unwrap().run.unwrap().number, saved(&m, &id).0.as_str()), (2, ""), "nobody said yes to the second one yet");
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    assert_eq!((phase(&m, &id), saved(&m, &id).0.as_str()), (Phase::Done, "hello.txt"));
+}
+
+#[test]
+fn a_restart_does_not_forget_that_a_yes_is_needed() {
+    // The second time it was started by a Lala that didn't keep this yet.
+    for older in [false, true] {
+        let w = world();
+        let m = w.open();
+        quiet(&m);
+        let id = w.run(&m, "case-restart");
+        m.answer(&id, &asked(&m, &id, Kind::End).id, false).unwrap();
+        until(&m, &id, "it to rest", |m| !m.busy());
+        m.send_ensemble(&id, "quiet", "slow case-restart-slow", &[]).unwrap();
+        until(&m, &id, "the slow command", |m| m.view().agents.iter().any(|a| a.doing.contains("sleep 47")));
+        m.close();
+        drop(m);
+        if older {
+            let f = w.home.join("sessions").join(&id).join("session.json");
+            let mut s: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+            s["run"].as_object_mut().unwrap().remove("clean");
+            std::fs::write(f, s.to_string()).unwrap();
+        }
+        let m = w.open();
+        assert_eq!(phase(&m, &id), Phase::Work);
+        m.resume();
+        held(&m, &id, "");
+    }
+}
+
 #[test]
 fn one_failed_check_is_a_fail_whatever_the_checker_says() {
     let w = world();
@@ -107,6 +479,160 @@ fn a_folder_without_a_commit_is_shown_as_one_agents_change_directly() {
     m.send_ensemble(&id, "build", "again case-fresh-again", &[]).unwrap();
     asked(&m, &id, Kind::End);
     assert!(m.own(&id).join("hello.txt").exists(), "the next ensemble has a copy");
+}
+
+/// Every file in a folder outside git's own, with what is in it.
+fn all_files(dir: &std::path::Path) -> Vec<(String, String)> {
+    let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().is_file()).map(|f| (f.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(f.path()).unwrap())).collect();
+    v.sort();
+    v
+}
+
+/// The crew must not start, the chat has to say why, and the user's folder stays as it was.
+fn refused(w: &world::World, m: &std::sync::Arc<Lala>, id: &str, why: &str) {
+    let (before, chat) = (all_files(&w.repo), m.chat(id, None).1.len());
+    let got = m.send_ensemble(id, "build", "case-refused-start", &[]);
+    until(m, id, "everyone to rest", |m| !m.busy());
+    assert_eq!(all_files(&w.repo), before, "nobody may work in the user's own folder");
+    let e = got.expect_err("it must not start");
+    assert!(e.contains(why) && e.contains("none of them started"), "{e}");
+    assert!(m.chat(id, None).1[chat..].iter().any(|c| c.who == "note" && c.text == e), "the user has to hear of it");
+    assert!(!m.own(id).exists() && !m.dir(id).join("copying").exists(), "no half-made copy");
+}
+
+#[test]
+fn a_crew_does_not_start_when_git_cannot_read_the_project() {
+    let w = world();
+    let m = w.open();
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "which tools do you have. case-talk").unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    m.stop_all();
+    // Git works while Lala looks at the project for the first time.
+    assert_eq!(serde_json::to_value(m.view().projects).unwrap()[0]["git"], true);
+    let git = w.repo.join(".git");
+    for (file, broken, why) in [("refs/heads/main", Some("damaged\n"), "Git says"), ("refs/heads/main", None, "the commits of main are gone"), ("HEAD", None, "Git says"), ("config", Some("[broken\n"), "Git says")] {
+        let good = std::fs::read(git.join(file)).unwrap();
+        match broken {
+            Some(t) => std::fs::write(git.join(file), t).unwrap(),
+            None => std::fs::remove_file(git.join(file)).unwrap(),
+        }
+        refused(&w, &m, &id, why);
+        assert!(m.only_here(&id).is_err(), "what git can't count isn't nothing");
+        std::fs::write(git.join(file), good).unwrap();
+    }
+    m.send_ensemble(&id, "build", "case-readable", &[]).unwrap();
+    let q = asked(&m, &id, Kind::End);
+    assert!(m.own(&id).join("hello.txt").exists() && !w.repo.join("hello.txt").exists(), "once git works, it has its copy");
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    // The same for a session that had a copy.
+    m.settle(&id, true).unwrap();
+    assert!(!m.own(&id).exists());
+    let good = std::fs::read(git.join("HEAD")).unwrap();
+    std::fs::write(git.join("HEAD"), "damaged\n").unwrap();
+    assert!(m.settle(&id, false).unwrap_err().contains("Couldn't make the session's own copy again"));
+    refused(&w, &m, &id, "Git says");
+    std::fs::write(git.join("HEAD"), good).unwrap();
+    m.settle(&id, false).unwrap();
+    assert!(m.own(&id).join("hello.txt").exists());
+}
+
+#[test]
+fn a_copy_that_was_cut_short_is_made_again() {
+    let w = world();
+    let git = |a: &[&str]| tools::git(&w.repo, a).unwrap();
+    let blob = git(&["rev-parse", "HEAD:README.md"]);
+    let object = w.repo.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    let id = m.new_session(&p, "which tools do you have. case-talk").unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    let good = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    refused(&w, &m, &id, "Git says");
+    assert_eq!(git(&["branch", "--list", "lala/*"]), "", "nor a branch without a copy");
+    std::fs::write(&object, good).unwrap();
+    // Lala is killed while git still writes the files, or what git knew of the copy is gone.
+    let (own, at, branch) = (m.own(&id), git(&["rev-parse", "HEAD"]), format!("lala/{id}"));
+    let mut m = Some(m);
+    for known in [true, false] {
+        drop(m.take());
+        git(&["worktree", "add", "-q", "-b", &branch, own.to_str().unwrap()]);
+        let lock = own.join(tools::git(&own, &["rev-parse", "--git-path", "locked"]).unwrap());
+        if known { std::fs::write(lock, "initializing").unwrap() } else { std::fs::remove_dir_all(lock.parent().unwrap()).unwrap() }
+        std::fs::remove_file(own.join("README.md")).unwrap();
+        let mark = w.home.join("sessions").join(&id).join("copying");
+        std::fs::write(&mark, &at).unwrap();
+        m = Some(w.open());
+        assert!(!own.exists() && !mark.exists(), "half a copy is no copy, known to git: {known}");
+        assert_eq!(git(&["branch", "--list", "lala/*"]), "");
+    }
+    let m = m.unwrap();
+    m.send_ensemble(&id, "build", "case-whole", &[]).unwrap();
+    let q = asked(&m, &id, Kind::End);
+    assert!(own.join("README.md").exists() && own.join("hello.txt").exists());
+    assert_eq!(m.files(&id).unwrap().changed, ["hello.txt"]);
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    // A session made from this one is whole too, or it isn't there.
+    let good = std::fs::read(&object).unwrap();
+    let count = || (std::fs::read_dir(w.home.join("sessions")).unwrap().count(), std::fs::read_dir(w.home.join("work")).unwrap().count(), git(&["branch", "--list", "lala/*"]).lines().count());
+    std::fs::remove_file(&object).unwrap();
+    let before = count();
+    assert!(m.fork(&id, None).is_err(), "it would have no files");
+    assert_eq!(count(), before);
+    std::fs::write(&object, &good).unwrap();
+    m.settle(&id, true).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    let before = count();
+    assert!(m.fork(&id, None).is_err(), "nor here, where the copy has to come back first");
+    assert_eq!(count(), before);
+    std::fs::write(&object, good).unwrap();
+    let new = m.fork(&id, None).unwrap();
+    assert!(m.own(&new).join("hello.txt").exists());
+}
+
+#[test]
+fn a_run_whose_copy_is_gone_does_not_go_on_in_the_users_folder() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "case-gone");
+    asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    let own = m.own(&id);
+    drop(m);
+    // Lala was closed in the middle of the work. Then the copy and its branch went.
+    let file = w.home.join("sessions").join(&id).join("session.json");
+    let mut s: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    s["run"]["phase"] = "work".into();
+    s["asks"] = serde_json::json!([]);
+    std::fs::write(&file, s.to_string()).unwrap();
+    tools::git(&w.repo, &["worktree", "remove", "--force", own.to_str().unwrap()]).unwrap();
+    tools::git(&w.repo, &["branch", "-D", &format!("lala/{id}")]).unwrap();
+    let m = w.open();
+    m.resume();
+    let q = asked(&m, &id, Kind::More);
+    assert!(q.why.contains("own copy of the project is gone"), "{q:?}");
+    assert_eq!(all_files(&w.repo).len(), 1, "only the README");
+}
+
+#[test]
+fn without_git_or_a_commit_a_crew_works_in_the_folder_in_any_language() {
+    let w = world();
+    let (none, empty) = (w.home.with_file_name("none"), w.home.with_file_name("empty"));
+    std::fs::create_dir(&none).unwrap();
+    std::fs::create_dir(&empty).unwrap();
+    tools::git(&empty, &["init", "-q", "-b", "main"]).unwrap();
+    for dir in [&none, &empty] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_lala")).args(["run", dir.to_str().unwrap(), "build", "case-folder"]).env("LALA_HOME", &w.home).env("LC_ALL", "C.utf8").env("LANGUAGE", "de").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let t = Instant::now();
+        while !dir.join("hello.txt").exists() {
+            assert!(t.elapsed() < Duration::from_secs(90), "nobody worked in {}", dir.display());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = c.kill();
+        let _ = c.wait();
+    }
 }
 
 #[test]

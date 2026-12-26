@@ -85,7 +85,9 @@ const projectMenu = (id, el) => menu(el, `More for ${inProject(id).name}`, [
 
 /// What a delete would take with it, in words. Empty when nothing is only here.
 async function only(ids) {
-  const [commits, loose] = (await call("only_here", { ids })) ?? [0, 0], n = (x, one, many) => (x ? `${x} ${x === 1 ? one : many}` : "");
+  const got = await call("only_here", { ids });
+  if (!got) return " Lala couldn't check if there is work here that exists nowhere else. If there is, it goes too.";
+  const [commits, loose] = got, n = (x, one, many) => (x ? `${x} ${x === 1 ? one : many}` : "");
   const all = [n(commits, "commit", "commits"), n(loose, "file nobody committed", "files nobody committed")].filter(Boolean).join(" and ");
   return all ? ` This work exists nowhere else and goes too: ${all}.` : "";
 }
