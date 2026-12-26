@@ -394,6 +394,30 @@ fn a_question_that_was_not_saved_is_asked_again_and_an_open_one_only_once() {
 }
 
 #[test]
+fn a_yes_counts_only_for_the_work_it_was_asked_about() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "case-first");
+    let q = asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    // The next one goes out right after the answer, before Lala has saved anything.
+    let (n, x, once) = (std::sync::Arc::downgrade(&m), id.clone(), std::sync::atomic::AtomicBool::new(false));
+    m.listen(move |_| {
+        let Some(m) = n.upgrade() else { return };
+        if m.session(&x).is_ok_and(|s| s.asks.is_empty()) && !once.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            m.send_ensemble(&x, "build", "case-second", &[]).unwrap();
+        }
+    });
+    m.answer(&id, &q.id, true).unwrap();
+    let q = asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    assert_eq!((m.session(&id).unwrap().run.unwrap().number, saved(&m, &id).0.as_str()), (2, ""), "nobody said yes to the second one yet");
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    assert_eq!((phase(&m, &id), saved(&m, &id).0.as_str()), (Phase::Done, "hello.txt"));
+}
+
+#[test]
 fn a_restart_does_not_forget_that_a_yes_is_needed() {
     // The second time it was started by a Lala that didn't keep this yet.
     for older in [false, true] {

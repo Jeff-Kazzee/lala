@@ -704,7 +704,7 @@ impl Lala {
             _ => a.no.clone(),
         };
         // What an answer leads to is saved together with it, so closing Lala in between loses neither.
-        let a = self.edit(id, |s| {
+        let (a, number) = self.edit(id, |s| {
             let a = s.asks.remove(s.asks.iter().position(|a| a.id == ask)?);
             match a.kind {
                 Kind::End | Kind::More if !yes => if let Some(r) = &mut s.run { r.phase = Phase::Stopped },
@@ -715,7 +715,7 @@ impl Lala {
                 Kind::Lead => s.pending.push(Said { text: format!("You asked: {}\nThe user chose: {}", a.q, label(&a)), pictures: vec![] }),
                 _ => {}
             }
-            Some(a)
+            Some((a, s.run.as_ref().map_or(0, |r| r.number)))
         })?.ok_or("That question was already answered.")?;
         // Keep the question in the chat, so the answer still makes sense later.
         let what = if matches!(a.kind, Kind::Gate | Kind::Memory) { format!(" `{}`", a.why.lines().next().unwrap_or_default().chars().take(300).collect::<String>()) } else { String::new() };
@@ -731,7 +731,7 @@ impl Lala {
             Kind::Plan if yes => self.start(id, Lane::Lead),
             Kind::Plan => self.write_chat(id, "lala", "Okay. Tell me what should be different and I'll change the plan."),
             Kind::Lead => self.start(id, Lane::Lead),
-            Kind::End if yes => self.finish(id, true)?,
+            Kind::End if yes => self.finish(id, number, true)?,
             Kind::End => self.write_chat(id, "lala", "Okay, I left it as it is. Tell me what should change and I'll send it back."),
             Kind::More if yes => {
                 let e = self.get(id)?.run.map(|r| ensemble::load(&self.home.join("ensembles"), &r.ensemble)).transpose()?;
@@ -1214,7 +1214,7 @@ impl Lala {
         self.edit(id, |s| if let Some(r) = &mut s.run { r.clean = clean })?;
         let once = !e.ask_at_end && !clean && e.writes() && own.is_dir() && (!self.accepted(s) || work::loose(&own) != Ok(0));
         if !e.ask_at_end && !once {
-            return self.finish(id, false);
+            return self.finish(id, r.number, false);
         }
         let first = if once { format!("The session's own copy already held work that Lala has no yes for when {} started, so it asks this time. A yes covers that work too. ", e.name) }
             else if own.is_dir() && !self.accepted(s) { "The session's copy already has a commit that Lala has no yes for. A yes covers it too. ".into() } else { String::new() };
@@ -1293,10 +1293,14 @@ impl Lala {
         self.ask(id, Ask { who: e.worker.name.clone(), q: format!("{} used {limit}. Let it go on?", e.name), why, yes: "Let it go on".into(), no: "Stop here".into(), file: has.then_some(last), ..ask(Kind::More) })
     }
 
-    /// The work passed. `yes` is whether the user was asked and accepted it.
-    fn finish(self: &Arc<Self>, id: &str, yes: bool) -> Result<(), String> {
+    /// The work of run `number` passed. `yes` is whether the user was asked and accepted it.
+    fn finish(self: &Arc<Self>, id: &str, number: u32, yes: bool) -> Result<(), String> {
         let s = self.get(id)?;
         let r = s.run.clone().ok_or("There is nothing to finish.")?;
+        // Another ensemble has taken the work over. It asks about all of it.
+        if r.number != number {
+            return Ok(());
+        }
         let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?.called(s.crew(&r.ensemble));
         let own = self.own(id);
         let mut line = format!("{} finished in {} {}.", e.name, r.round, if r.round == 1 { "round" } else { "rounds" });
@@ -1321,7 +1325,7 @@ impl Lala {
         if agreed && own.is_dir() {
             self.agree(id)?;
         }
-        self.edit(id, |s| if let Some(r) = &mut s.run { r.phase = Phase::Done })?;
+        self.edit(id, |s| if let Some(r) = s.run.as_mut().filter(|r| r.number == number) { r.phase = Phase::Done })?;
         self.write_chat(id, "note", &line);
         let report = if self.dir(id).join("evidence/report.md").is_file() { " Its report is evidence/report.md in the session folder." } else { "" };
         // A session started without the lead stays that way until the user talks to it.
