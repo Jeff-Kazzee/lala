@@ -2,10 +2,10 @@
 use crate::guard::Rule;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Project {
@@ -319,7 +319,7 @@ pub fn open_db(path: &Path) -> Result<(Connection, bool), String> {
         return Ok((c, false));
     }
     // An old or damaged one is replaced as a whole.
-    drop_db(path);
+    drop_db(path)?;
     let new = || {
         let (c, _) = open()?;
         c.execute_batch(&format!(
@@ -328,6 +328,7 @@ pub fn open_db(path: &Path) -> Result<(Connection, bool), String> {
              CREATE INDEX usage_at ON usage(at);
              CREATE TABLE cache(key TEXT PRIMARY KEY, at INTEGER, body TEXT);
              CREATE VIRTUAL TABLE chat USING fts5(session UNINDEXED, text, tokenize='porter unicode61');
+             CREATE TABLE todo(session TEXT, at INTEGER);
              PRAGMA user_version = {SHAPE};"
         ))?;
         Ok((c, true))
@@ -335,11 +336,23 @@ pub fn open_db(path: &Path) -> Result<(Connection, bool), String> {
     new().map_err(|e: rusqlite::Error| format!("Couldn't open {}: {e}", path.display()))
 }
 
-/// Throw a database away, and the damaged one that version 0.1.0 put aside. They only hold copies. The file itself goes last,
-/// so when this is cut short, the next start does it again.
-pub fn drop_db(path: &Path) {
-    for end in ["damaged", "db-journal", "db-wal", "db-shm", "db"] {
-        let _ = std::fs::remove_file(path.with_extension(end));
+/// Throw a database away. It only holds copies. The file itself goes last, so when this is cut short, the next start does it again.
+pub fn drop_db(path: &Path) -> Result<(), String> {
+    ["db-journal", "db-wal", "db-shm", "db"].iter().try_for_each(|end| remove(&path.with_extension(end)))
+}
+
+/// Remove a file if it is there. On Windows a virus scanner or a backup can hold it for a moment, so this tries for two seconds.
+pub fn remove(file: &Path) -> Result<(), String> {
+    let start = Instant::now();
+    loop {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) if start.elapsed() > Duration::from_secs(2) => {
+                return Err(format!("Lala has to make {} again and can't remove it, because another program is using it. Close that program or restart the computer, then open Lala again. ({e})", file.display()));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            Ok(()) => return Ok(()),
+        }
     }
 }
 
@@ -352,4 +365,21 @@ pub fn add_usage(c: &Connection, u: &Used) {
 
 pub fn add_text(c: &Connection, session: &str, text: &str) {
     let _ = c.execute("INSERT INTO chat VALUES(?1,?2)", params![session, text]);
+}
+
+/// Search doesn't know this session's chat yet. `fill_next` adds it.
+pub fn fill_later(c: &Connection, session: &str, at: u64) {
+    let _ = c.execute("INSERT INTO todo VALUES(?1,?2)", params![session, at as i64]);
+}
+
+/// Add the newest chat that search doesn't know yet. False when there is none left.
+pub fn fill_next(c: &Connection, sessions: &Path) -> bool {
+    let Ok(id) = c.query_row("SELECT session FROM todo ORDER BY at DESC LIMIT 1", [], |r| r.get::<_, String>(0)) else { return false };
+    let add = || {
+        let t = c.unchecked_transaction()?;
+        read_lines::<Message>(&sessions.join(&id).join("chat.jsonl")).iter().for_each(|m| add_text(&t, &id, &m.text));
+        t.execute("DELETE FROM todo WHERE session = ?1", [&id])?;
+        t.commit()
+    };
+    add().is_ok()
 }

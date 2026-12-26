@@ -187,3 +187,56 @@ fn an_update_makes_the_database_again_and_leaves_nothing_of_the_old_one() {
         }
     }
 }
+
+#[test]
+fn a_database_that_is_in_use_is_never_opened_as_it_is() {
+    let word = "pretend-word";
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    // A folder in the place of a file can't be removed like one, on every system.
+    let hold = |f: &str| { let _ = std::fs::remove_file(home.join(f)); std::fs::create_dir(home.join(f)).unwrap() };
+    let let_go = |f: &str| std::fs::remove_dir(home.join(f)).unwrap();
+    for f in ["lala.db", "lala.db-wal"] {
+        left_by_0_1_0(home, "lala", word);
+        hold(f);
+        let e = Lala::open(home).err().unwrap();
+        assert!(e.contains(&home.join(f).display().to_string()) && e.contains("another program is using it"), "{e}");
+        // Held for a moment only: the start waits for it.
+        std::thread::scope(|s| {
+            s.spawn(|| { std::thread::sleep(std::time::Duration::from_millis(300)); let_go(f) });
+            drop(Lala::open(home).unwrap());
+        });
+        assert!(!holds(&home.join("lala.db"), word) && !home.join("lala.damaged").exists());
+    }
+    // An old copy that is held doesn't stop anyone, and goes at a later start.
+    let old = ["lala.damaged", "mazu.damaged", "mazu.db-wal"];
+    old.iter().for_each(|f| hold(f));
+    drop(Lala::open(home).unwrap());
+    old.iter().for_each(|f| let_go(f));
+    old.iter().for_each(|f| std::fs::write(home.join(f), word).unwrap());
+    drop(Lala::open(home).unwrap());
+    old.iter().for_each(|f| assert!(!home.join(f).exists(), "{f}"));
+}
+
+#[test]
+fn search_goes_on_filling_where_it_stopped() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    for s in ["old", "new"] {
+        std::fs::create_dir_all(home.join("sessions").join(s)).unwrap();
+        store::write_json(&home.join("sessions").join(s).join("session.json"), &store::Session { id: s.into(), title: "T".into(), updated: (s == "new").into(), ..Default::default() }).unwrap();
+        store::append(&home.join("sessions").join(s).join("chat.jsonl"), &store::Message { at: 1, who: "you".into(), text: "find the pagoda".into(), pictures: vec![] }).unwrap();
+    }
+    // A start that is stopped after the newest chat.
+    let (c, _) = store::open_db(&home.join("lala.db")).unwrap();
+    store::fill_later(&c, "old", 0);
+    store::fill_later(&c, "new", 1);
+    c.execute_batch("COMMIT").unwrap();
+    assert!(store::fill_next(&c, &home.join("sessions")));
+    let known: String = c.query_row("SELECT group_concat(session) FROM chat", [], |r| r.get(0)).unwrap();
+    assert_eq!(known, "new");
+    drop(c);
+    let mut found = Lala::open(home).unwrap().search("pagoda");
+    found.sort();
+    assert_eq!(found, ["new", "old"]);
+}
