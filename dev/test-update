@@ -1,0 +1,15 @@
+#!/bin/sh
+# Let the real version 0.1.0 fill a folder and kill it there, then open that folder with this version. Run dev/test first: it fetches the pinned Pi.
+cd "$(dirname "$0")/.." && rm -rf .cache/old && mkdir -p .cache/old/tmp || exit 1
+git archive v0.1.0 | tar -x -C .cache/old && cp cli/tests/update.rs .cache/old/cli/tests/ || exit 1
+dev/run bash -uc '
+  export LALA_PI=/work/.cache/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js CARGO_TARGET_DIR=/work/target TMPDIR=/work/.cache/old/tmp
+  # Both versions have the same name for Cargo, so nothing built from one may be left for the other.
+  cargo clean -p lala-core -p lala-cli
+  (cd .cache/old && cargo test -p lala-cli --test update -- --ignored leave_a_folder_behind) # it ends by being killed
+  cargo clean -p lala-core -p lala-cli
+  test -f $TMPDIR/left.json && cargo test -p lala-cli --test update -- --ignored open_that_folder
+'
+done=$?
+rm -rf .cache/old
+exit $done

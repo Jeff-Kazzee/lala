@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use store::{Ask, Choice, Kind, Message, Mode, Phase, Project, Run, Said, Session, Used, new_id, now};
 
 #[derive(Serialize, Clone, Debug)]
@@ -205,7 +205,7 @@ impl Lala {
         let old = home.join("mazu.db");
         let was_old = old.exists();
         if was_old {
-            store::drop_db(&home.join("lala.db"));
+            store::drop_db(&home.join("lala.db"))?;
         }
         let (db, fresh) = store::open_db(&home.join("lala.db"))?;
         let mut book = Book { projects: store::read_json(&home.join("projects.json")).unwrap_or_default(), ..Default::default() };
@@ -236,18 +236,21 @@ impl Lala {
                 r.resume = true;
             }
             if fresh {
-                store::read_lines::<Message>(&d.path().join("chat.jsonl")).iter().for_each(|m| store::add_text(&db, &s.id, &m.text));
+                store::fill_later(&db, &s.id, s.updated);
                 store::read_lines::<Used>(&d.path().join("usage.jsonl")).iter().for_each(|u| store::add_usage(&db, u));
             }
             book.sessions.insert(s.id.clone(), s);
         }
         if fresh {
             store::read_lines::<Used>(&home.join("usage.jsonl")).iter().for_each(|u| store::add_usage(&db, u));
+            db.execute_batch("COMMIT").map_err(|e| format!("Couldn't fill {}: {e}", home.join("lala.db").display()))?;
         }
-        if was_old {
-            store::drop_db(&old);
+        // What an older version left behind. If something holds one of these now, a later start removes it.
+        let _ = store::drop_db(&old);
+        for f in ["lala.damaged", "mazu.damaged"] {
+            let _ = store::remove(&home.join(f));
         }
-        Ok(Arc::new(Lala {
+        let m = Arc::new(Lala {
             settings: Mutex::new(store::read_json(&home.join("settings.json")).unwrap_or_default()),
             guard: Mutex::new(()),
             lines: Mutex::default(),
@@ -264,7 +267,20 @@ impl Lala {
             listener: Mutex::default(),
             closing: AtomicBool::new(false),
             _lock: lock,
-        }))
+        });
+        // Very many chats take a minute or more. After a second the rest goes on behind the open window.
+        let next = |m: &Lala| store::fill_next(&hold(&m.db), &m.home.join("sessions"));
+        let start = Instant::now();
+        while next(&m) {
+            if start.elapsed() > Duration::from_secs(1) {
+                let m = Arc::downgrade(&m);
+                std::thread::spawn(move || while m.upgrade().is_some_and(|m| next(&m)) {
+                    std::thread::sleep(Duration::from_millis(10)); // let the others have the database too
+                });
+                break;
+            }
+        }
+        Ok(m)
     }
 
     pub fn listen(&self, f: impl Fn(Event) + Send + Sync + 'static) {

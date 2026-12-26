@@ -2,10 +2,10 @@
 use crate::guard::Rule;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Project {
@@ -313,37 +313,56 @@ pub fn read_lines<T: DeserializeOwned>(path: &Path) -> Vec<T> {
     std::fs::read_to_string(path).unwrap_or_default().split('\n').filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
-/// Raise this when the tables change. They are only copies, so they are made again from the files.
-const SHAPE: i64 = 2;
+/// Raise this when the tables change, or what may be in them. They are only copies, so the file is made again from the others.
+const SHAPE: i64 = 3;
 
+/// The second answer is true when the tables are new and empty. Fill them and then COMMIT: a start that is cut short before
+/// that leaves nothing that counts, and the next one begins again.
 pub fn open_db(path: &Path) -> Result<(Connection, bool), String> {
-    let open = || -> rusqlite::Result<(Connection, bool)> {
+    let open = || -> rusqlite::Result<(Connection, i64)> {
         let c = Connection::open(path)?;
         c.pragma_update(None, "journal_mode", "WAL")?;
-        let shape: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if shape != SHAPE {
-            c.execute_batch(&format!(
-                "DROP TABLE IF EXISTS usage; DROP TABLE IF EXISTS cache; DROP TABLE IF EXISTS chat;
-                 CREATE TABLE usage(at INTEGER, project TEXT, session TEXT, who TEXT, provider TEXT, model TEXT, plan INTEGER, input INTEGER, cached INTEGER, output INTEGER, cost REAL);
-                 CREATE INDEX usage_at ON usage(at);
-                 CREATE TABLE cache(key TEXT PRIMARY KEY, at INTEGER, body TEXT);
-                 CREATE VIRTUAL TABLE chat USING fts5(session UNINDEXED, text, tokenize='porter unicode61');
-                 PRAGMA user_version = {SHAPE};"
-            ))?;
-        }
-        Ok((c, shape != SHAPE))
+        let shape = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        Ok((c, shape))
     };
-    // The database only holds copies, so a damaged one is replaced and filled again from the files.
-    open().or_else(|_| {
-        let _ = std::fs::rename(path, path.with_extension("damaged"));
-        open()
-    }).map_err(|e| format!("Couldn't open {}: {e}", path.display()))
+    if let Ok((c, SHAPE)) = open() {
+        return Ok((c, false));
+    }
+    // An old or damaged one is replaced as a whole.
+    drop_db(path)?;
+    let new = || {
+        let (c, _) = open()?;
+        c.execute_batch(&format!(
+            "BEGIN;
+             CREATE TABLE usage(at INTEGER, project TEXT, session TEXT, who TEXT, provider TEXT, model TEXT, plan INTEGER, input INTEGER, cached INTEGER, output INTEGER, cost REAL);
+             CREATE INDEX usage_at ON usage(at);
+             CREATE TABLE cache(key TEXT PRIMARY KEY, at INTEGER, body TEXT);
+             CREATE VIRTUAL TABLE chat USING fts5(session UNINDEXED, text, tokenize='porter unicode61');
+             CREATE TABLE todo(session TEXT, at INTEGER);
+             PRAGMA user_version = {SHAPE};"
+        ))?;
+        Ok((c, true))
+    };
+    new().map_err(|e: rusqlite::Error| format!("Couldn't open {}: {e}", path.display()))
 }
 
-/// Throw a database away. It only holds copies.
-pub fn drop_db(path: &Path) {
-    for end in ["db-wal", "db-shm", "db"] {
-        let _ = std::fs::remove_file(path.with_extension(end));
+/// Throw a database away. It only holds copies. The file itself goes last, so when this is cut short, the next start does it again.
+pub fn drop_db(path: &Path) -> Result<(), String> {
+    ["db-journal", "db-wal", "db-shm", "db"].iter().try_for_each(|end| remove(&path.with_extension(end)))
+}
+
+/// Remove a file if it is there. On Windows a virus scanner or a backup can hold it for a moment, so this tries for two seconds.
+pub fn remove(file: &Path) -> Result<(), String> {
+    let start = Instant::now();
+    loop {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) if start.elapsed() > Duration::from_secs(2) => {
+                return Err(format!("Lala has to make {} again and can't remove it, because another program is using it. Close that program or restart the computer, then open Lala again. ({e})", file.display()));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            Ok(()) => return Ok(()),
+        }
     }
 }
 
@@ -356,4 +375,21 @@ pub fn add_usage(c: &Connection, u: &Used) {
 
 pub fn add_text(c: &Connection, session: &str, text: &str) {
     let _ = c.execute("INSERT INTO chat VALUES(?1,?2)", params![session, text]);
+}
+
+/// Search doesn't know this session's chat yet. `fill_next` adds it.
+pub fn fill_later(c: &Connection, session: &str, at: u64) {
+    let _ = c.execute("INSERT INTO todo VALUES(?1,?2)", params![session, at as i64]);
+}
+
+/// Add the newest chat that search doesn't know yet. False when there is none left.
+pub fn fill_next(c: &Connection, sessions: &Path) -> bool {
+    let Ok(id) = c.query_row("SELECT session FROM todo ORDER BY at DESC LIMIT 1", [], |r| r.get::<_, String>(0)) else { return false };
+    let add = || {
+        let t = c.unchecked_transaction()?;
+        read_lines::<Message>(&sessions.join(&id).join("chat.jsonl")).iter().for_each(|m| add_text(&t, &id, &m.text));
+        t.execute("DELETE FROM todo WHERE session = ?1", [&id])?;
+        t.commit()
+    };
+    add().is_ok()
 }
