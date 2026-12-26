@@ -43,7 +43,7 @@ const plan = (m, tools, ask) => {
     const does = all.match(/does <(.+?)>/s);
     if (does) steps.push(["bash", { command: does[1] }]);
     if (all.includes("hide")) steps.push(["bash", { command: "node task.mjs \u202e1" }]);
-    if (all.includes("push")) steps.push(["bash", { command: "git push origin HEAD" }]);
+    if (all.replace(does?.[0], "").includes("push")) steps.push(["bash", { command: "git push origin HEAD" }]);
     if (all.includes("slow") && !(seen[key + "slow"] ??= 0)) steps.push(["bash", { command: "sleep 47" }]);
     if (all.includes("draft")) for (const f of ["post.md", "round-1.md"]) steps.push(["write", { path: text(m[0]).match(/notes are in (.*?)\. A draft/)[1] + "/evidence/" + f, content: "Once upon a time\n" }]);
     if (all.includes("unignore")) steps.push(["write", { path: ".gitignore", content: "" }], ["bash", { command: "git add -A" }]);

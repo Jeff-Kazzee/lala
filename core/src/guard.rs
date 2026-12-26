@@ -66,11 +66,72 @@ pub(crate) fn judge_may(mode: Mode, g: &Value) -> bool {
     mode == Mode::Auto && serde_json::from_value::<What>(g["kind"].clone()).is_ok() && g["judged"]["safe"] == true
 }
 
-/// A call that may take commits out of the session's copy. Looking for the words finds too many, which only costs a look at the
-/// history. Rebase isn't one of them: it is how something is taken out of there.
-pub(crate) fn shares(call: &str) -> bool {
-    let call = call.to_ascii_lowercase();
-    ["push", "merge", "pull", "cherry-pick"].iter().any(|w| call.contains(w))
+/// What the git commands in a call do with commits, as far as the words tell. A word too many only costs a look at the history.
+#[derive(Default)]
+pub(crate) struct Moves {
+    /// Makes a commit out of files, or might.
+    makes: bool,
+    /// Moves the branch of the folder it runs in.
+    moves: bool,
+    /// Takes commits to another branch or away.
+    sends: bool,
+    /// Lala doesn't know this one, so it could do anything.
+    unknown: bool,
+    /// The words around those that move or send. Some of them name commits.
+    pub(crate) names: Vec<String>,
+}
+
+impl Moves {
+    pub(crate) fn of(call: &str) -> Self {
+        const NOTHING: &str = " add apply blame branch cat-file check-ignore clean config describe diff diff-tree fetch for-each-ref gc grep help init log ls-files ls-remote ls-tree merge-base mv reflog remote restore rev-list rev-parse rm shortlog show show-ref status tag version ";
+        const MAKES: &str = " am commit commit-tree fast-import filter-branch filter-repo stash ";
+        const MOVES: &str = " checkout cherry-pick merge pull rebase reset revert switch ";
+        const SENDS: &str = " push send-pack subtree symbolic-ref update-ref ";
+        // Other programs push too.
+        let mut m = Moves { unknown: call.to_ascii_lowercase().contains("push"), ..Default::default() };
+        for part in call.replace("\\\r\n", " ").replace("\\\n", " ").split([';', '|', '&', '\r', '\n', '(', ')', '`', '<', '>']) {
+            let words: Vec<&str> = part.split(|c: char| c.is_whitespace() || c == '"' || c == '\'').filter(|w| !w.is_empty()).collect();
+            let git = |w: &str| matches!(w.rsplit(['/', '\\']).next().unwrap_or(w).to_ascii_lowercase().as_str(), "git" | "git.exe");
+            // Some move another branch when told to. Right after "git" a -C is only a folder.
+            let options: Vec<&str> = words.iter().enumerate().filter(|(i, _)| *i > 0 && !git(words[i - 1])).map(|(_, w)| *w).collect();
+            let told = |letters: &[char]| options.iter().any(|a| a.starts_with("--force") || a.starts_with('-') && !a.starts_with("--") && a.contains(letters));
+            let (branch, checkout, fetch) = (told(&['f', 'M', 'C']), told(&['B', 'C']), words.iter().any(|a| a.contains(':')));
+            let mut names = false;
+            for (i, _) in words.iter().enumerate().filter(|(_, w)| git(w)) {
+                // What stands before the command are options, and some of them take a word.
+                let mut args = words[i + 1..].iter();
+                let mut command = *args.next().unwrap_or(&"");
+                while command.starts_with('-') {
+                    if matches!(command, "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env") {
+                        args.next();
+                    }
+                    command = args.next().unwrap_or(&"");
+                }
+                let is = |list: &str| list.contains(&format!(" {command} "));
+                let sends = is(SENDS) || command == "branch" && branch || matches!(command, "checkout" | "switch") && checkout || command == "fetch" && fetch;
+                m.sends |= sends;
+                let odd = command.is_empty() || ![NOTHING, MAKES, MOVES, SENDS].iter().any(|l| is(l));
+                m.makes |= is(MAKES) || odd;
+                m.moves |= is(MOVES);
+                m.unknown |= odd;
+                names |= sends || is(MOVES);
+            }
+            if names {
+                m.names.extend(words.iter().map(|w| w.to_string()));
+            }
+        }
+        m
+    }
+
+    /// Whether commits may leave the session's copy. `theirs` is a call that touches the user's own folder.
+    pub(crate) fn leaves(&self, theirs: bool) -> bool {
+        self.sends || self.unknown || theirs && (self.makes || self.moves)
+    }
+
+    /// A commit is made and leaves in the same call, so there is no moment to look at it.
+    fn at_once(&self, theirs: bool) -> bool {
+        self.makes && (self.sends || theirs && self.moves)
+    }
 }
 
 impl Lala {
@@ -125,8 +186,12 @@ impl Lala {
         let s = self.session(id).unwrap_or_default();
         let kind = serde_json::from_value::<What>(call["kind"].clone()).ok();
         let text = call["text"].as_str().unwrap_or_default();
+        let (moves, theirs) = (Moves::of(text), call["theirs"] == true);
+        if kind == Some(What::Run) && moves.at_once(theirs) && self.own(id).is_dir() {
+            return json!({ "no": "Lala looks at new commits before they leave the session's copy, so this can't be one call. Make the commit first. Then send it on in a call of its own. If this sends nothing, leave the words of that git command out." });
+        }
         // What was always allowed is the command. That files git ignores would go out with it, nobody has said yes to.
-        let hides = shares(text) && self.exposed(&s) != Ok(vec![]);
+        let hides = moves.leaves(theirs) && self.exposed(&s, &moves.names) != Ok(vec![]);
         let rules: Vec<String> = self.allowed().into_iter().filter(|r| !hides && r.project.as_ref().is_none_or(|p| *p == s.project) && kind.is_some_and(|k| r.fits(k, text))).map(|r| r.text).collect();
         json!({ "rules": rules, "asked": self.words(id) })
     }
@@ -146,6 +211,30 @@ mod tests {
         for g in [json!({ "judged": { "safe": true } }), json!({ "kind": "settings", "judged": { "safe": true } }), json!({ "kind": "run", "judged": { "safe": false } }), json!({ "kind": "run", "judged": { "safe": "true" } }), json!({ "kind": "run" })] {
             assert!(!judge_may(Mode::Auto, &g), "{g}");
         }
+    }
+
+    #[test]
+    fn commits_leave_only_by_a_command_that_lala_can_look_at_first() {
+        // What stays in the copy, what leaves it, and what leaves only when it touches the user's own folder.
+        for (call, copy, theirs) in [
+            ("cargo test", false, false), ("git add -f .env && git commit -m one", false, true), ("git status && git diff > a.patch", false, false),
+            ("git rebase -i HEAD~3", false, true), ("git reset --soft HEAD~2", false, true), ("git merge origin/main", false, true), ("git fetch origin main", false, false),
+            ("git branch --show-current", false, false), ("git checkout -b next", false, true), ("git -C /x checkout next", false, true), ("cat .github/x.yml", false, false),
+            ("git push", true, true), ("git -C /x -c a.b=c --no-pager push", true, true), ("/usr/bin/git push", true, true), (r"C:\Git\bin\git.exe push", true, true), ("sh -c 'git push'", true, true),
+            ("git update-ref refs/heads/main HEAD", true, true), ("git branch -f main", true, true), ("git branch --force main", true, true), ("git checkout -qB main", true, true), ("git switch -C main", true, true),
+            ("git fetch . HEAD:main", true, true), ("git -c alias.x=send-pack x", true, true), ("git bundle create a HEAD", true, true), ("git up", true, true), ("git send-pack origin HEAD", true, true), ("echo send-pack | xargs git", true, true), ("gh repo create --source . --push", true, true),
+        ] {
+            assert_eq!((Moves::of(call).leaves(false), Moves::of(call).leaves(true)), (copy, theirs), "{call}");
+        }
+        for (call, copy, theirs) in [
+            ("git add -A && git commit -m one && git push", true, true), ("git commit -qm one\ngit update-ref refs/heads/main HEAD", true, true), ("git commit \\\n -m one; git push", true, true), ("git -c user.name='A B' commit -m one && git push", true, true), ("bash -c \"git commit -m x && git push\"", true, true),
+            ("git commit -m one && git -C /x merge next", false, true), ("git commit -m one", false, false), ("git fetch && git rebase origin/main && git push", false, false), ("git push && git push --tags", false, false),
+        ] {
+            assert_eq!((Moves::of(call).at_once(false), Moves::of(call).at_once(true)), (copy, theirs), "{call}");
+        }
+        assert_eq!(Moves::of("git log a && git push origin next:main").names, ["git", "push", "origin", "next:main"]);
+        let long = std::time::Instant::now();
+        assert!(Moves::of(&"git branch git push x ".repeat(20_000)).leaves(false) && long.elapsed().as_secs() < 5);
     }
 
     #[test]

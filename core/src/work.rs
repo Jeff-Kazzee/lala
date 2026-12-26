@@ -144,8 +144,9 @@ fn astray(dir: &Path, id: &str) -> Result<usize, String> {
 
 /// Files git ignores that a session's work holds all the same: in any commit since it began, also when a later one deleted
 /// them, or in what the next commit would take in. One the project already had at the beginning is the user's own choice.
-/// `before` is what git ignored in the copy when the last crew started. Each file is its content's name in git and its path.
-fn unhidden(own: &Path, project: &Path, id: &str, base: &str, before: &str) -> Result<Vec<String>, String> {
+/// `before` is what git ignored in the copy when the last crew started, and `names` are words that may name more commits to look
+/// at. Each file is its content's name in git and its path.
+fn unhidden(own: &Path, project: &Path, id: &str, base: &str, before: &str, names: &[String]) -> Result<Vec<String>, String> {
     // An agent can make git show another commit in the place of the real one, but the real one is what gets shared.
     const REAL: (&str, &str) = ("GIT_NO_REPLACE_OBJECTS", "1");
     let now = snapshot(own)?;
@@ -153,6 +154,16 @@ fn unhidden(own: &Path, project: &Path, id: &str, base: &str, before: &str) -> R
     // The branch can be ahead of the copy, and it is what gets shared.
     let tip = tools::git(own, &["rev-parse", "--verify", &format!("refs/heads/{}", branch(own, id))]).ok();
     list.extend(tip.as_deref());
+    let more = if names.is_empty() { String::new() } else {
+        let ask = names.iter().flat_map(|n| n.split(':')).flat_map(|n| n.split("..")).map(|n| format!("{}^{{commit}}\n", n.trim_start_matches(['+', '.']))).collect();
+        tools::git_fed(own, &["cat-file", "--batch-check=%(objecttype) %(objectname)"], &[REAL], ask).map_err(|e| e.1)?
+    };
+    list.extend(more.lines().filter_map(|l| l.strip_prefix("commit ")));
+    for (all, options) in [("--branches", ["--all", "--mirror", "--branches"]), ("--tags", ["--tags", "--mirror", "--follow-tags"])] {
+        if names.iter().any(|n| options.contains(&n.as_str())) {
+            list.push(all);
+        }
+    }
     list.extend(["--not", base]);
     let commits = tools::git_with(own, &list, &[REAL])?;
     // A merge is compared with each of its parents.
@@ -414,15 +425,15 @@ impl Lala {
         self.edit(id, |s| s.agreed = Some(head))
     }
 
-    /// Files git ignores that a session's work holds, without those the user said may stay.
-    pub(crate) fn exposed(&self, s: &Session) -> Result<Vec<String>, String> {
+    /// Files git ignores that a session's work holds, or the commits that `names` name, without those the user said may stay.
+    pub(crate) fn exposed(&self, s: &Session, names: &[String]) -> Result<Vec<String>, String> {
         let (own, dir) = (self.own(&s.id), self.dir(&s.id));
         if !own.is_dir() {
             return Ok(vec![]);
         }
         let base = s.base.as_ref().ok_or("There is no commit to start from.")?;
         let project = self.project(&s.project)?.path;
-        let mut found = unhidden(&own, Path::new(&project), &s.id, base, &std::fs::read_to_string(dir.join("ignored")).unwrap_or_default())?;
+        let mut found = unhidden(&own, Path::new(&project), &s.id, base, &std::fs::read_to_string(dir.join("ignored")).unwrap_or_default(), names)?;
         let stay: HashSet<String> = store::read_json(&dir.join(STAY)).unwrap_or_default();
         found.retain(|f| !stay.contains(f));
         Ok(found)
@@ -443,7 +454,7 @@ impl Lala {
     /// and after a yes the same button works.
     fn told(&self, id: &str) -> Result<(), String> {
         let s = self.get(id)?;
-        let found = self.exposed(&s);
+        let found = self.exposed(&s, &[]);
         if let Err(e) = &found {
             return Err(format!("Nothing was done, because Lala couldn't check this work for files Git ignores. {e}"));
         }
@@ -461,7 +472,7 @@ impl Lala {
 
     /// The user said yes to a question from `told`. If other files are there by now, it is asked again.
     pub(crate) fn keep_ignored(&self, id: &str, a: &Ask) -> Result<(), String> {
-        let found = self.exposed(&self.get(id)?);
+        let found = self.exposed(&self.get(id)?, &[]);
         if about(&found) == a.about {
             return self.may_stay(id, found?);
         }

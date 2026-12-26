@@ -787,7 +787,8 @@ impl Lala {
         let asked = g["what"].as_str().unwrap_or_default().replace("\r\n", "\n");
         let (what, said) = (pi::seen(&asked), pi::seen(&pi::plain(g["judged"]["why"].as_str().unwrap_or_default())));
         // The judge sees only the command, not what goes out with it.
-        let warning = if guard::shares(&asked) { work::warning(&self.exposed(&s)).replace('`', "") } else { String::new() };
+        let moves = guard::Moves::of(&asked);
+        let warning = if moves.leaves(g["theirs"] == true) { work::warning(&self.exposed(&s, &moves.names)).replace('`', "") } else { String::new() };
         if warning.is_empty() && guard::judge_may(s.mode, g) {
             if g["loud"] == true {
                 let line: String = what.lines().next().unwrap_or_default().chars().take(200).collect();
@@ -1230,7 +1231,7 @@ impl Lala {
     /// that is at this step and has no question comes by again.
     fn decide(self: &Arc<Self>, s: &Session, r: &Run, e: &Ensemble) -> Result<(), String> {
         let (id, own) = (s.id.as_str(), self.own(&s.id));
-        let found = self.exposed(s);
+        let found = self.exposed(s, &[]);
         let warning = work::warning(&found);
         let once = !e.ask_at_end && e.writes() && own.is_dir() && (!warning.is_empty() || !r.clean && (!self.accepted(s) || work::loose(&own) != Ok(0)));
         if !e.ask_at_end && !once {
@@ -1328,7 +1329,7 @@ impl Lala {
         let own = self.own(id);
         if let Some(a) = yes {
             // Look again. The copy may have changed since, or an older version of Lala asked without naming them.
-            let found = self.exposed(&s);
+            let found = self.exposed(&s, &[]);
             if work::about(&found).is_some_and(|x| a.about.as_ref() != Some(&x)) {
                 self.write_chat(id, "note", "Nothing was saved yet. Lala looked again and found something the question didn't name.");
                 return self.decide(&s, &r, &e);

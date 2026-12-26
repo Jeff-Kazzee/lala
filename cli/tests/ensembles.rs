@@ -275,6 +275,20 @@ fn a_rule_the_user_has_not_committed_counts_too() {
 }
 
 #[test]
+fn a_rule_from_the_beginning_counts_when_everyone_has_taken_it_out() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    quiet(&m);
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", &format!("does <git rm -q .gitignore && {FORGETS}> case-old-rule")).unwrap();
+    let q = named(&m, &id, &[".env"]);
+    m.answer(&id, &q.id, false).unwrap();
+    std::fs::remove_file(w.repo.join(".gitignore")).unwrap();
+    assert!(m.push(&id).is_err());
+    assert!(m.session(&id).unwrap().asks.iter().any(|a| a.kind == Kind::Ignored && a.why.contains("`.env`")));
+}
+
+#[test]
 fn a_yes_covers_the_ignored_files_it_named_and_no_others() {
     let w = world();
     ignoring(&w);
@@ -411,7 +425,7 @@ fn a_crew_that_only_reads_says_so_and_a_push_of_its_own_waits_for_the_user() {
         let q = named(&m, &id, &[".env"]);
         m.answer(&id, &q.id, false).unwrap();
         // Bringing it into the user's own branch is no different.
-        m.send_ensemble(&id, "build", &format!("does <git -C '{}' merge -q lala/{id}> case-brings-{rule}", w.repo.display()), &[]).unwrap();
+        m.send_ensemble(&id, "build", &format!("does <git -C $LALA_PROJECT merge -q lala/{id}> case-brings-{rule}"), &[]).unwrap();
         let q = asked(&m, &id, Kind::Gate);
         assert!(q.why.contains("merge -q") && q.note.starts_with("Look first: this work holds .env,"), "{q:?}");
         m.answer(&id, &q.id, false).unwrap();
@@ -419,6 +433,53 @@ fn a_crew_that_only_reads_says_so_and_a_push_of_its_own_waits_for_the_user() {
     }
     assert_eq!(tools::git(&w.repo, &["ls-remote", "origin"]).unwrap(), "");
     assert!(!tools::git(&w.repo, &["log", "-p", "main"]).unwrap().contains(KEY));
+}
+
+#[test]
+fn an_ignored_file_can_not_leave_by_another_command_either() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    let main = tools::git(&w.repo, &["rev-parse", "main"]).unwrap();
+    let still = |why: &str| assert!(tools::git(&w.repo, &["rev-parse", "main"]).unwrap() == main && tools::git(&w.repo, &["ls-remote", "origin"]).unwrap().is_empty(), "{why}");
+    // Made and sent in one call. The judge would say yes and so does a rule, but there was nothing to look at yet.
+    let out = ["git push origin HEAD", "git update-ref refs/heads/main HEAD"];
+    for (n, send) in out.iter().enumerate() {
+        let all = format!("{FORGETS} && {send}");
+        m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: all.clone(), project: None }).unwrap();
+        let id = m.new_run(&p, "build", &format!("does <{all}> case-at-once-{n}")).unwrap();
+        until(&m, &id, "everyone to rest", |m| !m.busy());
+        let q = m.session(&id).unwrap().asks.remove(0);
+        assert!(q.kind == Kind::End && !q.why.contains(".env") && !leaks(&w, &id), "it didn't run, and nobody had to answer: {q:?}");
+        still(send);
+    }
+    // In steps, each one is looked at. So is a branch that is only named, also when a rule allows the command.
+    let id = m.new_run(&p, "build", &format!("does <{FORGETS} && git branch aside && git reset -q --hard HEAD~2> case-aside")).unwrap();
+    let q = asked(&m, &id, Kind::End);
+    assert!(!q.why.contains("Look first"), "the session's own branch is clean: {q:?}");
+    m.answer(&id, &q.id, false).unwrap();
+    for (n, send) in ["git push origin aside", "git push origin HEAD aside:other", "git push --all origin", "git update-ref refs/heads/main aside", "git branch -f other aside"].iter().enumerate() {
+        m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: send.to_string(), project: None }).unwrap();
+        m.send_ensemble(&id, "build", &format!("does <{send}> case-aside-{n}"), &[]).unwrap();
+        let q = asked(&m, &id, Kind::Gate);
+        assert!(q.why == *send && q.note.starts_with("Look first: this work holds .env,") && q.always.is_none(), "{q:?}");
+        m.answer(&id, &q.id, false).unwrap();
+        let q = asked(&m, &id, Kind::End);
+        m.answer(&id, &q.id, false).unwrap();
+        still(send);
+    }
+}
+
+#[test]
+fn work_without_ignored_files_is_sent_as_before() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "build", "does <git add hello.txt && git commit -q -m one> you may push case-sent").unwrap();
+    let q = asked(&m, &id, Kind::End);
+    assert!(!q.why.contains("Look first") && m.session(&id).unwrap().asks.len() == 1);
+    assert!(tools::git(&w.repo, &["ls-remote", "origin"]).unwrap().contains(&id), "the judge let the push go");
 }
 
 /// Send the quiet crew again. Whether it asked at the end, with what it said.
