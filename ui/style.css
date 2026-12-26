@@ -142,7 +142,7 @@ button.row:hover{background:var(--panel)}
 .pic img{display:block;max-width:100%;max-height:220px;border-radius:6px}
 .ran{max-width:620px;margin:0 0 18px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;max-height:320px;overflow-y:auto}
 .plug-line{white-space:pre-wrap;margin-bottom:8px}
-.aside{max-width:620px;margin:0 0 18px;color:var(--soft);font-size:16px;overflow-wrap:anywhere}
+.aside{max-width:620px;margin:6px 0 18px;color:var(--soft);font-size:16px;overflow-wrap:anywhere}
 .ens{margin:0 0 20px}
 .ens header{padding:0;justify-content:space-between}
 .ens h3{font-size:20px}
