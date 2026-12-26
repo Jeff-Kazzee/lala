@@ -1744,6 +1744,66 @@ fn first_decision(m: &Lala, id: &str) -> lala_core::store::Ask {
 }
 
 #[test]
+fn ordinary_git_messages_and_local_clones_keep_their_saved_permission() {
+    use lala_core::guard::{Rule, What};
+    let message = "Add hooks\n\nThe git setup now works.\nTidy setup (git hooks)\nBuild; git ignores the output";
+    let call = format!("git add hello.txt && git commit -q -m '{message}' && git clone -q . ../rev-clone");
+    for mode in [Mode::Ask, Mode::Auto] {
+        let w = world();
+        let m = w.open();
+        m.set(Settings { mode, ..m.settings() }).unwrap();
+        for (kind, text) in [(What::Folder, "."), (What::Run, call.as_str())] {
+            m.allow(Rule { kind, text: text.into(), project: None }).unwrap();
+        }
+        let rules = m.allowed();
+        let id = w.run(&m, &format!("does <{call}> case-quoted"));
+        let q = first_decision(&m, &id);
+        assert!(q.kind == Kind::End, "{q:?}");
+        // Even a refused command can leave the crew saying it finished. Check both copies.
+        let own = m.own(&id);
+        let clone = own.with_file_name("rev-clone");
+        assert_eq!(tools::git(&own, &["log", "-1", "--format=%B"]).unwrap(), message);
+        assert_eq!(tools::git(&clone, &["rev-parse", "HEAD"]).unwrap(), tools::git(&own, &["rev-parse", "HEAD"]).unwrap());
+        assert_eq!(std::fs::read_to_string(clone.join("hello.txt")).unwrap().trim(), "hello 1");
+        assert_eq!(m.allowed(), rules);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn ordinary_git_searches_in_pipelines_can_be_refused_or_allowed_once() {
+    use lala_core::guard::{Rule, What};
+    let w = world();
+    std::fs::create_dir(w.repo.join("src")).unwrap();
+    std::fs::write(w.repo.join("src/guide"), "git setup\n").unwrap();
+    tools::git(&w.repo, &["add", "src"]).unwrap();
+    tools::git(&w.repo, &["commit", "-qm", "guide"]).unwrap();
+    let m = w.open();
+    m.set(Settings { mode: Mode::Ask, ..m.settings() }).unwrap();
+    m.allow(Rule { kind: What::Folder, text: ".".into(), project: None }).unwrap();
+    let call = "grep -rn git src | head -3 | tee literal && grep -rn 'git setup' src | head -3 | tee phrase && \
+                echo 'needs git installed' | cat | tee words && command -v git && git notes list && git hash-object README.md | cat | tee hash";
+    for yes in [false, true] {
+        let id = w.run(&m, &format!("does <{call}> case-search-{yes}"));
+        let q = first_decision(&m, &id);
+        assert!(q.kind == Kind::Gate && q.why == call, "{q:?}");
+        m.answer(&id, &q.id, yes).unwrap();
+        asked(&m, &id, Kind::End);
+        let own = m.own(&id);
+        if yes {
+            for path in ["literal", "phrase"] {
+                assert_eq!(std::fs::read_to_string(own.join(path)).unwrap(), "src/guide:1:git setup\n");
+            }
+            assert_eq!(std::fs::read_to_string(own.join("words")).unwrap(), "needs git installed\n");
+            assert_eq!(std::fs::read_to_string(own.join("hash")).unwrap().trim(), tools::git(&own, &["hash-object", "README.md"]).unwrap());
+        } else {
+            assert!(!own.join("literal").exists());
+        }
+        assert_eq!(m.allowed().len(), 1);
+    }
+}
+
+#[test]
 fn ordinary_git_work_uses_the_normal_command_permission() {
     for mode in [Mode::Ask, Mode::Auto] {
         let w = world();

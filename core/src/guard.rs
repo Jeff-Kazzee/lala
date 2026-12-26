@@ -80,70 +80,154 @@ struct Moves {
 /// Where one command ends and another can begin.
 const ENDS: [char; 10] = [';', '|', '&', '\r', '\n', '(', ')', '`', '<', '>'];
 
+fn git(word: &str) -> bool {
+    let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    name.eq_ignore_ascii_case("git") || name.eq_ignore_ascii_case("git.exe")
+}
+
+/// Read literal arguments, not shell programs. Quotes can contain whitespace and
+/// separators. If the shell could be running more code, keep the conservative scan.
+fn literal_commands(call: &str) -> Option<Vec<Vec<String>>> {
+    // Bound per-word allocation. Oversized calls stay on the conservative path.
+    if call.len() > 20_000 {
+        return None;
+    }
+    let (mut commands, mut words, mut word) = (vec![], vec![], String::new());
+    let (mut quote, mut started) = (None, false);
+    for c in call.chars().chain(['\n']) {
+        if quote != Some('\'') && matches!(c, '\\' | '$' | '`') {
+            return None;
+        }
+        match quote {
+            Some(q) if q == c => quote = None,
+            Some(_) => word.push(c),
+            None if matches!(c, '\'' | '"') => (quote, started) = (Some(c), true),
+            None if matches!(c, '(' | ')') || c == '#' && !started => return None,
+            None if c.is_whitespace() || ENDS.contains(&c) => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+                if ENDS.contains(&c) && !words.is_empty() {
+                    commands.push(std::mem::take(&mut words));
+                }
+            }
+            None => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    quote.is_none().then_some(commands)
+}
+
 /// A rebase with two names moves the second one, which can be any branch.
 fn two(args: &[&str]) -> bool {
     let mut onto = false;
     args.iter().filter(|a| !std::mem::replace(&mut onto, **a == "--onto") && !a.starts_with('-')).nth(1).is_some()
 }
 
+/// Skip Git's global options, including the ones that consume an argument.
+fn verb<'a>(words: &'a [&'a str]) -> (&'a str, &'a [&'a str]) {
+    let mut args = words.iter();
+    while let Some(&word) = args.next() {
+        if !word.starts_with('-') {
+            return (word, args.as_slice());
+        }
+        match word {
+            "--version" | "-v" | "--help" | "-h" => return ("version", &[]),
+            "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" => { args.next(); }
+            _ => {}
+        }
+    }
+    ("", &[])
+}
+
 impl Moves {
     fn of(call: &str) -> Self {
-        const NOTHING: &str = " add apply archive blame branch cat-file check-ignore cherry clean config count-objects describe diff diff-tree fetch for-each-ref format-patch gc grep help init log ls-files ls-remote ls-tree merge-base mv name-rev range-diff reflog remote replace restore rev-list rev-parse rm shortlog show show-ref status submodule tag version whatchanged worktree ";
-        const MAKES: &str = " am commit-tree fast-import filter-branch filter-repo stash ";
-        const MOVES: &str = " checkout cherry-pick merge pull rebase reset revert switch ";
-        const SENDS: &str = " push send-pack subtree symbolic-ref update-ref ";
         let mut m = Self::default();
-        for part in call.replace("\\\r\n", " ").replace("\\\n", " ").split(ENDS) {
-            let words: Vec<&str> = part.split(|c: char| c.is_whitespace() || c == '"' || c == '\'').filter(|w| !w.is_empty()).collect();
-            let git = |w: &str| matches!(w.rsplit(['/', '\\']).next().unwrap_or(w).to_ascii_lowercase().as_str(), "git" | "git.exe");
-            // Some move another branch when told to. Right after "git" a -C is only a folder.
-            let options: Vec<&str> = words.iter().enumerate().filter(|(i, _)| *i > 0 && !git(words[i - 1])).map(|(_, w)| *w).collect();
-            let told = |letters: &[char]| options.iter().any(|a| a.starts_with("--force") || a.starts_with('-') && !a.starts_with("--") && a.contains(letters));
-            let (branch, checkout, fetch) = (told(&['f', 'M', 'C']), told(&['B', 'C']), words.iter().any(|a| a.contains(':')));
-            // gh can push too.
-            m.sends |= words.iter().any(|w| w.starts_with("--push"));
-            // Here "git" is a file name. The usual rules for deleting or replacing a file still apply.
-            if matches!(words.first(), Some(&("rm" | "cp" | "mv" | "chmod"))) {
-                continue;
-            }
-            for (i, _) in words.iter().enumerate().filter(|(_, w)| git(w)) {
-                // What stands before the command are options, and some of them take a word.
-                let mut args = words[i + 1..].iter();
-                let mut command = *args.next().unwrap_or(&"");
-                while command.starts_with('-') {
-                    if matches!(command, "--version" | "-v" | "--help" | "-h") {
-                        command = "version";
-                        break;
+        let Some(commands) = literal_commands(call) else {
+            m.indirect(call);
+            return m;
+        };
+        for words in commands {
+            let args: Vec<_> = words.iter().map(String::as_str).collect();
+            match args.as_slice() {
+                [program, rest @ ..] if git(program) => {
+                    // Some Git operations take a command to execute.
+                    let (command, args) = verb(rest);
+                    let nested = command != "commit" && args.iter().any(|a| matches!(*a, "foreach" | "-x" | "--exec" | "--upload-pack")
+                        || a.starts_with("--exec=") || a.starts_with("--upload-pack="));
+                    if nested {
+                        m.indirect(&words.join(" "));
+                    } else {
+                        m.git(command, args);
                     }
-                    if matches!(command, "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env") {
-                        args.next();
-                    }
-                    command = args.next().unwrap_or(&"");
                 }
-                // The rest of a commit is its arguments, including the message. The next
-                // command (including one inside a substitution) gets its own part above.
-                if command == "commit" {
-                    // It must be a separate call if the branch changed first, so the
-                    // direct-commit question can use the branch Git is actually on.
-                    m.sends |= m.switches;
-                    m.commits = true;
-                    break;
-                }
-                if command == "bisect" && args.as_slice().first() == Some(&"log") {
-                    continue;
-                }
-                let is = |list: &str| list.contains(&format!(" {command} "));
-                let sends = is(SENDS) || command == "branch" && branch || matches!(command, "checkout" | "switch" | "worktree") && checkout || matches!(command, "fetch" | "pull") && fetch || command == "rebase" && two(args.as_slice());
-                m.sends |= sends || command.is_empty() || ![NOTHING, MAKES, MOVES, SENDS].iter().any(|l| is(l));
-                // "checkout <tree> -- <path>" restores files and stays on this branch.
-                let paths = command == "checkout" && args.as_slice().windows(2).any(|a| a[0] == "--");
-                m.sends |= m.switches && is(MAKES);
-                m.makes |= is(MAKES);
-                m.moves += usize::from(is(MOVES) && !paths);
-                m.switches |= matches!(command, "checkout" | "switch") && !paths;
+                // These take text or paths. Substitutions were excluded above.
+                ["command", "-v" | "-V", ..] => {}
+                ["grep" | "rg" | "echo" | "printf" | "cat" | "ls" | "which" | "type" | "rm" | "cp" | "mv" | "chmod", ..] => {}
+                // A wrapper may execute an argument, even a quoted one. Only
+                // scan this command, not a neighbouring commit's message.
+                _ => m.indirect(&words.join(" ")),
             }
         }
         m
+    }
+
+    /// A nested invocation is never eligible for the checked, standalone push.
+    /// Still look for commits, ref moves and transfers anywhere in the call.
+    fn indirect(&mut self, call: &str) {
+        for part in call.replace("\\\r\n", " ").replace("\\\n", " ").split(ENDS) {
+            let words: Vec<_> = part.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'')).filter(|w| !w.is_empty()).collect();
+            self.sends |= words.iter().any(|w| w.starts_with("--push"));
+            // Don't rescan a long tail for every possible invocation. In an
+            // indirect command multiple candidates are ambiguous.
+            let mut invocations = words.iter().enumerate().filter(|(_, w)| git(w));
+            if let Some((i, _)) = invocations.next() {
+                let (command, args) = verb(&words[i + 1..]);
+                self.git(command, args);
+                // A commit's message may itself contain the word "git".
+                self.sends |= command != "commit" && invocations.next().is_some();
+            }
+        }
+    }
+
+    fn git(&mut self, command: &str, args: &[&str]) {
+        let told = |letters: &[char]| args.iter().any(|a| a.starts_with("--force") || a.starts_with('-') && !a.starts_with("--") && a.contains(letters));
+        match command {
+            "commit" => {
+                // A prior switch changes the answer to the direct-commit question.
+                self.sends |= self.switches;
+                self.commits = true;
+            }
+            "am" | "commit-tree" | "fast-import" | "filter-branch" | "filter-repo" | "stash" => {
+                self.sends |= self.switches;
+                self.makes = true;
+            }
+            "branch" => self.sends |= told(&['f', 'M', 'C']),
+            "worktree" => self.sends |= told(&['B', 'C']),
+            "fetch" => self.sends |= args.iter().any(|a| a.contains(':')),
+            "checkout" | "cherry-pick" | "merge" | "pull" | "rebase" | "reset" | "revert" | "switch" => {
+                let switch = matches!(command, "checkout" | "switch");
+                self.sends |= switch && told(&['B', 'C']) || command == "pull" && args.iter().any(|a| a.contains(':')) || command == "rebase" && two(args);
+                // Restoring paths with checkout leaves the branch alone.
+                if command != "checkout" || !args.windows(2).any(|a| a[0] == "--") {
+                    self.moves += 1;
+                    self.switches |= switch;
+                }
+            }
+            "bisect" if args.first() == Some(&"log") => {}
+            "notes" if args.is_empty() || matches!(args.first(), Some(&("list" | "show"))) => {}
+            "add" | "apply" | "archive" | "blame" | "cat-file" | "check-ignore" | "cherry" | "clean" | "clone"
+            | "config" | "count-objects" | "describe" | "diff" | "diff-tree" | "for-each-ref" | "format-patch"
+            | "gc" | "grep" | "hash-object" | "help" | "init" | "log" | "ls-files" | "ls-remote" | "ls-tree"
+            | "merge-base" | "mv" | "name-rev" | "range-diff" | "reflog" | "remote" | "replace" | "restore"
+            | "rev-list" | "rev-parse" | "rm" | "shortlog" | "show" | "show-ref" | "status" | "submodule" | "tag"
+            | "version" | "whatchanged" => {}
+            // Pushes, ref writes and unknown commands (including aliases) need the backstop.
+            _ => self.sends = true,
+        }
     }
 
     /// Whether commits may leave the session's copy. `theirs` is a call that touches the user's own folder.
@@ -315,6 +399,39 @@ mod tests {
         }
         for call in ["git switch -C lala/one", "git checkout -B lala/one", "git checkout lala/one && git merge other"] {
             assert!(!back(call, "lala/one"), "{call}");
+        }
+    }
+
+    #[test]
+    fn git_arguments_are_data_and_only_a_real_command_can_move_history() {
+        let ordinary = [
+            "git clone -q . ../rev-clone", "git notes list", "git hash-object README.md | cat",
+            "grep -rn git src | head -3", "grep -rn 'git setup' src | head -3", "echo 'needs git installed' | cat",
+            "command -v git && echo ok", "command -V git", "git notes show HEAD", "git log --grep 'git push' -- README.md", "git diff -- git",
+        ];
+        for call in ordinary {
+            let m = Moves::of(call);
+            assert!(!m.leaves(true) && !m.any(), "{call}");
+        }
+        assert!(Moves::of(r#"git -C "$LALA_PROJECT" commit -m 'Document git setup'"#).direct());
+        for message in ["Add hooks\n\nThe git setup now works.", "Tidy setup (git hooks)", "Build; git ignores the output", "Document git push | git notes"] {
+            for quote in ['\'', '"'] {
+                let call = format!("git add -A && git commit -q -m {quote}{message}{quote}");
+                let m = Moves::of(&call);
+                assert!(m.direct() && !m.leaves(false) && m.leaves(true), "{call}");
+                for next in [" && git push", "\ngit ship", "; git update-ref refs/heads/main HEAD", " && gh repo create demo --push"] {
+                    let out = Moves::of(&format!("{call}{next}"));
+                    assert!(out.leaves(false) && !out.direct(), "{call}{next}");
+                }
+            }
+        }
+        for call in [
+            "git commit -m \"$(git push)\"", "git commit -m \"a `git push`\"", "echo $(git push) | cat",
+            "sh -c 'git push'", "bash -c \"git commit -m one && git push\"", "env git push", "echo HEAD | xargs git push origin",
+            "git submodule foreach 'git push'", "git rebase --exec 'git push' HEAD~2", "git -c alias.ship=push ship",
+            "git clone -q . ../copy && git push", "git notes list && git up", "grep -rn git src | git send-pack origin HEAD",
+        ] {
+            assert!(Moves::of(call).leaves(false), "{call}");
         }
     }
 
