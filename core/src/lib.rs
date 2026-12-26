@@ -229,10 +229,9 @@ impl Lala {
         }
         if fresh {
             store::read_lines::<Used>(&home.join("usage.jsonl")).iter().for_each(|u| store::add_usage(&db, u));
+            db.execute_batch("COMMIT").map_err(|e| format!("Couldn't fill {}: {e}", home.join("lala.db").display()))?;
         }
-        if was_old {
-            store::drop_db(&old);
-        }
+        store::drop_db(&old);
         Ok(Arc::new(Lala {
             settings: Mutex::new(store::read_json(&home.join("settings.json")).unwrap_or_default()),
             guard: Mutex::new(()),

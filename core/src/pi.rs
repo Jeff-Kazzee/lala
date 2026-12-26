@@ -162,8 +162,16 @@ pub fn plain(s: &str) -> String {
     out.trim().to_string()
 }
 
-/// A notice for the chat. A server that is down often answers with a whole web page, which helps nobody.
+/// A notice for the chat. A server that is down often answers with a whole web page, which helps nobody. Of Pi's own list of
+/// servers it keeps which one and what state. `/mcp` says more.
 pub fn brief(s: &str) -> String {
+    if s.starts_with("MCP servers need attention:") {
+        return s.lines().filter_map(|l| match (l.split_once(": failed: "), l.split_once("mcp.json: ")) {
+            (Some((name, _)), _) => Some(format!("{name}: failed")),
+            (_, Some((folder, _))) => Some(format!("{folder}mcp.json has a mistake in it")),
+            _ => (!l.starts_with(' ') || l.ends_with(": needs sign-in") || l.ends_with("(parameter names providers reject)")).then(|| l.to_string()),
+        }).collect::<Vec<_>>().join("\n");
+    }
     let low = s.to_ascii_lowercase();
     let mut out = match low.find("<!doctype").or_else(|| low.find("<html")) {
         Some(i) => format!("{} it sent a web page instead of an answer. {}", s[..i].trim_end(), s[i..].rsplit_once("... ").map_or("", |t| t.1)).trim().to_string(),

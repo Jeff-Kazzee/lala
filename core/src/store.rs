@@ -303,36 +303,42 @@ pub fn read_lines<T: DeserializeOwned>(path: &Path) -> Vec<T> {
     std::fs::read_to_string(path).unwrap_or_default().split('\n').filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
-/// Raise this when the tables change. They are only copies, so they are made again from the files.
-const SHAPE: i64 = 2;
+/// Raise this when the tables change, or what may be in them. They are only copies, so the file is made again from the others.
+const SHAPE: i64 = 3;
 
+/// The second answer is true when the tables are new and empty. Fill them and then COMMIT: a start that is cut short before
+/// that leaves nothing that counts, and the next one begins again.
 pub fn open_db(path: &Path) -> Result<(Connection, bool), String> {
-    let open = || -> rusqlite::Result<(Connection, bool)> {
+    let open = || -> rusqlite::Result<(Connection, i64)> {
         let c = Connection::open(path)?;
         c.pragma_update(None, "journal_mode", "WAL")?;
-        let shape: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if shape != SHAPE {
-            c.execute_batch(&format!(
-                "DROP TABLE IF EXISTS usage; DROP TABLE IF EXISTS cache; DROP TABLE IF EXISTS chat;
-                 CREATE TABLE usage(at INTEGER, project TEXT, session TEXT, who TEXT, provider TEXT, model TEXT, plan INTEGER, input INTEGER, cached INTEGER, output INTEGER, cost REAL);
-                 CREATE INDEX usage_at ON usage(at);
-                 CREATE TABLE cache(key TEXT PRIMARY KEY, at INTEGER, body TEXT);
-                 CREATE VIRTUAL TABLE chat USING fts5(session UNINDEXED, text, tokenize='porter unicode61');
-                 PRAGMA user_version = {SHAPE};"
-            ))?;
-        }
-        Ok((c, shape != SHAPE))
+        let shape = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        Ok((c, shape))
     };
-    // The database only holds copies, so a damaged one is replaced and filled again from the files.
-    open().or_else(|_| {
-        let _ = std::fs::rename(path, path.with_extension("damaged"));
-        open()
-    }).map_err(|e| format!("Couldn't open {}: {e}", path.display()))
+    if let Ok((c, SHAPE)) = open() {
+        return Ok((c, false));
+    }
+    // An old or damaged one is replaced as a whole.
+    drop_db(path);
+    let new = || {
+        let (c, _) = open()?;
+        c.execute_batch(&format!(
+            "BEGIN;
+             CREATE TABLE usage(at INTEGER, project TEXT, session TEXT, who TEXT, provider TEXT, model TEXT, plan INTEGER, input INTEGER, cached INTEGER, output INTEGER, cost REAL);
+             CREATE INDEX usage_at ON usage(at);
+             CREATE TABLE cache(key TEXT PRIMARY KEY, at INTEGER, body TEXT);
+             CREATE VIRTUAL TABLE chat USING fts5(session UNINDEXED, text, tokenize='porter unicode61');
+             PRAGMA user_version = {SHAPE};"
+        ))?;
+        Ok((c, true))
+    };
+    new().map_err(|e: rusqlite::Error| format!("Couldn't open {}: {e}", path.display()))
 }
 
-/// Throw a database away. It only holds copies.
+/// Throw a database away, and the damaged one that version 0.1.0 put aside. They only hold copies. The file itself goes last,
+/// so when this is cut short, the next start does it again.
 pub fn drop_db(path: &Path) {
-    for end in ["db-wal", "db-shm", "db"] {
+    for end in ["damaged", "db-journal", "db-wal", "db-shm", "db"] {
         let _ = std::fs::remove_file(path.with_extension(end));
     }
 }

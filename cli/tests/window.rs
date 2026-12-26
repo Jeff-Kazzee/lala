@@ -130,6 +130,30 @@ fn a_key_typed_in_setup_goes_to_pi_and_nowhere_in_lalas_folder() {
     assert_eq!(kept, [pi.join("auth.json"), pi.join("models.json")]);
     assert!(!m.look(None, true).unwrap().to_string().contains("typed-by-hand"));
     assert_eq!(holds(&w.home), Vec::<std::path::PathBuf>::new());
+
+    // What only Pi needs stays in Pi's files.
+    let web = "http://me:typed-by-hand-3@127.0.0.1:1/mcp?api_key=typed-by-hand-4";
+    m.add_mcp("web", web, &["Authorization=typed-by-hand-5".into()]).unwrap();
+    m.add_mcp("own", "node server.js --token typed-by-hand-6", &["API_KEY=typed-by-hand-7".into()]).unwrap();
+    m.add_mcp("odd", "API_KEY=typed-by-hand-8 npx server", &[]).unwrap();
+    let file = |f: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(pi.join(f)).unwrap()).unwrap();
+    let mut settings = file("settings.json");
+    settings["packages"] = json!(["git:http://me:typed-by-hand-9@127.0.0.1:1/someone/thing"]);
+    write(&pi.join("settings.json"), &settings.to_string());
+    write(&pi.join("models.json"), r#"{"k":typed-by-hand}"#);
+    let (servers, p) = (file("mcp.json"), m.add_project(&w.repo).unwrap().id);
+    let v = m.look(Some(&p), true).unwrap();
+    assert_eq!((&v["mcp"][0]["target"], &v["packages"][0]["source"]), (&json!(web), &settings["packages"][0]), "Setup still shows them");
+    assert!(v["problem"].as_str().unwrap().contains("typed-by-hand") && v["saved"].is_null());
+    let v = m.look(Some(&p), false).unwrap();
+    assert_eq!(v["mcp"], json!([{"name": "web", "web": true, "on": true}, {"name": "own", "web": false, "on": true}, {"name": "odd", "web": false, "on": true}]));
+    assert_eq!((&v["saved"], &v["packages"], &v["problem"]), (&json!(true), &Value::Null, &Value::Null), "the window knows that something is left out");
+    let v = m.change(None, &json!({"do": "mcp-on", "name": "web", "on": false})).unwrap();
+    assert_eq!((&v["mcp"][0]["target"], &v["mcp"][0]["on"]), (&json!(web), &json!(false)));
+    let mut now = file("mcp.json");
+    now["mcpServers"]["web"].as_object_mut().unwrap().remove("enabled");
+    assert_eq!(now, servers, "nothing else in Pi's file changed");
+    assert_eq!(holds(&w.home), Vec::<std::path::PathBuf>::new());
 }
 
 #[test]
