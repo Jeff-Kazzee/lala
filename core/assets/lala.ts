@@ -166,7 +166,7 @@ const change = ({ path, content, edits, ...rest }: any) => [String(path ?? ""), 
 /// What stands in the way of a call. `kind` and `text` are what the list is asked about, `rule` is what it would get.
 /// Without a `kind` only the user can say yes. With `user` the list can too, but not the judge. `loud` is worth a line in the chat when the judge lets it go.
 /// `theirs` is a command that touches the user's own folder and not only the session's copy.
-type Held = { why: string; what: string; kind?: string; text?: string; rule?: string; hit?: RegExp; user?: boolean; loud?: boolean; theirs?: boolean };
+type Held = { why: string; what: string; kind?: string; text?: string; rule?: string; hit?: RegExp; user?: boolean; loud?: boolean; theirs?: boolean; local?: boolean };
 
 const judging = `You guard a person's computer. An AI agent wants to make one tool call while the person is away. You decide if it may go ahead without asking them.
 
@@ -350,7 +350,10 @@ export default function (pi: any) {
       // In a session's copy a commit stays on the session's branch, and Lala sees it at the end. In the user's own folder it is in their history at once.
       if (commits(what) && !onlyLooks(what) && theirs) return { ...run, why: "saves a commit straight into your own project", rule: hit ? text : offer(text), hit: hit?.[0], user: true };
       if (hit) return { ...run, why: hit[1], rule: text, hit: hit[0], loud: true };
-      return (mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd)) ? { ...run, why: "runs a command", rule: offer(text) } : undefined;
+      if ((mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd))) return { ...run, why: "runs a command", rule: offer(text) };
+      // An otherwise free commit still needs Rust to check which branch the copy is on.
+      if (commits(what) && !onlyLooks(what)) return { ...run, why: "runs a command", local: true };
+      return;
     }
     // From here on it is one of Pi's own tools for files, or Lala's own. Lala has no say over what is read, except for this.
     if ((e.toolName === "read" || e.toolName === "grep") && [e.input.path ?? ".", join(e.input.path ?? ".", "_")].some((p) => isKey(at(cwd, p)))) return { why: "opens sign-ins or keys", what: String(e.input.path) };
@@ -375,10 +378,12 @@ export default function (pi: any) {
     if (h.kind || h.text) {
       const answer = await ctx.ui.input("lala:may", JSON.stringify({ kind: h.kind, text: h.text, theirs: h.theirs }));
       if (!answer) return "Lala couldn't check this call. Try again.";
-      const { rules = [], asked = [], no, push: checkPush } = JSON.parse(answer);
+      const { rules = [], asked = [], no, direct, push: checkPush } = JSON.parse(answer);
       if (no) return no;
+      if (h.local && !direct && !checkPush) return;
+      if (direct && h.kind === "run") h = { ...h, user: true, rule: undefined, why: h.theirs ? "saves a commit straight into your own project" : "saves a commit outside this session's branch" };
       // "npm run *" doesn't reach as far as "npm run x publish". A rule covers a command on the list above only when it names it.
-      allowed = !!h.kind && rules.some((r: string) => !h.hit || (h.kind === "run" && r === h.text) || h.hit.test(r));
+      allowed = !direct && !!h.kind && rules.some((r: string) => !h.hit || (h.kind === "run" && r === h.text) || h.hit.test(r));
       push = checkPush === true;
       if (allowed && !push) return;
       if (h.kind && !allowed && mode === "auto" && !h.user) judged = await judge(ctx, tool, h, asked);

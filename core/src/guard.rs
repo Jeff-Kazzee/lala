@@ -70,6 +70,7 @@ pub(crate) fn judge_may(mode: Mode, g: &Value) -> bool {
 /// It never selects commits, expands aliases, or authorizes sending any history.
 #[derive(Default)]
 struct Moves {
+    commits: bool,
     makes: bool,
     moves: usize,
     switches: bool,
@@ -87,8 +88,8 @@ fn two(args: &[&str]) -> bool {
 
 impl Moves {
     fn of(call: &str) -> Self {
-        const NOTHING: &str = " add apply blame branch cat-file check-ignore cherry clean config count-objects describe diff diff-tree fetch for-each-ref gc grep help init log ls-files ls-remote ls-tree merge-base mv name-rev range-diff reflog remote replace restore rev-list rev-parse rm shortlog show show-ref status submodule tag version whatchanged worktree ";
-        const MAKES: &str = " am commit commit-tree fast-import filter-branch filter-repo stash ";
+        const NOTHING: &str = " add apply archive blame branch cat-file check-ignore cherry clean config count-objects describe diff diff-tree fetch for-each-ref format-patch gc grep help init log ls-files ls-remote ls-tree merge-base mv name-rev range-diff reflog remote replace restore rev-list rev-parse rm shortlog show show-ref status submodule tag version whatchanged worktree ";
+        const MAKES: &str = " am commit-tree fast-import filter-branch filter-repo stash ";
         const MOVES: &str = " checkout cherry-pick merge pull rebase reset revert switch ";
         const SENDS: &str = " push send-pack subtree symbolic-ref update-ref ";
         let mut m = Self::default();
@@ -101,22 +102,45 @@ impl Moves {
             let (branch, checkout, fetch) = (told(&['f', 'M', 'C']), told(&['B', 'C']), words.iter().any(|a| a.contains(':')));
             // gh can push too.
             m.sends |= words.iter().any(|w| w.starts_with("--push"));
+            // Here "git" is a file name. The usual rules for deleting or replacing a file still apply.
+            if matches!(words.first(), Some(&("rm" | "cp" | "mv" | "chmod"))) {
+                continue;
+            }
             for (i, _) in words.iter().enumerate().filter(|(_, w)| git(w)) {
                 // What stands before the command are options, and some of them take a word.
                 let mut args = words[i + 1..].iter();
                 let mut command = *args.next().unwrap_or(&"");
                 while command.starts_with('-') {
+                    if matches!(command, "--version" | "-v" | "--help" | "-h") {
+                        command = "version";
+                        break;
+                    }
                     if matches!(command, "-c" | "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env") {
                         args.next();
                     }
                     command = args.next().unwrap_or(&"");
                 }
+                // The rest of a commit is its arguments, including the message. The next
+                // command (including one inside a substitution) gets its own part above.
+                if command == "commit" {
+                    // It must be a separate call if the branch changed first, so the
+                    // direct-commit question can use the branch Git is actually on.
+                    m.sends |= m.switches;
+                    m.commits = true;
+                    break;
+                }
+                if command == "bisect" && args.as_slice().first() == Some(&"log") {
+                    continue;
+                }
                 let is = |list: &str| list.contains(&format!(" {command} "));
                 let sends = is(SENDS) || command == "branch" && branch || matches!(command, "checkout" | "switch" | "worktree") && checkout || matches!(command, "fetch" | "pull") && fetch || command == "rebase" && two(args.as_slice());
                 m.sends |= sends || command.is_empty() || ![NOTHING, MAKES, MOVES, SENDS].iter().any(|l| is(l));
+                // "checkout <tree> -- <path>" restores files and stays on this branch.
+                let paths = command == "checkout" && args.as_slice().windows(2).any(|a| a[0] == "--");
+                m.sends |= m.switches && is(MAKES);
                 m.makes |= is(MAKES);
-                m.moves += usize::from(is(MOVES));
-                m.switches |= matches!(command, "checkout" | "switch");
+                m.moves += usize::from(is(MOVES) && !paths);
+                m.switches |= matches!(command, "checkout" | "switch") && !paths;
             }
         }
         m
@@ -129,8 +153,19 @@ impl Moves {
 
     /// Whether it does anything with commits that depends on where it runs.
     fn any(&self) -> bool {
-        self.makes || self.moves > 0
+        self.commits || self.makes || self.moves > 0
     }
+
+    // Only a commit itself can ask to go straight into another branch. Never a transfer or ref move.
+    fn direct(&self) -> bool {
+        self.commits && !self.makes && !self.sends && self.moves == 0
+    }
+}
+
+/// A crew may get back to its original branch without carrying another branch's history there.
+fn back(call: &str, branch: &str) -> bool {
+    matches!(call.split_ascii_whitespace().collect::<Vec<_>>().as_slice(),
+        ["git", "switch" | "checkout", name] | ["git", "switch" | "checkout", "-q" | "--quiet", name] if *name == branch)
 }
 
 impl Lala {
@@ -189,8 +224,14 @@ impl Lala {
         if matches!(kind, Some(What::Run) | None) {
             let moves = Moves::of(text);
             let copy = self.own(id).is_dir();
-            let theirs = copy && (call["theirs"] == true || moves.any() && self.away(id));
-            if moves.leaves(theirs) {
+            let project = copy && call["theirs"] == true;
+            let away = copy && !project && moves.any() && self.away(id);
+            let returning = away && moves.switches && back(text, &crate::work::branch(&self.own(id), id));
+            if moves.leaves(project || away) && !returning {
+                if moves.direct() {
+                    // A saved rule for a session commit is not approval to commit in the user's own project.
+                    return json!({ "direct": true });
+                }
                 // An approval here only ever covers the command. Rust still inspects its payload.
                 push = kind.is_some() && copy && text.split_ascii_whitespace().take(2).eq(["git", "push"]);
                 if !push {
@@ -250,6 +291,31 @@ mod tests {
         assert!(moves("git commit -m one && git -C /x merge next").leaves(true));
         let long = std::time::Instant::now();
         assert!(moves(&"git branch git push x ".repeat(20_000)).leaves(false) && long.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn ordinary_git_arguments_do_not_change_the_approval_boundary() {
+        for call in ["git --version", "git archive HEAD", "git format-patch -1 HEAD", "git bisect log", "rm -rf vendor/git"] {
+            assert!(!Moves::of(call).leaves(true), "{call}");
+        }
+        for call in ["git commit -m 'Fix git hooks'", "node -v && git commit -m 'Document git setup'", "git -C /project commit -m local"] {
+            let m = Moves::of(call);
+            assert!(m.direct() && m.leaves(true) && !m.leaves(false), "{call}");
+        }
+        for call in ["git commit -m one && git checkout -q --detach HEAD~2", "git checkout -q HEAD~1 -- .gitignore && git commit -m two"] {
+            assert!(!Moves::of(call).leaves(false), "{call}");
+        }
+        for call in ["git commit -m 'git hooks' && git push", "git commit -m $(git push)", "git commit -m x && git ship",
+            "git commit -m x && git update-ref refs/heads/main HEAD", "git switch other && git commit -m x"] {
+            let m = Moves::of(call);
+            assert!(m.leaves(false) && !m.direct(), "{call}");
+        }
+        for call in ["git switch lala/one", "git checkout -q lala/one", "git switch --quiet lala/one"] {
+            assert!(back(call, "lala/one") && !back(call, "lala/two"), "{call}");
+        }
+        for call in ["git switch -C lala/one", "git checkout -B lala/one", "git checkout lala/one && git merge other"] {
+            assert!(!back(call, "lala/one"), "{call}");
+        }
     }
 
     #[test]

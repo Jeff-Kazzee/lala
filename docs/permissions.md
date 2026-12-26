@@ -47,6 +47,7 @@ Lala looks for pushes, publishing, changes on GitHub, live services, deletions, 
 
 - In Auto, a service tool marked read-only can run on the server's word. A plugin's own read-only claim doesn't get that exception.
 - A command rule or a yes from the judge can allow an agent's push. If the history includes an unapproved [file Git ignores](how-it-works.md#when-the-crew-finishes), Lala still needs your answer. **Allow once** covers just that push. It doesn't accept the work or save a rule.
+- When a session has a Git copy, Lala asks you directly before a recognized commit in your own project or on another branch. Have the crew switch back to its session branch in a separate command.
 - Agents can keep drafts in the session's `evidence` folder. Round records get no draft exception.
 - Recognized changes to Lala or Pi settings, a trusted project's `.pi` folder and protected folders Lala starts programs from go to you directly, except in YOLO.
 

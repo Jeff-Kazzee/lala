@@ -1727,3 +1727,69 @@ fn a_branch_and_a_tag_with_the_same_name_need_an_explicit_source() {
     asked(&m, &id, Kind::End);
     assert_eq!(origin(&w, &["for-each-ref"]), "");
 }
+
+/// Stop at the very first question so a mistaken refusal (or an unasked approval) fails immediately.
+fn first_decision(m: &Lala, id: &str) -> lala_core::store::Ask {
+    until(m, id, "the first question", |m| !m.session(id).unwrap().asks.is_empty() || !m.busy());
+    m.session(id).unwrap().asks.remove(0)
+}
+
+#[test]
+fn ordinary_git_work_uses_the_normal_command_permission() {
+    for mode in [Mode::Ask, Mode::Auto] {
+        let w = world();
+        let m = w.open();
+        m.set(Settings { mode, ..m.settings() }).unwrap();
+        m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Folder, text: ".".into(), project: None }).unwrap();
+        let call = "node -v && git --version && git archive --output=snapshot.tar HEAD && git format-patch --root -1 -o patches && git add hello.txt && git commit -q -m 'Document git setup'";
+        let id = w.run(&m, &format!("does <{call}> case-ordinary"));
+        if mode == Mode::Ask {
+            let q = first_decision(&m, &id);
+            assert!(q.kind == Kind::Gate && q.why == call, "{q:?}");
+            m.answer(&id, &q.id, true).unwrap();
+        }
+        let q = first_decision(&m, &id);
+        assert!(q.kind == Kind::End, "{q:?}");
+        let own = m.own(&id);
+        assert_eq!(tools::git(&own, &["log", "-1", "--format=%s"]).unwrap(), "Document git setup");
+        assert!(own.join("snapshot.tar").is_file() && own.join("patches/0001-first.patch").is_file());
+    }
+}
+
+#[test]
+fn direct_commits_wait_for_a_person_and_the_crew_can_switch_back() {
+    for (mode, back) in [(Mode::Ask, "switch"), (Mode::Auto, "checkout")] {
+        let w = world();
+        let m = w.open();
+        m.set(Settings { mode, ..m.settings() }).unwrap();
+        for (kind, text) in [(lala_core::guard::What::Folder, "."), (lala_core::guard::What::Run, "git *")] {
+            m.allow(lala_core::guard::Rule { kind, text: text.into(), project: None }).unwrap();
+        }
+        // A literal project path in the task is redirected to the copy before Pi sees it.
+        let direct = r#"git -C "$LALA_PROJECT" commit --allow-empty -m direct"#;
+        let id = w.run(&m, &format!("does <{direct}> case-direct-folder"));
+        let q = first_decision(&m, &id);
+        assert!(q.kind == Kind::Gate && q.why == direct && q.always.is_none(), "{q:?}");
+        m.answer(&id, &q.id, false).unwrap();
+        let end = asked(&m, &id, Kind::End);
+        m.answer(&id, &end.id, false).unwrap();
+        assert_eq!(tools::git(&w.repo, &["log", "-1", "--format=%s"]).unwrap(), "first");
+
+        let own = m.own(&id);
+        let home = tools::git(&own, &["branch", "--show-current"]).unwrap();
+        tools::git(&own, &["switch", "-qc", "feature"]).unwrap();
+        m.send_ensemble(&id, "build", "does <git commit --allow-empty -m feature> case-direct-branch", &[]).unwrap();
+        let q = first_decision(&m, &id);
+        assert!(q.kind == Kind::Gate && q.why == "git commit --allow-empty -m feature" && q.always.is_none(), "{q:?}");
+        assert_eq!(tools::git(&own, &["log", "-1", "--format=%s"]).unwrap(), "first");
+        m.answer(&id, &q.id, true).unwrap();
+        let end = asked(&m, &id, Kind::End);
+        m.answer(&id, &end.id, false).unwrap();
+        assert_eq!(tools::git(&own, &["log", "-1", "--format=%s"]).unwrap(), "feature");
+        m.send_ensemble(&id, "build", &format!("does <git {back} -q {home}> case-back"), &[]).unwrap();
+        let end = first_decision(&m, &id);
+        assert!(end.kind == Kind::End, "{end:?}");
+        assert_eq!(tools::git(&own, &["branch", "--show-current"]).unwrap(), home);
+        assert_eq!(tools::git(&own, &["log", "-1", "--format=%s"]).unwrap(), "first");
+    }
+}
