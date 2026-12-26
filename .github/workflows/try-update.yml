@@ -1,0 +1,47 @@
+# Installs the published 0.1.0 on a fresh machine, uses it, installs the next version over it, and looks at what is still there.
+name: try update
+on:
+  push:
+    branches: [try-update]
+permissions:
+  contents: read
+  actions: read
+env:
+  BUILDS_RUN: "51888053195" # the finished run of "builds" the new version comes from
+jobs:
+  update:
+    name: ${{ matrix.os }}, ${{ matrix.way }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, way: closed }
+          - { os: windows-latest, way: closed }
+          - { os: windows-latest, way: closed-keep }
+          - { os: windows-latest, way: open }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lala-${{ runner.os }}
+          path: new
+          run-id: ${{ env.BUILDS_RUN }}
+          github-token: ${{ github.token }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq webkit2gtk-driver xvfb openbox wmctrl xdotool imagemagick dbus-x11
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1000x24" node dev/try-update.mjs new pictures ${{ matrix.way }}
+      - if: runner.os == 'Windows'
+        run: node dev/try-update.mjs new pictures ${{ matrix.way }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: try-update-${{ runner.os }}-${{ matrix.way }}
+          retention-days: 14
+          path: pictures
