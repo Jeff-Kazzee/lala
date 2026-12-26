@@ -72,7 +72,7 @@ pub(crate) fn beginning(dir: &Path) -> Result<Option<String>, String> {
 /// keeps one locked until all files are in it.
 pub(crate) fn sweep(project: &Path, own: &Path, branch: &str, mark: &Path) -> Option<String> {
     let made = std::fs::read_to_string(mark).ok()?;
-    let whole = std::fs::read_to_string(own.join(".git")).is_ok_and(|t| t.strip_prefix("gitdir: ").is_some_and(|d| !own.join(d.trim_end()).join("locked").exists()));
+    let whole = std::fs::read_to_string(own.join(".git")).is_ok_and(|t| t.strip_prefix("gitdir: ").map(|d| own.join(d.trim_end())).is_some_and(|d| d.is_dir() && !d.join("locked").exists()));
     if !whole {
         let _ = std::fs::remove_dir_all(own);
         let _ = tools::git(project, &["worktree", "remove", "-f", "-f", &files::plain(own)]);

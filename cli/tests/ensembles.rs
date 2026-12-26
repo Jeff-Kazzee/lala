@@ -552,15 +552,22 @@ fn a_copy_that_was_cut_short_is_made_again() {
     refused(&w, &m, &id, "Git says");
     assert_eq!(git(&["branch", "--list", "lala/*"]), "", "nor a branch without a copy");
     std::fs::write(&object, good).unwrap();
-    // Lala is killed while git still writes the files.
+    // Lala is killed while git still writes the files, or what git knew of the copy is gone.
     let (own, at, branch) = (m.own(&id), git(&["rev-parse", "HEAD"]), format!("lala/{id}"));
-    drop(m);
-    git(&["worktree", "add", "-q", "-b", &branch, own.to_str().unwrap()]);
-    std::fs::write(own.join(tools::git(&own, &["rev-parse", "--git-path", "locked"]).unwrap()), "initializing").unwrap();
-    std::fs::remove_file(own.join("README.md")).unwrap();
-    std::fs::write(w.home.join("sessions").join(&id).join("copying"), &at).unwrap();
-    let m = w.open();
-    assert!(!own.exists(), "half a copy is no copy");
+    let mut m = Some(m);
+    for known in [true, false] {
+        drop(m.take());
+        git(&["worktree", "add", "-q", "-b", &branch, own.to_str().unwrap()]);
+        let lock = own.join(tools::git(&own, &["rev-parse", "--git-path", "locked"]).unwrap());
+        if known { std::fs::write(lock, "initializing").unwrap() } else { std::fs::remove_dir_all(lock.parent().unwrap()).unwrap() }
+        std::fs::remove_file(own.join("README.md")).unwrap();
+        let mark = w.home.join("sessions").join(&id).join("copying");
+        std::fs::write(&mark, &at).unwrap();
+        m = Some(w.open());
+        assert!(!own.exists() && !mark.exists(), "half a copy is no copy, known to git: {known}");
+        assert_eq!(git(&["branch", "--list", "lala/*"]), "");
+    }
+    let m = m.unwrap();
     m.send_ensemble(&id, "build", "case-whole", &[]).unwrap();
     let q = asked(&m, &id, Kind::End);
     assert!(own.join("README.md").exists() && own.join("hello.txt").exists());
