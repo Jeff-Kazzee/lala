@@ -38,6 +38,8 @@ function screen(name) {
   else run("import", ["-window", "root", to]);
   log("     picture " + basename(to));
 }
+/// Lala's processes and windows, for the log.
+const look = () => { if (WIN) log("     running: " + (shell("Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'lala|WerFault' -or $_.CommandLine -match 'dev.jeffkazzee.lala' } | ForEach-Object { \"$($_.ProcessId) from $($_.ParentProcessId), $($_.CreationDate.ToString('HH:mm:ss')): $($_.CommandLine)\".Substring(0, [Math]::Min(260, \"$($_.ProcessId) from $($_.ParentProcessId), $($_.CreationDate.ToString('HH:mm:ss')): $($_.CommandLine)\".Length)) }").trim().replaceAll("\n", "\n       ") || "nothing of Lala's") + `\n     windows: ${windows("lala-app").map((w) => `"${w.title}" ${w.kind}`).join(", ") || "none"}`); };
 const running = () => (WIN ? /lala-app/i.test(run("tasklist", ["/FI", `IMAGENAME eq ${app}`, "/FO", "CSV", "/NH"])) : (() => { try { return !!run("pgrep", ["-x", "lala-app"]).trim(); } catch { return false; } })());
 
 // ---- Lala's own window: over WebView2's debugging port on Windows, over WebDriver on Linux
@@ -103,7 +105,7 @@ async function open() {
 /// Closes the window with its cross and waits for the program to end by itself.
 async function close() {
   if (WIN) hand("close", "^lala-app$"); else run("wmctrl", ["-c", "Lala"]);
-  try { await wait("Lala to end by itself", () => !running(), 30); } finally { page?.close(); driver?.kill(); page = driver = id = null; }
+  try { await wait("Lala to end by itself", () => !running(), 60); } catch (e) { look(); throw e; } finally { page?.close(); driver?.kill(); page = driver = id = null; }
   await sleep(2);
 }
 
@@ -217,7 +219,7 @@ step("the published 0.1.0 is what its list of checksums says", async () => {
 
 step("0.1.0 installs", async () => {
   for (const p of [lala, exe, pi]) assert.ok(!existsSync(p), `${p} is here already, so this machine is not fresh`);
-  if (WIN) await wizard(old, "install-old"); else log(run("sudo", ["apt-get", "install", "-y", old]).split("\n").slice(-6).join("\n"));
+  if (WIN) { await wizard(old, "install-old"); await sleep(20); screen("after-install-old"); look(); } else log(run("sudo", ["apt-get", "install", "-y", old]).split("\n").slice(-6).join("\n"));
   assert.ok(existsSync(exe));
   log("     installed: " + versions());
   assert.ok(versions().startsWith(OLD));
@@ -291,6 +293,9 @@ step("0.1.1 installs over it, and nothing was removed first", async () => {
   if (WIN) {
     const seen = await wizard(next, "install-new", way === "closed-keep" ? "Do not uninstall" : undefined);
     if (way === "open") assert.ok(seen.some((s) => /is running/i.test(s)), "it says that Lala is running");
+    await sleep(20);
+    screen("after-install-new");
+    look();
   } else log(run("sudo", ["apt-get", "install", "-y", next]).split("\n").slice(-8).join("\n"));
   page = null;
   log("     installed: " + versions());
