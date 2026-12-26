@@ -35,6 +35,8 @@ pub enum Kind {
     Plan,
     /// The lead wants to keep a fact for later sessions. Nobody waits for the answer.
     Memory,
+    /// The user wants to save or share work that holds files git ignores. Nobody waits for the answer.
+    Ignored,
 }
 
 /// How much agents may do without asking.
@@ -85,6 +87,9 @@ pub struct Ask {
     /// What one click could allow for good.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub always: Option<Rule>,
+    /// Which files git ignores the question named, as one short string. A yes covers those and no others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -120,8 +125,7 @@ pub struct Run {
     pub findings: String,
     /// The turn in this phase was cut short, so carry on instead of starting it over.
     pub resume: bool,
-    /// The session's own copy held nothing the user hadn't accepted when it started, and nothing git ignored then would be
-    /// saved now. Without this, saving always takes a yes.
+    /// The session's own copy held nothing the user hadn't accepted when it started. Without this, saving always takes a yes.
     #[serde(default)]
     pub clean: bool,
 }

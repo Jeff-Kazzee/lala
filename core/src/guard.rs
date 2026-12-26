@@ -66,6 +66,13 @@ pub(crate) fn judge_may(mode: Mode, g: &Value) -> bool {
     mode == Mode::Auto && serde_json::from_value::<What>(g["kind"].clone()).is_ok() && g["judged"]["safe"] == true
 }
 
+/// A call that may take commits out of the session's copy. Looking for the words finds too many, which only costs a look at the
+/// history. Rebase isn't one of them: it is how something is taken out of there.
+pub(crate) fn shares(call: &str) -> bool {
+    let call = call.to_ascii_lowercase();
+    ["push", "merge", "pull", "cherry-pick"].iter().any(|w| call.contains(w))
+}
+
 impl Lala {
     pub fn allowed(&self) -> Vec<Rule> {
         store::read_json(&self.home.join("allowed.json")).unwrap_or_default()
@@ -115,10 +122,12 @@ impl Lala {
 
     /// Everything on the list that covers this call in this session, and what the user asked for.
     pub(crate) fn may(&self, id: &str, call: &Value) -> Value {
-        let project = self.session(id).map(|s| s.project).unwrap_or_default();
+        let s = self.session(id).unwrap_or_default();
         let kind = serde_json::from_value::<What>(call["kind"].clone()).ok();
         let text = call["text"].as_str().unwrap_or_default();
-        let rules: Vec<String> = self.allowed().into_iter().filter(|r| r.project.as_ref().is_none_or(|p| *p == project) && kind.is_some_and(|k| r.fits(k, text))).map(|r| r.text).collect();
+        // What was always allowed is the command. That files git ignores would go out with it, nobody has said yes to.
+        let hides = shares(text) && self.exposed(&s) != Ok(vec![]);
+        let rules: Vec<String> = self.allowed().into_iter().filter(|r| !hides && r.project.as_ref().is_none_or(|p| *p == s.project) && kind.is_some_and(|k| r.fits(k, text))).map(|r| r.text).collect();
         json!({ "rules": rules, "asked": self.words(id) })
     }
 }

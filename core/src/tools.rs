@@ -1,9 +1,9 @@
 //! Finding and running the programs Lala relies on: Pi, git and gh.
 use serde_json::{Value, json};
 use std::ffi::OsStr;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -139,14 +139,29 @@ pub fn output_within(program: &str, args: &[&str], cwd: Option<&Path>, seconds: 
 }
 
 pub fn output_with(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[(&str, &str)]) -> Result<String, String> {
+    let (status, out, err) = ended(program, args, cwd, seconds, env, None)?;
+    if status.success() { Ok(out) } else { Err(said(&err)) }
+}
+
+/// What a command that failed has to say for itself.
+fn said(err: &str) -> String {
+    err.lines().find(|l| !l.trim().is_empty()).unwrap_or("It failed without saying why.").trim().to_string()
+}
+
+/// Run a command to its end, with `input` for it to read: how it ended, what it printed and what it complained about.
+fn ended(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[(&str, &str)], input: Option<String>) -> Result<(ExitStatus, String, String), String> {
     let exe = find(program).ok_or_else(|| format!("{program} is not installed, or Lala can't find it."))?;
     let mut c = command(exe);
     // Never let git or gh stop to ask a question nobody can see.
-    c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").env("GH_PROMPT_DISABLED", "1").envs(env.iter().copied());
+    c.args(args).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").env("GH_PROMPT_DISABLED", "1").envs(env.iter().copied());
     if let Some(d) = cwd {
         c.current_dir(d);
     }
     let mut child = c.spawn().map_err(|e| format!("Couldn't start {program}: {e}"))?;
+    // Beside the reading below, or a long text could make the two wait for each other. One that stops reading early is no error.
+    if let (Some(mut to), Some(t)) = (child.stdin.take(), input) {
+        std::thread::spawn(move || to.write_all(t.as_bytes()));
+    }
     let read = |r: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut b = Vec::new();
@@ -169,12 +184,7 @@ pub fn output_with(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u6
         std::thread::sleep(Duration::from_millis(pause));
         pause = (pause * 2).min(50);
     };
-    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
-    if status.success() {
-        Ok(out)
-    } else {
-        Err(err.lines().find(|l| !l.trim().is_empty()).unwrap_or("It failed without saying why.").trim().to_string())
-    }
+    Ok((status, out.join().unwrap_or_default(), err.join().unwrap_or_default()))
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -184,8 +194,15 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// Git can be set to leave new files out of its status, and to ask another program what changed. Here it always looks for
 /// itself, also when it checks that a copy is clean before it removes one, or work that nobody saved would go with it.
 pub fn git_with(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String, String> {
-    let all = [&["-c", "status.showUntrackedFiles=normal", "-c", "core.fsmonitor=false"], args].concat();
-    output_with("git", &all, Some(dir), 120, env).map(|s| s.trim_end().to_string())
+    output_with("git", &[OWN, args].concat(), Some(dir), 120, env).map(|s| s.trim_end().to_string())
+}
+
+const OWN: &[&str] = &["-c", "status.showUntrackedFiles=normal", "-c", "core.fsmonitor=false"];
+
+/// The same with something for git to read. An error has the number git ended with: for some commands 1 only means no.
+pub(crate) fn git_fed(dir: &Path, args: &[&str], env: &[(&str, &str)], input: String) -> Result<String, (Option<i32>, String)> {
+    let (status, out, err) = ended("git", &[OWN, args].concat(), Some(dir), 120, env, Some(input)).map_err(|e| (None, e))?;
+    if status.success() { Ok(out) } else { Err((status.code(), said(&err))) }
 }
 
 /// owner/name for a folder whose origin is on GitHub.

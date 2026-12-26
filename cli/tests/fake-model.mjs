@@ -39,6 +39,9 @@ const plan = (m, tools, ask) => {
     const round = m.filter((x) => x.role === "user").length;
     if (all.includes("forget") && round === 1) return "I think I'm finished.";
     const steps = [["write", { path: "hello.txt", content: "hello " + round + "\n" }]];
+    // Exactly this command.
+    const does = all.match(/does <(.+?)>/s);
+    if (does) steps.push(["bash", { command: does[1] }]);
     if (all.includes("hide")) steps.push(["bash", { command: "node task.mjs \u202e1" }]);
     if (all.includes("push")) steps.push(["bash", { command: "git push origin HEAD" }]);
     if (all.includes("slow") && !(seen[key + "slow"] ??= 0)) steps.push(["bash", { command: "sleep 47" }]);

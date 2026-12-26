@@ -28,6 +28,8 @@ A failed check, a missing verdict, an empty list of checks or a change Lala dete
 - **Not yet** ends that run and leaves the files as they are. Send the lead a correction, such as “Keep the first paragraph and change only the title.”
 - **Research** asks for a report with sources in `evidence/report.md`. It finishes without asking. Its agents have a shell and can change files. Lala doesn't commit what is pending in the copy after Research. It says in the chat that the changes aren't saved. Review them in **Changes**.
 
+**Files Git ignores.** What was in a commit once stays readable in the history, even if a later commit deletes it. So before work is saved or shared, Lala looks through every commit since the session began. If a file is in there that Git ignores, such as `.env`, the question names it. **Commit**, **Bring into**, **Push** and **Open a pull request** stop too, until you answer in the chat. **Not yet** changes nothing. If the file holds a password or a key, ask Lala to take it out of the history. If the work was already pushed or merged, get a new key. Lala goes by the rules in your `.gitignore` files. It doesn't look for secrets in other files.
+
 When a crew finishes, the lead can report back or send more work if the goal still needs it.
 
 To share the branch before merging, open **Changes**. **Push** sends the branch to the project's `origin` remote. **Open a pull request** pushes first, then uses the GitHub CLI. Check where `origin` points before sharing.
