@@ -17,9 +17,14 @@ fn holds(file: &Path) -> bool {
     std::fs::read(file).is_ok_and(|b| b.windows(WORD.len()).any(|w| w == WORD.as_bytes()))
 }
 
-/// What has to be the same afterwards.
+/// What has to be the same afterwards. The order search gives them in may change.
 fn known(m: &Lala) -> Value {
-    json!([m.search("pagoda"), m.search("remember"), m.usage(false)["keys"], m.usage(false)["total"]])
+    let found = |word| {
+        let mut ids = m.search(word);
+        ids.sort();
+        ids
+    };
+    json!([found("pagoda"), found("remember"), m.usage(false)["keys"], m.usage(false)["total"]])
 }
 
 #[test]
