@@ -650,7 +650,9 @@ done("no errors, nothing blocked");
 driver.kill();
 await new Promise((r) => driver.once("exit", r));
 mkdirSync(at("back")); json("back/settings.json", { pi_dir: at("pi") });
-json("back/projects.json", [{ id: "clock", name: "Tide Clock", path: at("repo") }]);
+json("back/projects.json", [{ id: "clock", name: "Tide Clock", path: at("repo") }, { id: "bell", name: "Bell Tower", path: at("bin") }]);
+mkdirSync(at("back/sessions")); execFileSync("cp", ["-r", at("lala/sessions/tide-1"), at("back/sessions/old")]);
+writeFileSync(at("back/sessions/old/session.json"), readFileSync(at("back/sessions/old/session.json"), "utf8").replace("tide-1", "old").replace("Moon phases on the dial", "To be deleted"));
 const third = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...process.env, LALA_HOME: at("back"), XDG_DATA_HOME: at("back-data") } });
 /// A process this driver started, never anyone else's. /proc/1/stat is "1 (name) state parent ...".
 const started = (name) => {
@@ -678,7 +680,11 @@ const same = (name, [a, b, w, h]) => {
 /// The driver's own picture, once the screen shows the same. Without a graphics card the screen can be seconds behind the page.
 const caughtUp = async (name, place) => { await shot(name); await wait("the screen to show " + name, () => same(name, place)); };
 const silk = () => { const [r, g] = tool("convert", `${shots}/18-now.png`, "-format", "%[fx:p{20,450}.r] %[fx:p{20,450}.g]", "info:").split(" "); return r > 0.4 && g < 0.3; };
-const endPage = async () => { const n = await wait("a page", () => started("WebKitWebProc")); process.kill(n, "SIGKILL"); await wait("the page to end", () => started("WebKitWebProc") !== n); };
+const page = () => started("WebKitWebProc");
+/// Only one that is past its start, with its threads there. WebKit ends Lala too when a page ends before it said which process it is.
+const endPage = async () => { const n = await wait("a page that has started", () => { const n = page(); return n && readdirSync(`/proc/${n}/task`).length > 9 && n; }); process.kill(n, "SIGKILL"); await wait("the page to end", () => page() !== n); };
+/// The window keeps the last picture of a page that ended. Only a page that works opens the terminal, so press until it does.
+const answers = () => wait("the page to work, with the same shell and what it said", () => { hit(terminal); const ok = same("18-terminal", shell); opened ||= silk(); return ok; });
 const stopped = () => { try { return tool("xdotool", "search", "--name", "^Lala's window keeps stopping$"); } catch { return ""; } };
 const saved = () => git("log", "--all", "--format=%s").includes("Ring the bell");
 
@@ -693,12 +699,27 @@ for (const words of ["Ring the bell. case-bell", "Paint the door. case-door"]) {
   await has("#title", words.slice(0, 13));
   await has(".ask h3", "Accept what Build did?");
 }
+// What the page keeps for that. Load it again as Lala does, after each way to change the project or session without typing.
+const reloaded = async () => { await js("window.before = true; location.hash = '#back'; location.reload()"); await until("the page to load again", "const t = document.querySelector('#toast'); return !window.before && t?.textContent.includes('loaded it again') && (t.hidden = true)"); };
+await click(".left .foot .link");
+await type("#m", "Oil the hinges");
+await press(".pick button", "Bell Tower");
+await reloaded();
+await until("the draft in the project that was picked", "return document.querySelector('[data-p=bell]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('#m').value === 'Oil the hinges'");
+await clear();
+await press("#inbox .row", "To be deleted");
+await has("#title", "To be deleted");
+await js("window.__TAURI__.core.invoke('delete_session', { id: 'old' })"); // as the lala command would
+await has("#title", "New session");
+await reloaded();
+await has("#title", "New session");
+
 await press("#inbox .row", "Ring the bell"); // a new start would open the other one
 await has("#title", "Ring the bell");
 await has(".doc h1", "Build, round 1");
 await click("#mode");
 await type("#m", "Not sent yet");
-const [all, [a, b, , h], terminal, accept] = [await spot(".panes"), await spot("#title"), await spot("#r-term"), await spot(".ask .go")];
+const [all, [a, b, , h], terminal, files, accept] = [await spot(".panes"), await spot("#title"), await spot("#r-term"), await spot("#r-files"), await spot(".ask .go")];
 hit(terminal);
 await until("a prompt", "return document.querySelector('#term-screen').textContent.trim().length > 0");
 await type("#term-keys", "echo tide $((40+2))\uE007");
@@ -712,25 +733,28 @@ tool("xdotool", "mousemove", 700, 60);
 await caughtUp("18-before", all);
 assert.ok(!saved());
 await endPage();
-await wait("the window to load again", () => !same("18-before", all)); // until then it shows its last picture
+await wait("a new page", page);
 look("18-right-after");
 let opened = false;
-await wait("the window to come back as it was", () => { const ok = same("18-before", all); opened ||= silk(); return ok; });
+await answers();
 assert.ok(!opened, "the opening doesn't play again");
+hit(files);
+tool("xdotool", "mousemove", 700, 60);
+await wait("the window to come back as it was", () => same("18-before", all));
 look("18-back");
-hit(terminal);
-await wait("the same shell, with what it said", () => same("18-terminal", shell));
 hit(accept);
 await wait("the work to be saved", saved);
 await sleep(1500);
-look("18-accepted");
-for (let n = 2; n <= 4; n++) { assert.equal(stopped(), "", `it still comes back after ${n - 1}`); await endPage(); await sleep(500); }
+look("18-accepted"); // it shows the files, so the terminal after "Try again" is a new page's
+for (let n = 2; n <= 4; n++) { assert.equal(stopped(), "", `it still comes back after ${n - 1}`); await endPage(); }
 await wait("Lala to say that it stops trying", stopped);
 await sleep(2000);
 assert.equal(started("WebKitWebProc"), undefined, "nothing is loaded until the person says so");
 look("18-stopped");
 tool("xdotool", "key", "Return");
-await wait("the window after Try again", () => same("18-before", [a, b, 150, h]));
+await wait("a page after Try again", page);
+await answers();
+await wait("the session after Try again", () => same("18-before", [a, b, 150, h]));
 close();
 await new Promise((r) => third.once("exit", r));
 done("when the page's process ends, the window comes back with the session, its question, the words not sent and the terminal, and after four times it asks first");
