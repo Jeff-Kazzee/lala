@@ -8,7 +8,7 @@ Try Lala on a new folder called `Harbor`. You'll ask for one file, check it and 
 
 Install [Git](https://git-scm.com/downloads/) and follow [Pi's quickstart](https://docs.earendil.com/pi/latest/quickstart) through installation. Git saves versions of your files. Pi runs the agents. You can sign in from Lala.
 
-Use the [download instructions](../README.md#get-it) to find Lala 0.1.0 under **Releases**. The installers are unsigned. Windows and macOS have had less testing than Linux.
+Use the [download instructions](../README.md#get-it) to find Lala 0.1.1 under **Releases**. The installers are unsigned. Windows and macOS have had less testing than Linux.
 
 | System | What to open |
 | --- | --- |

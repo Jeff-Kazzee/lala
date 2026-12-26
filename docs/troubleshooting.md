@@ -2,7 +2,7 @@
 
 ## The system blocks the installer or app
 
-Lala 0.1.0 has unsigned installers. Windows and macOS have had less testing than Linux. Check that you got the file from this repository's **Releases** page. Continue only if you trust the download.
+Lala 0.1.1 has unsigned installers. Windows and macOS have had less testing than Linux. Check that you got the file from this repository's **Releases** page. Continue only if you trust the download.
 
 - **Windows** may show “Windows protected your PC”. Choose **More info**, then **Run anyway** if offered.
 - **macOS** may refuse to open Lala. Try opening it once, then open **System Settings → Privacy & Security**. Look for **Open Anyway** beside Lala. See [Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
@@ -58,6 +58,10 @@ Open **Changes** after the crew stops. If Git couldn't save the work, check the 
 If the changes conflict, Lala tries to abort the merge. Ask the lead to bring your current branch into the session and resolve the conflict there. Review the result and try again.
 
 If the project had no commit when work began, check the original folder. The crew may have edited it directly. There may be no branch to merge.
+
+## A crew doesn't start because of git
+
+A crew works in a copy that git makes. If git can't read the project, no crew starts and your folder stays as it was. The message in the chat ends with git's own reason. Run `git status` in the project folder, fix what it names, then ask again.
 
 ## The folder is already open
 

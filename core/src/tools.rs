@@ -178,7 +178,14 @@ pub fn output_with(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u6
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    output("git", args, Some(dir)).map(|s| s.trim_end().to_string())
+    git_with(dir, args, &[])
+}
+
+/// Git can be set to leave new files out of its status, and to ask another program what changed. Here it always looks for
+/// itself, also when it checks that a copy is clean before it removes one, or work that nobody saved would go with it.
+pub fn git_with(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String, String> {
+    let all = [&["-c", "status.showUntrackedFiles=normal", "-c", "core.fsmonitor=false"], args].concat();
+    output_with("git", &all, Some(dir), 120, env).map(|s| s.trim_end().to_string())
 }
 
 /// owner/name for a folder whose origin is on GitHub.

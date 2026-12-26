@@ -1,4 +1,4 @@
-# Lala 0.1.0
+# Lala 0.1.1
 
 Lala is a desktop app for the Pi coding agent. You talk to the lead. The lead sends a crew of two agents. One works and one checks. The window and files call a crew an **ensemble**.
 

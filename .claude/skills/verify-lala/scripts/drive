@@ -1,0 +1,132 @@
+#!/bin/sh
+# Opens Lala's real window in a container of its own and uses it like a person would. `drive help` lists the commands.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$here/../../../.."
+inside=/work/.claude/skills/verify-lala/scripts/drive.mjs
+now=.cache/verify/current
+cmd=${1:-help}
+[ $# -eq 0 ] || shift
+
+say() { printf '%s\n' "$*" >&2; }
+# What the app is built from right now: the commit, and a number for everything that is not committed. This skill does not count.
+source_now() { printf "%s %s\n" "$(git rev-parse --short HEAD)" "$( { git diff HEAD -- . ":!.claude"; git ls-files -o --exclude-standard -z -- . ":!.claude" | xargs -0 -r cat; } | cksum | cut -d" " -f1)"; }
+the_run() {
+  run=${LALA_RUN:-$(cat "$now" 2>/dev/null || true)}
+  [ -n "$run" ] || { say "Nothing is open. Run: drive start"; exit 2; }
+  [ "$(docker inspect -f '{{.State.Running}}' "$run" 2>/dev/null)" = true ] || { say "$run isn't running. Run: drive start"; exit 2; }
+}
+
+case $cmd in
+help | -h | --help)
+  cat <<'HELP'
+drive start [seeded|new|no-pi]   build this checkout, open the window, wait until it can be used
+drive doctor                     is this window worth driving? Changes nothing
+drive look [css]                 the words and controls on the screen, or in one part of it
+drive press "<words>" [css]      click a control by its name. The css narrows down where
+drive click <css>                click one thing by its selector
+drive type <css> "<text>"        real keys into a field. Add --enter to press Enter after it
+drive key <key> [ctrl] [shift] [alt]      one key, for example: drive key k ctrl
+drive pick <css> "<choice>"      choose from a drop-down list
+drive folder <path>              answer the system's own folder window
+drive wait "<words>" [css]       wait until the words can be seen, then take a picture
+drive gone "<words>" [css]       wait until the words can't be seen any more
+drive shot <name>                take a picture
+drive size <width> <height>      resize the window
+drive reopen                     close the app and open it again
+drive in <place> <command...>    run a command in project, lala, pi or remote, to see what is really there.
+                                 The command lala works too, with a folder of its own
+drive follow <feature>           run every command of one feature file, in order
+drive list                       the windows that are open now
+drive stop [all]                 close the window. The evidence stays
+
+Every command prints JSON and exits 0, or 1 when it didn't work. `in` prints what the command said and exits as it did.
+Pictures and a list of every step go to .cache/verify/<run>/. Several windows can be open: start prints a name, and LALA_RUN=<name> picks one.
+HELP
+  ;;
+
+start)
+  world=${1:-seeded}
+  case $world in seeded | new | no-pi) ;; *) say "There is no world called $world. Pick seeded, new or no-pi."; exit 2 ;; esac
+  docker image inspect lala-dev >/dev/null 2>&1 || { say "The build container is missing. Run: docker build -t lala-dev dev"; exit 2; }
+  run=${LALA_RUN:-lala-verify-$(date +%H%M%S)-$$}
+  ! docker inspect "$run" >/dev/null 2>&1 || { say "$run is already there. Run: LALA_RUN=$run drive stop"; exit 2; }
+  mkdir -p ".cache/verify/$run" .cache/cargo .cache/home
+  src=$(source_now)
+  say "Building $src"
+  # One build at a time. It fetches the pinned Pi the same way dev/checks.sh does.
+  (
+    flock 9
+    dev/run bash -eo pipefail -c '
+      mkdir -p .cache/pi && cp dev/pi/package.json .cache/pi/
+      [ -d .cache/pi/node_modules ] || (cd .cache/pi && npm install --ignore-scripts --no-audit --no-fund --silent)
+      cargo build -p lala-cli
+      cargo tauri build --debug --no-bundle
+      cp target/debug/lala-app target/debug/lala "$0"/' ".cache/verify/$run" >".cache/verify/$run/build.log" 2>&1
+  ) 9>.cache/verify/build.lock || { tail -30 ".cache/verify/$run/build.log" >&2; say "It doesn't build. The whole log: .cache/verify/$run/build.log"; exit 1; }
+  # No network: nothing here can reach GitHub, a model or anyone's account.
+  docker run -d --init --network none --shm-size=1g --name "$run" --label lala-verify -u "$(id -u):$(id -g)" -v "$PWD:/work" \
+    -e "VERIFY_RUN=$run" -e "VERIFY_SOURCE=$src" -e HOME=/tmp/run/home \
+    lala-dev xvfb-run -a -s "-screen 0 1440x900x24" node "$inside" serve "$world" >/dev/null
+  echo "$run" >"$now"
+  n=0
+  until docker exec "$run" test -e /tmp/run/ready 2>/dev/null; do
+    n=$((n + 1))
+    if [ $n -gt 90 ] || [ "$(docker inspect -f '{{.State.Running}}' "$run")" != true ]; then
+      docker logs "$run" 2>&1 | tail -20 >&2
+      say "The window didn't open."
+      LALA_RUN=$run "$here/drive" stop >/dev/null
+      exit 1
+    fi
+    sleep 1
+  done
+  LALA_RUN=$run "$here/drive" doctor
+  ;;
+
+stop)
+  if [ "${1:-}" = all ]; then
+    # Only the windows of this checkout, never another agent's.
+    for run in $(docker ps -a --filter label=lala-verify --filter "volume=$PWD" --format '{{.Names}}'); do LALA_RUN=$run "$here/drive" stop; done
+    exit 0
+  fi
+  run=${LALA_RUN:-$(cat "$now" 2>/dev/null || true)}
+  [ -n "$run" ] && docker inspect "$run" >/dev/null 2>&1 || { say "Nothing is open."; exit 0; }
+  docker logs "$run" >".cache/verify/$run/app.log" 2>&1 || true
+  docker rm -f "$run" >/dev/null
+  rm -f ".cache/verify/$run/lala-app" ".cache/verify/$run/lala"
+  [ "$(cat "$now" 2>/dev/null)" != "$run" ] || rm -f "$now"
+  echo "{\"stopped\":\"$run\",\"evidence\":\".cache/verify/$run\"}"
+  ;;
+
+list) docker ps --filter label=lala-verify --format '{{.Names}}  {{.Status}}' ;;
+
+follow)
+  file=$here/../features/${1:-}.md
+  [ -f "$file" ] || { say "Pick a feature: $(cd "$here/../features" && ls | grep -v README | sed 's/\.md$//' | tr '\n' ' ')"; exit 2; }
+  export LALA_RUN="lala-verify-$1-$$"
+  list=.cache/verify/$LALA_RUN/commands.txt
+  mkdir -p ".cache/verify/$LALA_RUN"
+  # The commands are the ones in backticks under "Driving it", so the words and the check can't drift apart.
+  sed -n '/^## Driving it/,/^## Gotchas/p' "$file" | grep -o '`drive [^`]*`' | tr -d '`' >"$list"
+  while IFS= read -r line <&3; do
+    say "\$ $line"
+    # xargs splits the words and minds the quotes. No shell on this side reads the line, so a recipe can only call drive.
+    printf '%s\n' "${line#drive }" | xargs "$here/drive" || {
+      say "That didn't work, so the rest didn't run. The window is still open for a look: LALA_RUN=$LALA_RUN. Close it with drive stop."
+      exit 1
+    }
+  done 3<"$list"
+  ;;
+
+doctor)
+  the_run
+  docker exec -e "SOURCE_NOW=$(source_now)" "$run" node "$inside" doctor
+  ;;
+
+look | press | click | type | key | pick | folder | wait | gone | shot | size | reopen | in)
+  the_run
+  exec docker exec -i "$run" node "$inside" "$cmd" "$@"
+  ;;
+
+*) say "There is no command called $cmd. Run: drive help"; exit 2 ;;
+esac

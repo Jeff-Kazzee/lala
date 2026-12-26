@@ -12,6 +12,8 @@ fn records_split_on_lf_only() {
 fn a_notice_is_short() {
     assert_eq!(pi::brief("docs failed: 405: <!DOCTYPE html><title>x</title><a href=\"ian... Run /mcp to fix."), "docs failed: 405: it sent a web page instead of an answer. Run /mcp to fix.");
     assert_eq!(pi::brief("3 < 5"), "3 < 5");
+    assert_eq!(pi::brief("MCP servers need attention:\n  config: C:\\pi\\mcp.json: Unexpected token 'w', ...\"\n  \"k\": word}\" is not valid JSON\n  docs: failed: spawn word ENOENT\n  mail: needs sign-in\nRun /mcp to fix."),
+        "MCP servers need attention:\n  config: C:\\pi\\mcp.json has a mistake in it\n  docs: failed\n  mail: needs sign-in\nRun /mcp to fix.");
     assert_eq!(pi::brief(&"é".repeat(900)).chars().count(), 401);
 }
 
@@ -113,4 +115,128 @@ fn only_a_folder_that_was_in_use_counts_as_an_old_home() {
     assert_eq!(lala_core::home_in(d.path()), old, "an empty folder hides nothing");
     drop(Lala::open(&new).unwrap());
     assert_eq!(lala_core::home_in(d.path()), new, "once Lala has worked in its own folder, it stays there");
+}
+
+/// The database `name` the way version 0.1.0 leaves it when it is killed: `word` is in a table, in free pages and in the -wal,
+/// and a damaged one was put aside before.
+fn left_by_0_1_0(home: &std::path::Path, name: &str, word: &str) {
+    let d = tempfile::tempdir().unwrap();
+    let c = rusqlite::Connection::open(d.path().join("old.db")).unwrap();
+    c.pragma_update(None, "journal_mode", "WAL").unwrap();
+    c.execute_batch("CREATE TABLE usage(at INTEGER, project TEXT, session TEXT, who TEXT, provider TEXT, model TEXT, plan INTEGER, input INTEGER, cached INTEGER, output INTEGER, cost REAL);
+        CREATE INDEX usage_at ON usage(at);
+        CREATE TABLE cache(key TEXT PRIMARY KEY, at INTEGER, body TEXT);
+        CREATE VIRTUAL TABLE chat USING fts5(session UNINDEXED, text, tokenize='porter unicode61');
+        INSERT INTO chat VALUES('s', 'find the pagoda');
+        INSERT INTO usage VALUES(unixepoch(), 'p', 's', 'Lala', 'fake', 'fake-1', 0, 700, 0, 7, 0.5), (unixepoch(), 'p', 's', 'Lala', 'fake', 'fake-1', 0, 700, 0, 7, 0.5);
+        PRAGMA user_version = 2;").unwrap();
+    let keep = |key: &str| c.execute("INSERT INTO cache VALUES(?1, 1, ?2)", [key, &format!("{word} ").repeat(2000)]).unwrap();
+    keep("pi:");
+    keep("pi:p");
+    c.execute("DELETE FROM cache WHERE key = 'pi:'", []).unwrap();
+    c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+    keep("pi:q");
+    for (from, to) in [("old.db", "db"), ("old.db-wal", "db-wal"), ("old.db", "damaged")] {
+        std::fs::copy(d.path().join(from), home.join(format!("{name}.{to}"))).unwrap();
+        assert!(holds(&home.join(format!("{name}.{to}")), word));
+    }
+}
+
+fn holds(file: &std::path::Path, word: &str) -> bool {
+    std::fs::read(file).unwrap().windows(word.len()).any(|w| w == word.as_bytes())
+}
+
+#[test]
+fn an_update_makes_the_database_again_and_leaves_nothing_of_the_old_one() {
+    let word = "pretend-word";
+    type Cut = fn(&std::path::Path);
+    // The first start may be cut short anywhere. The next one ends the job.
+    let cuts: [(&str, Cut); 5] = [
+        ("not at all", |_| {}),
+        ("after the first file", |h| std::fs::remove_file(h.join("lala.db-wal")).unwrap()),
+        ("before the new one", |h| ["lala.db-wal", "lala.db"].iter().for_each(|f| std::fs::remove_file(h.join(f)).unwrap())),
+        ("before the new one is filled", |h| drop(store::open_db(&h.join("lala.db")).unwrap())),
+        ("before Mazu's is gone", |h| { drop(Lala::open(h).unwrap()); left_by_0_1_0(h, "mazu", "pretend-word") }),
+    ];
+    for (when, cut) in cuts {
+        for mazu in [false, true] {
+            let d = tempfile::tempdir().unwrap();
+            let home = d.path();
+            std::fs::create_dir_all(home.join("sessions/s")).unwrap();
+            store::write_json(&home.join("sessions/s/session.json"), &store::Session { id: "s".into(), project: "p".into(), title: "T".into(), ..Default::default() }).unwrap();
+            store::append(&home.join("sessions/s/chat.jsonl"), &store::Message { at: 1, who: "you".into(), text: "find the pagoda".into(), pictures: vec![] }).unwrap();
+            let used = store::Used { at: store::now(), project: "p".into(), session: "s".into(), who: "Lala".into(), provider: "fake".into(), model: "fake-1".into(), plan: false, input: 700, cached: 0, output: 7, cost: 0.5 };
+            store::append(&home.join("sessions/s/usage.jsonl"), &used).unwrap();
+            store::append(&home.join("usage.jsonl"), &used).unwrap();
+            left_by_0_1_0(home, "lala", word);
+            if mazu {
+                left_by_0_1_0(home, "mazu", word);
+            }
+            cut(home);
+            for _ in 0..2 {
+                let m = Lala::open(home).unwrap();
+                assert_eq!(m.search("pagoda"), ["s"], "cut {when}");
+                assert_eq!((&m.usage(false)["keys"][0]["tokens"], &m.usage(false)["total"]), (&json!(1414), &json!(1.0)), "cut {when}");
+                for f in std::fs::read_dir(home).unwrap().map(|f| f.unwrap().path()).filter(|f| f.is_file() && !f.ends_with("mazu.lock")) {
+                    assert!(!holds(&f, word), "cut {when}: {}", f.display());
+                }
+            }
+            for f in ["lala.damaged", "mazu.db", "mazu.db-wal", "mazu.damaged"] {
+                assert!(!home.join(f).exists(), "cut {when}: {f}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_database_that_is_in_use_is_never_opened_as_it_is() {
+    let word = "pretend-word";
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    // A folder in the place of a file can't be removed like one, on every system.
+    let hold = |f: &str| { let _ = std::fs::remove_file(home.join(f)); std::fs::create_dir(home.join(f)).unwrap() };
+    let let_go = |f: &str| std::fs::remove_dir(home.join(f)).unwrap();
+    for f in ["lala.db", "lala.db-wal"] {
+        left_by_0_1_0(home, "lala", word);
+        hold(f);
+        let e = Lala::open(home).err().unwrap();
+        assert!(e.contains(&home.join(f).display().to_string()) && e.contains("another program is using it"), "{e}");
+        // Held for a moment only: the start waits for it.
+        std::thread::scope(|s| {
+            s.spawn(|| { std::thread::sleep(std::time::Duration::from_millis(300)); let_go(f) });
+            drop(Lala::open(home).unwrap());
+        });
+        assert!(!holds(&home.join("lala.db"), word) && !home.join("lala.damaged").exists());
+    }
+    // An old copy that is held doesn't stop anyone, and goes at a later start.
+    let old = ["lala.damaged", "mazu.damaged", "mazu.db-wal"];
+    old.iter().for_each(|f| hold(f));
+    drop(Lala::open(home).unwrap());
+    old.iter().for_each(|f| let_go(f));
+    old.iter().for_each(|f| std::fs::write(home.join(f), word).unwrap());
+    drop(Lala::open(home).unwrap());
+    old.iter().for_each(|f| assert!(!home.join(f).exists(), "{f}"));
+}
+
+#[test]
+fn search_goes_on_filling_where_it_stopped() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    for s in ["old", "new"] {
+        std::fs::create_dir_all(home.join("sessions").join(s)).unwrap();
+        store::write_json(&home.join("sessions").join(s).join("session.json"), &store::Session { id: s.into(), title: "T".into(), updated: (s == "new").into(), ..Default::default() }).unwrap();
+        store::append(&home.join("sessions").join(s).join("chat.jsonl"), &store::Message { at: 1, who: "you".into(), text: "find the pagoda".into(), pictures: vec![] }).unwrap();
+    }
+    // A start that is stopped after the newest chat.
+    let (c, _) = store::open_db(&home.join("lala.db")).unwrap();
+    store::fill_later(&c, "old", 0);
+    store::fill_later(&c, "new", 1);
+    c.execute_batch("COMMIT").unwrap();
+    assert!(store::fill_next(&c, &home.join("sessions")));
+    let known: String = c.query_row("SELECT group_concat(session) FROM chat", [], |r| r.get(0)).unwrap();
+    assert_eq!(known, "new");
+    drop(c);
+    let mut found = Lala::open(home).unwrap().search("pagoda");
+    found.sort();
+    assert_eq!(found, ["new", "old"]);
 }
