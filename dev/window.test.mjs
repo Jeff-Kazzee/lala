@@ -747,6 +747,10 @@ await js("document.activeElement.blur()");
 tool("xdotool", "mousemove", 700, 60);
 await caughtUp("18-before", all);
 assert.ok(!saved());
+// A crash of the page doesn't write out its memory, or it takes a minute to come back. Everything else Lala starts keeps that.
+const dumps = (n) => readFileSync(`/proc/${n}/coredump_filter`, "utf8").trim();
+const bare = async () => { await wait("the page to leave its memory out", () => page() && dumps(page()) === "00000000"); assert.deepEqual([dumps(started("lala-app")), dumps(started("sh"))], [dumps("self"), dumps("self")]); };
+await bare();
 await endPage();
 await wait("a new page", page);
 look("18-right-after");
@@ -758,6 +762,7 @@ tool("xdotool", "mousemove", 700, 60);
 // The click on the terminal can come before the page has opened the evidence. Then the files start with the goal.
 await wait("the window to come back as it was", async () => { if (same("18-before", all)) return true; hit(evidence); tool("xdotool", "mousemove", 700, 60); await sleep(1500); });
 look("18-back");
+await bare();
 hit(accept);
 await wait("the work to be saved", saved);
 await sleep(1500);
@@ -804,7 +809,7 @@ await sleep(50000); // it gets a minute
 await says("took too long");
 pi("works");
 await click("#again");
-await until("Pi to work", "return !document.querySelector('.fresh .ask') && !/Reading|Pick/.test(document.querySelector('#b-model').textContent)");
+await until("Pi to work", "return !document.querySelector('.fresh .ask') && !/Reading|Pick|No Pi/.test(document.querySelector('#b-model').textContent)");
 pi("old");
 await js("import('./compose.js').then((m) => m.readPi(undefined, true)).then(() => window.readAgain = true)");
 await until("another look", "return window.readAgain");

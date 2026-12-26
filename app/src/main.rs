@@ -364,13 +364,28 @@ fn usable() {
     }
 }
 
+/// When a process crashes, Linux first writes out its memory for a crash report, and until that is done nobody hears that it
+/// ended. For the page that can take a minute. So leave its memory out. Only the page's: what agents and the terminal start
+/// keeps its own.
+#[cfg(target_os = "linux")]
+fn end_at_once() {
+    let me = std::process::id().to_string();
+    for p in std::fs::read_dir("/proc").into_iter().flatten().flatten().map(|e| e.path()) {
+        // "1 (name) state parent ...", and the name is cut after 15 letters
+        let page = std::fs::read_to_string(p.join("stat")).is_ok_and(|s| s.split_once(" (WebKitWebProces) ").is_some_and(|(_, rest)| rest.split(' ').nth(1) == Some(&me)));
+        if page {
+            let _ = std::fs::write(p.join("coredump_filter"), "0");
+        }
+    }
+}
+
 /// WebKit draws the page in a process of its own. When that one ends, the window keeps its last picture and nothing in it
 /// works any more. So the page is loaded again. The core and the agents never stopped.
 #[cfg(target_os = "linux")]
 fn come_back(app: &AppHandle) -> tauri::Result<()> {
     use std::time::{Duration, Instant};
     use tauri_plugin_dialog::MessageDialogButtons;
-    use webkit2gtk::WebViewExt;
+    use webkit2gtk::{LoadEvent, WebViewExt};
     let app = app.clone();
     let load = |app: &AppHandle| {
         if let (Some(w), Ok(url)) = (app.get_webview_window("main"), "tauri://localhost/#back".parse()) {
@@ -379,6 +394,11 @@ fn come_back(app: &AppHandle) -> tauri::Result<()> {
     };
     let ends = std::cell::Cell::new(Vec::new());
     app.get_webview_window("main").ok_or(tauri::Error::WindowNotFound)?.with_webview(move |w| {
+        w.inner().connect_load_changed(|_, now| {
+            if now == LoadEvent::Committed {
+                end_at_once();
+            }
+        });
         w.inner().connect_web_process_terminated(move |_, _| {
             // A sign-in in Setup may be waiting for an answer that only the lost page could give.
             if let Ok(m) = &app.state::<Core>().0 {
