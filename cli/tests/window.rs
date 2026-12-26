@@ -452,7 +452,14 @@ fn bringing_work_in_never_writes_over_an_ignored_file() {
     until(&m, &id, "everyone to rest", |m| !m.busy());
     std::fs::write(m.own(&id).join(".env"), "theirs").unwrap();
     tools::git(&m.own(&id), &["add", "-f", ".env"]).unwrap();
-    m.commit(&id, "all of it").unwrap();
+    // Everything git ignores is in the work on purpose here, so say so each time Lala asks.
+    let mine = |go: &dyn Fn() -> Result<(), String>| {
+        assert!(go().unwrap_err().starts_with("Nothing was done yet, because this work holds files Git ignores."));
+        let q = m.session(&id).unwrap().asks.into_iter().find(|a| a.kind == Kind::Ignored).unwrap();
+        m.answer(&id, &q.id, true).unwrap();
+        go().unwrap();
+    };
+    mine(&|| m.commit(&id, "all of it"));
     let got = m.merge(&id);
     assert_eq!(std::fs::read_to_string(w.repo.join(".env")).unwrap(), "mine");
     assert!(got.unwrap_err().starts_with("Your own folder has a file .env") && !w.repo.join("hello.txt").exists());
@@ -463,7 +470,7 @@ fn bringing_work_in_never_writes_over_an_ignored_file() {
     std::fs::create_dir_all(m.own(&id).join("cache/deep")).unwrap();
     std::fs::write(m.own(&id).join("cache/deep/result"), "theirs").unwrap();
     std::fs::write(m.own(&id).join(".env"), "theirs again").unwrap();
-    m.commit(&id, "more").unwrap();
+    mine(&|| m.commit(&id, "more"));
     git(&["rm", "-q", "--cached", ".env"]);
     git(&["commit", "-q", "-m", "out"]);
     std::fs::write(w.repo.join(".git/info/exclude"), ".env\ncache\n").unwrap();
@@ -485,13 +492,14 @@ fn bringing_work_in_never_writes_over_an_ignored_file() {
         std::fs::remove_file(w.repo.join("cache")).unwrap();
     }
     std::fs::create_dir(w.repo.join("cache")).unwrap();
-    m.merge(&id).unwrap();
+    // The rule for this folder came after the last yes.
+    mine(&|| m.merge(&id));
     assert!(w.repo.join("cache/deep/result").exists(), "a folder is in nobody's way");
     // The other way around: a file where the user has a folder with something of their own in it.
     std::fs::remove_dir_all(m.own(&id).join("cache")).unwrap();
     std::fs::write(m.own(&id).join("cache"), "theirs").unwrap();
     tools::git(&m.own(&id), &["add", "-f", "cache"]).unwrap();
-    m.commit(&id, "a file now").unwrap();
+    mine(&|| m.commit(&id, "a file now"));
     std::fs::write(w.repo.join("cache/deep/own"), "mine").unwrap();
     let got = m.merge(&id);
     assert_eq!(std::fs::read_to_string(w.repo.join("cache/deep/own")).ok().as_deref(), Some("mine"));

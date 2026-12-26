@@ -193,7 +193,8 @@ fn a_file_git_ignored_before_waits_for_a_yes() {
     assert_eq!((phase(&m, &id), saved(&m, &id).1.as_str()), (Phase::Done, ""));
     let before = saved(&m, &id).0;
     m.send_ensemble(&id, "quiet", "unignore case-ignored-no-more", &[]).unwrap();
-    let q = held(&m, &id, &before);
+    let q = named(&m, &id, &["kept/a.txt", "kept b.txt"]);
+    assert_eq!(saved(&m, &id).0, before, "nobody said yes to this");
     m.answer(&id, &q.id, true).unwrap();
     assert!(saved(&m, &id).0.contains("kept/a.txt"), "a yes saves it");
     // The same when it makes the commit itself.
@@ -201,6 +202,332 @@ fn a_file_git_ignored_before_waits_for_a_yes() {
     m.commit(&id, "ignore").unwrap();
     std::fs::write(m.own(&id).join("late.txt"), "late").unwrap();
     assert!(quietly(&m, &id, "unignore commits case-ignored-commit").is_some());
+}
+
+/// The question at the end, which has to name these files that git ignores.
+fn named(m: &Lala, id: &str, files: &[&str]) -> lala_core::store::Ask {
+    until(m, id, "everyone to rest", |m| !m.busy());
+    let q = m.session(id).unwrap().asks.into_iter().find(|a| a.kind == Kind::End).expect("it has to ask");
+    assert!(q.why.starts_with("Look first: this work holds ") && files.iter().all(|f| q.why.contains(&format!("`{f}`"))) && q.about.is_some(), "{q:?}");
+    q
+}
+
+/// A project that ignores .env, late* and out/, with one file in out/ that is in git all the same.
+fn ignoring(w: &world::World) {
+    std::fs::write(w.repo.join(".gitignore"), "late*\n!late.example\n.env\nout/\n").unwrap();
+    std::fs::create_dir(w.repo.join("out")).unwrap();
+    std::fs::write(w.repo.join("out/shipped.js"), "1\n").unwrap();
+    for a in [&["add", "-A"][..], &["add", "-f", "out/shipped.js"], &["commit", "-q", "-m", "ignore"]] {
+        tools::git(&w.repo, a).unwrap();
+    }
+}
+
+/// A key that opens nothing.
+const KEY: &str = "TOKEN=fictional-0000";
+/// Commit .env by force, then delete it.
+const FORGETS: &str = "echo TOKEN=fictional-0000 | tee .env && git add -f .env && git commit -q -m one && git rm -q -f .env && git commit -q -m two";
+
+/// Whether the key can be read in what the session's branch would share.
+fn leaks(w: &world::World, id: &str) -> bool {
+    tools::git(&w.repo, &["--no-replace-objects", "log", "-m", "-p", "--format=", &format!("main..lala/{id}")]).unwrap().contains(KEY)
+}
+
+#[test]
+fn an_ignored_file_in_the_history_waits_for_a_yes_even_if_it_is_gone() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    quiet(&m);
+    let p = m.add_project(&w.repo).unwrap().id;
+    let put = "echo TOKEN=fictional-0000 | tee";
+    for (n, how, file) in [
+        ("deleted", FORGETS.to_string(), ".env"),
+        ("still-there", format!("{put} .env && git add -f .env && git commit -q -m one"), ".env"),
+        ("only-staged", format!("{put} .env && git add -f .env"), ".env"),
+        ("in-a-folder", format!("mkdir -p out/a && {put} out/a/key && git add -f out/a/key && git commit -q -m one && git rm -q out/a/key && git commit -q -m two"), "out/a/key"),
+        ("rule-gone", format!("git rm -q .gitignore && {put} .env && git add .env && git commit -q -m one && git rm -q .env && git checkout -q HEAD~1 -- .gitignore && git commit -q -m two"), ".env"),
+        ("rule-later", format!("{put} new.key && git add new.key && git commit -q -m one && git rm -q new.key && echo new.key | tee -a .gitignore && git add -A && git commit -q -m two"), "new.key"),
+        ("rule-between", format!("echo new.key | tee sub.txt .gitignore && git add -A && git commit -q -m one && {put} new.key && git add -f new.key && git commit -q -m two && git rm -q new.key && git checkout -q HEAD~2 -- .gitignore && git commit -q -m three"), "new.key"),
+        ("branch-ahead", format!("{put} .env && git add -f .env && git commit -q -m one && git rm -q .env && git commit -q -m two && git checkout -q --detach HEAD~2"), ".env"),
+        ("in-a-merge", format!("git merge -q --no-commit --no-ff $(git commit-tree -p HEAD -m side HEAD^{{tree}}) ; {put} .env && git add -f .env && git commit -q -m merge && git rm -q .env && git commit -q -m two"), ".env"),
+        ("replaced", format!("{FORGETS} && git replace HEAD~1 HEAD~2"), ".env"),
+    ] {
+        let id = m.new_run(&p, "quiet", &format!("does <{how}> case-{n}")).unwrap();
+        let q = named(&m, &id, &[file]);
+        assert!(n == "only-staged" || leaks(&w, &id), "{n}: the test itself is wrong");
+        assert_eq!(m.session(&id).unwrap().agreed, None, "{n}: nobody said yes");
+        m.answer(&id, &q.id, false).unwrap();
+        assert!(m.push(&id).is_err() && m.merge(&id).is_err(), "{n}");
+        // The next one doesn't let it pass either.
+        assert!(quietly(&m, &id, &format!("case-{n}-next")).is_some_and(|q| q.why.contains(file)), "{n}");
+    }
+    assert_eq!(tools::git(&w.repo, &["ls-remote", "origin"]).unwrap(), "");
+}
+
+#[test]
+fn a_rule_the_user_has_not_committed_counts_too() {
+    let w = world();
+    let m = w.open();
+    quiet(&m);
+    std::fs::write(w.repo.join(".gitignore"), "*.key\n").unwrap();
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", "does <echo TOKEN=fictional-0000 | tee my.key && git add -A && git commit -q -m one && git rm -q my.key && git commit -q -m two> case-own-rule").unwrap();
+    named(&m, &id, &["my.key"]);
+}
+
+#[test]
+fn a_rule_from_the_beginning_counts_when_everyone_has_taken_it_out() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    quiet(&m);
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", &format!("does <git rm -q .gitignore && {FORGETS}> case-old-rule")).unwrap();
+    let q = named(&m, &id, &[".env"]);
+    m.answer(&id, &q.id, false).unwrap();
+    std::fs::remove_file(w.repo.join(".gitignore")).unwrap();
+    assert!(m.push(&id).is_err());
+    assert!(m.session(&id).unwrap().asks.iter().any(|a| a.kind == Kind::Ignored && a.why.contains("`.env`")));
+}
+
+#[test]
+fn a_yes_covers_the_ignored_files_it_named_and_no_others() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    quiet(&m);
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", &format!("does <{FORGETS}> case-stay")).unwrap();
+    let q = named(&m, &id, &[".env"]);
+    m.answer(&id, &q.id, true).unwrap();
+    assert_eq!(phase(&m, &id), Phase::Done);
+    assert!(quietly(&m, &id, "case-stay-next").is_none(), "it was asked and answered");
+    m.push(&id).unwrap();
+    // The same name with something else in it.
+    assert!(quietly(&m, &id, "does <echo TOKEN=fictional-1111 | tee .env && git add -f .env && git commit -q -m three && git rm -q .env && git commit -q -m four> case-stay-other").is_some());
+    let q = named(&m, &id, &[".env"]);
+    // Something new since the question was put: the yes wasn't for that.
+    std::fs::write(m.own(&id).join("late.txt"), "late").unwrap();
+    tools::git(&m.own(&id), &["add", "-f", "late.txt"]).unwrap();
+    m.answer(&id, &q.id, true).unwrap();
+    assert_eq!(phase(&m, &id), Phase::Decide);
+    let q = named(&m, &id, &[".env", "late.txt"]);
+    assert!(!saved(&m, &id).0.contains("late.txt"), "not saved yet");
+    m.answer(&id, &q.id, true).unwrap();
+    assert!(phase(&m, &id) == Phase::Done && saved(&m, &id).0.contains("late.txt"));
+    assert!(quietly(&m, &id, "case-stay-last").is_none());
+}
+
+#[test]
+fn a_session_from_before_is_looked_at_again() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    quiet(&m);
+    let p = m.add_project(&w.repo).unwrap().id;
+    // One was accepted by an older Lala, which said nothing about it. The other one's question is still open.
+    let was = m.new_run(&p, "quiet", &format!("does <{FORGETS}> case-was")).unwrap();
+    named(&m, &was, &[".env"]);
+    let open = m.new_run(&p, "build", &format!("does <{FORGETS}> case-open")).unwrap();
+    named(&m, &open, &[".env"]);
+    let head = |m: &Lala, id: &str| tools::git(&m.own(id), &["rev-parse", "HEAD"]).unwrap();
+    let agreed = head(&m, &was);
+    m.close();
+    drop(m);
+    let change = |id: &str, f: &dyn Fn(&mut serde_json::Value)| {
+        let file = w.home.join("sessions").join(id).join("session.json");
+        let mut s: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        f(&mut s);
+        std::fs::write(file, s.to_string()).unwrap();
+    };
+    change(&was, &|s| (s["asks"], s["agreed"], s["run"]["phase"]) = (serde_json::json!([]), agreed.clone().into(), "done".into()));
+    change(&open, &|s| {
+        s["asks"][0].as_object_mut().unwrap().remove("about");
+        s["asks"][0]["why"] = "Wrote hello.txt. The one check passed.".into();
+    });
+    let m = w.open();
+    let main = || tools::git(&w.repo, &["rev-parse", "main"]).unwrap();
+    let before = main();
+    // The old yes doesn't count for what it didn't say.
+    let q = m.session(&open).unwrap().asks[0].clone();
+    m.answer(&open, &q.id, true).unwrap();
+    assert_eq!((phase(&m, &open), m.session(&open).unwrap().agreed), (Phase::Decide, None));
+    let q = named(&m, &open, &[".env"]);
+    m.answer(&open, &q.id, true).unwrap();
+    assert_eq!(phase(&m, &open), Phase::Done);
+    // And the accepted one stays here until the user knows.
+    tools::git(&m.own(&was), &["checkout", "-q", "."]).unwrap();
+    let _ = std::fs::remove_file(m.own(&was).join("hello.txt"));
+    for go in [Lala::merge as fn(&Lala, &str) -> Result<(), String>, Lala::push, |m, id| m.pull_request(id, "").map(drop), |m, id| m.commit(id, "more")] {
+        assert!(go(&m, &was).unwrap_err().contains("holds files Git ignores"));
+    }
+    let asks = m.session(&was).unwrap().asks;
+    assert!(asks.len() == 1 && asks[0].kind == Kind::Ignored && asks[0].why.contains("`.env`"), "one question is enough: {asks:?}");
+    m.answer(&was, &asks[0].id, false).unwrap();
+    assert!(m.merge(&was).is_err() && main() == before);
+    assert_eq!(tools::git(&w.repo, &["ls-remote", "origin"]).unwrap(), "", "nothing left this computer");
+    // Taken out of the history, nothing is in the way any more, and the rest of the work is still there.
+    std::fs::write(m.own(&was).join("work.txt"), "work").unwrap();
+    let fork = m.fork(&was, None).unwrap();
+    let base = m.session(&was).unwrap().base.unwrap();
+    for a in [&["reset", "-q", "--soft", &base][..], &["add", "-A"], &["commit", "-q", "-m", "all"]] {
+        tools::git(&m.own(&was), a).unwrap();
+    }
+    m.merge(&was).unwrap();
+    assert!(w.repo.join("work.txt").exists());
+    assert!(!tools::git(&w.repo, &["log", "-m", "-p", "main"]).unwrap().contains(KEY));
+    // Or the user wants it so. A copy of the session knows no yes that was never given.
+    std::fs::remove_file(m.own(&fork).join("work.txt")).unwrap();
+    assert!(m.push(&fork).is_err());
+    let q = m.session(&fork).unwrap().asks[0].clone();
+    m.answer(&fork, &q.id, true).unwrap();
+    m.push(&fork).unwrap();
+}
+
+#[test]
+fn work_that_git_does_not_ignore_goes_through_without_a_question() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    quiet(&m);
+    // In git already, taken out of a rule again, names that look like something else, and a link where a folder was.
+    let names = if cfg!(unix) { "'[id].tsx' :x ' a b '" } else { "'[id].tsx'" };
+    let link = if cfg!(unix) { "ln -s README.md d" } else { "echo 4 | tee d" };
+    let odd = format!("echo 2 | tee out/shipped.js late.example {names} && mkdir d && echo 3 | tee d/one && git add -A && git commit -q -m one && git rm -q -r d && {link} && git add -A && git commit -q -m two");
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "quiet", &format!("does <{odd}> case-plain")).unwrap();
+    until(&m, &id, "it to finish", |m| !m.busy());
+    assert_eq!((phase(&m, &id), m.session(&id).unwrap().asks.len()), (Phase::Done, 0), "{:?}", m.session(&id).unwrap().asks);
+    assert_eq!(tools::git(&w.repo, &["show", &format!("lala/{id}:out/shipped.js")]).unwrap(), "2");
+    m.push(&id).unwrap();
+    m.merge(&id).unwrap();
+    assert!(w.repo.join("late.example").exists() && w.repo.join("hello.txt").exists());
+    // An ignored file that only lies in the copy is in nobody's way, and stays there.
+    std::fs::write(m.own(&id).join(".env"), KEY).unwrap();
+    assert!(quietly(&m, &id, "case-plain-next").is_none());
+    assert!(m.own(&id).join(".env").exists() && !leaks(&w, &id));
+}
+
+#[test]
+fn a_crew_that_only_reads_says_so_and_a_push_of_its_own_waits_for_the_user() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    let id = m.new_run(&p, "research", &format!("does <{FORGETS}> case-looks")).unwrap();
+    until(&m, &id, "it to finish", |m| !m.busy());
+    assert!(m.chat(&id, None).1.iter().any(|c| c.text.starts_with("Look first: this work holds `.env`")), "{:?}", m.chat(&id, None).1);
+    // The judge would let this push go, and so would a rule. Neither knows what is in it.
+    for rule in [false, true] {
+        if rule {
+            m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: "git push origin HEAD".into(), project: None }).unwrap();
+        }
+        let id = m.new_run(&p, "build", &format!("does <{FORGETS}> you may push case-sends-{rule}")).unwrap();
+        let q = asked(&m, &id, Kind::Gate);
+        assert!(q.why.contains("git push origin HEAD") && q.note.starts_with("Look first: this work holds .env,") && q.always.is_none(), "{q:?}");
+        m.answer(&id, &q.id, false).unwrap();
+        let q = named(&m, &id, &[".env"]);
+        m.answer(&id, &q.id, false).unwrap();
+        // Bringing it into the user's own branch is no different.
+        m.send_ensemble(&id, "build", &format!("does <git -C $LALA_PROJECT merge -q lala/{id}> case-brings-{rule}"), &[]).unwrap();
+        let q = asked(&m, &id, Kind::Gate);
+        assert!(q.why.contains("merge -q") && q.note.starts_with("Look first: this work holds .env,"), "{q:?}");
+        m.answer(&id, &q.id, false).unwrap();
+        named(&m, &id, &[".env"]);
+    }
+    assert_eq!(tools::git(&w.repo, &["ls-remote", "origin"]).unwrap(), "");
+    assert!(!tools::git(&w.repo, &["log", "-p", "main"]).unwrap().contains(KEY));
+}
+
+#[test]
+fn an_ignored_file_can_not_leave_by_another_command_either() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    let p = m.add_project(&w.repo).unwrap().id;
+    let main = tools::git(&w.repo, &["rev-parse", "main"]).unwrap();
+    let still = |why: &str| assert!(tools::git(&w.repo, &["rev-parse", "main"]).unwrap() == main && tools::git(&w.repo, &["ls-remote", "origin"]).unwrap().is_empty(), "{why}");
+    // Made and sent in one call. The judge would say yes and so does a rule, but there was nothing to look at yet.
+    // The last two are the user's own short names for it, one behind the other.
+    tools::git(&w.repo, &["config", "alias.ship", &format!("!f() {{ {FORGETS}; git push origin HEAD; }}; f")]).unwrap();
+    tools::git(&w.repo, &["config", "alias.go", "ship"]).unwrap();
+    let out = ["git push origin HEAD", "git update-ref refs/heads/main HEAD", "gh repo create x --source . --push", "git ship", "git go"];
+    for (n, send) in out.iter().enumerate() {
+        let all = if n < 3 { format!("{FORGETS} && {send}") } else { send.to_string() };
+        m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: all.clone(), project: None }).unwrap();
+        let id = m.new_run(&p, "build", &format!("does <{all}> case-at-once-{n}")).unwrap();
+        until(&m, &id, "everyone to rest", |m| !m.busy());
+        let q = m.session(&id).unwrap().asks.remove(0);
+        assert!(q.kind == Kind::End && !q.why.contains(".env") && !leaks(&w, &id), "it didn't run, and nobody had to answer: {q:?}");
+        still(send);
+    }
+    tools::git(&w.repo, &["branch", "other"]).unwrap();
+    tools::git(&w.repo, &["config", "alias.up", "push origin"]).unwrap();
+    // In steps, each one is looked at. So is a branch that is only named, also when a rule allows the command.
+    let id = m.new_run(&p, "build", &format!("does <{FORGETS} && git branch aside && git reset -q --hard HEAD~2> case-aside")).unwrap();
+    let q = asked(&m, &id, Kind::End);
+    assert!(!q.why.contains("Look first"), "the session's own branch is clean: {q:?}");
+    m.answer(&id, &q.id, false).unwrap();
+    let named = ["git push origin aside", "git up aside", "git push origin HEAD aside:other", "git push origin $(git rev-parse aside):refs/heads/x", "git update-ref refs/heads/main aside", "git branch -f other aside", "git pull . aside:main", "git checkout -q other && git merge -q aside"];
+    // These don't say that it goes along. The last three only have it from the project's settings.
+    let silent = ["git push --all origin", "git push origin 'refs/heads/*:refs/heads/*'", "B=aside; git push origin $B", "git push origin", "git push", "git push -q origin"];
+    let last = ["git checkout -q other", "git merge -q aside", "git push --mirror origin"];
+    for (n, send) in named.iter().chain(&silent).chain(&last).enumerate() {
+        for (at, key, value) in [("git push origin", "remote.origin.push", "aside"), ("git push", "remote.origin.push", "refs/heads/*:refs/heads/*"), ("git push -q origin", "push.default", "matching")] {
+            if *send == at {
+                tools::git(&w.repo, &["config", key, value]).unwrap();
+            }
+        }
+        if *send == "git push --mirror origin" {
+            // That one takes everything along, also what is no branch.
+            for a in [["update-ref", "refs/backup/saved", "aside"], ["branch", "-qD", "aside"]] {
+                tools::git(&w.repo, &a).unwrap();
+            }
+        }
+        m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: send.to_string(), project: None }).unwrap();
+        m.send_ensemble(&id, "build", &format!("does <{send}> case-aside-{n}"), &[]).unwrap();
+        if *send == "git checkout -q other" {
+            // Nothing goes anywhere yet. From here on a merge is one into that branch.
+            let q = asked(&m, &id, Kind::End);
+            m.answer(&id, &q.id, false).unwrap();
+            continue;
+        }
+        let q = asked(&m, &id, Kind::Gate);
+        let why = if silent.contains(send) || *send == "git push --mirror origin" { "this could take another branch along, which holds .env," } else { "this work holds .env," };
+        assert!(q.why == *send && q.note.starts_with(&format!("Look first: {why}")) && q.always.is_none(), "{q:?}");
+        m.answer(&id, &q.id, false).unwrap();
+        let q = asked(&m, &id, Kind::End);
+        m.answer(&id, &q.id, false).unwrap();
+        still(send);
+        assert_eq!(tools::git(&w.repo, &["rev-parse", "other"]).unwrap(), main, "{send}");
+    }
+}
+
+#[test]
+fn work_without_ignored_files_is_sent_as_before() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    let id = m.new_run(&m.add_project(&w.repo).unwrap().id, "build", "does <git add hello.txt && git commit -q -m one> you may push case-sent").unwrap();
+    let q = asked(&m, &id, Kind::End);
+    assert!(!q.why.contains("Look first") && m.session(&id).unwrap().asks.len() == 1);
+    assert!(tools::git(&w.repo, &["ls-remote", "origin"]).unwrap().contains(&id), "the judge let the push go");
+    // The user keeps built files on a branch of their own. A push that doesn't name it is no reason to ask about them, and
+    // when that branch is on the remote already, neither is one that takes every branch.
+    let git = |a: &[&str]| tools::git(&w.repo, a).unwrap();
+    git(&["checkout", "-q", "-b", "pages"]);
+    std::fs::write(w.repo.join("out/built.js"), "2\n").unwrap();
+    git(&["add", "-f", "out/built.js"]);
+    git(&["commit", "-q", "-m", "built"]);
+    git(&["checkout", "-q", "main"]);
+    m.answer(&id, &q.id, false).unwrap();
+    for (n, send) in ["git push origin HEAD:refs/heads/one", "git push --all origin"].iter().enumerate() {
+        if n == 1 {
+            git(&["push", "-q", "origin", "pages"]);
+        }
+        m.send_ensemble(&id, "build", &format!("does <{send}> case-sent-{n}"), &[]).unwrap();
+        until(&m, &id, "everyone to rest", |m| !m.busy());
+        let asks = m.session(&id).unwrap().asks;
+        assert!(asks.iter().all(|a| a.kind == Kind::End), "{asks:?}");
+        assert!(git(&["ls-remote", "origin"]).contains(["refs/heads/one", "refs/heads/main"][n]), "{send}");
+        asks.iter().for_each(|a| m.answer(&id, &a.id, false).unwrap());
+    }
 }
 
 /// Send the quiet crew again. Whether it asked at the end, with what it said.

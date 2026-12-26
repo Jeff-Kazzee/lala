@@ -4,6 +4,7 @@ use crate::store::{Ask, Kind, Mark, Message, Phase, Session, Used, new_id, now};
 use crate::{Active, Lane, Lala, files, hold, pi, store, tools};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -87,6 +88,9 @@ pub(crate) fn sweep(project: &Path, own: &Path, branch: &str, mark: &Path) -> Op
     Some(made).filter(|m| whole && !m.is_empty())
 }
 
+/// Files git ignores that the user said may stay in a session's work. Agents may not write a .json in there, see lala.ts.
+const STAY: &str = "ignored.json";
+
 type Git<'a> = &'a dyn Fn(&[&str]) -> Result<String, String>;
 
 /// Git can be told not to look at a file any more, and then says nothing of a change in it. Make it look again.
@@ -136,6 +140,149 @@ fn unsaved(dir: &Path) -> Result<usize, String> {
 /// How many commits a copy stands on that its session's own branch doesn't have.
 fn astray(dir: &Path, id: &str) -> Result<usize, String> {
     tools::git(dir, &["rev-list", "--count", "HEAD", "--not", &format!("refs/heads/{}", branch(dir, id))])?.parse().map_err(|_| "Git gave no number.".into())
+}
+
+/// Files git ignores that a session's work holds all the same: in any commit since it began, also when a later one deleted
+/// them, or in what the next commit would take in. One the project already had at the beginning is the user's own choice.
+/// `before` is what git ignored in the copy when the last crew started. `names` are words that may name more commits to look at,
+/// and `along` is what else to look at, as far as no remote has it yet. Each file is its content's name in git and its path.
+fn unhidden(own: &Path, project: &Path, id: &str, base: &str, before: &str, names: &[String], along: &[&str]) -> Result<Vec<String>, String> {
+    // An agent can make git show another commit in the place of the real one, but the real one is what gets shared.
+    const REAL: (&str, &str) = ("GIT_NO_REPLACE_OBJECTS", "1");
+    let now = snapshot(own)?;
+    let mut list = vec!["rev-list", &now];
+    // The branch can be ahead of the copy, and it is what gets shared.
+    let tip = tools::git(own, &["rev-parse", "--verify", &format!("refs/heads/{}", branch(own, id))]).ok();
+    list.extend(tip.as_deref());
+    let more = if names.is_empty() { String::new() } else {
+        let ask = names.iter().flat_map(|n| n.split(':')).flat_map(|n| n.split("..")).map(|n| format!("{}^{{commit}}\n", n.trim_start_matches(['+', '.']))).collect();
+        tools::git_fed(own, &["cat-file", "--batch-check=%(objecttype) %(objectname)"], &[REAL], ask).map_err(|e| e.1)?
+    };
+    list.extend(more.lines().filter_map(|l| l.strip_prefix("commit ")));
+    list.extend(["--not", base]);
+    let mut commits = tools::git_with(own, &list, &[REAL])?;
+    if !along.is_empty() {
+        commits += "\n";
+        commits += &tools::git_with(own, &[&["rev-list"], along, &["--not", base, "--remotes"]].concat(), &[REAL])?;
+    }
+    // A merge is compared with each of its parents.
+    let all = tools::git_fed(own, &["diff-tree", "--stdin", "-m", "-r", "--root", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none"], &[REAL], commits.lines().filter(|l| !l.is_empty()).map(|l| format!("{l}\n")).collect()).map_err(|e| e.1)?;
+    // The rules can change from commit to commit. A file counts if any of them ignores it.
+    let (mut states, mut at, mut found) = (vec![base, now.as_str()], "", BTreeSet::new());
+    let mut words = all.split('\0');
+    while let Some(w) = words.next() {
+        let Some(w) = w.strip_prefix(':') else { at = w; continue };
+        let Some(path) = words.next() else { break };
+        if Path::new(path).file_name().is_some_and(|n| n == ".gitignore") && !states.contains(&at) {
+            states.push(at);
+        }
+        if let [_, _, _, blob, how] = w.split(' ').collect::<Vec<_>>()[..] && how != "D" {
+            found.insert((path, blob));
+        }
+    }
+    if found.is_empty() {
+        return Ok(vec![]);
+    }
+    // Git answers in an empty folder with nothing but the rules in it, so what lies in the copy, such as a link, can't get in the way.
+    let path = |p: &str| tools::git(own, &["rev-parse", "--path-format=absolute", p]);
+    let room = Path::new(&path("--git-dir")?).join(format!("lala-rules-{}", new_id()));
+    let done = ignored_by_any(project, &room, &path("--git-dir")?, &states, REAL, &mut found);
+    let _ = std::fs::remove_dir_all(&room);
+    let hits = done?;
+    let was = |p: &str| before.split('\0').any(|b| !b.is_empty() && (p == b || b.ends_with('/') && p.starts_with(b)));
+    Ok(found.into_iter().filter(|(p, _)| hits.contains(*p) || was(p)).map(|(p, blob)| format!("{blob} {p}")).collect())
+}
+
+/// Which of the files `found` git ignores by the rules in one of `states`, or by those in the user's own folder now. The first
+/// state is the beginning, and what it has is taken out of `found`.
+fn ignored_by_any(project: &Path, room: &Path, git_dir: &str, states: &[&str], real: (&str, &str), found: &mut BTreeSet<(&str, &str)>) -> Result<HashSet<String>, String> {
+    const RULES: &str = ":(top,glob)**/.gitignore";
+    let (place, index) = (room.join("rules"), files::plain(&room.join("index")));
+    let to = files::plain(&place);
+    // Windows needs to be told that a path may be long, and this folder is a few names deeper than the copy.
+    let long = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "core.longpaths"), ("GIT_CONFIG_VALUE_0", "true")];
+    let env = [&[real, ("GIT_DIR", git_dir), ("GIT_WORK_TREE", &to), ("GIT_INDEX_FILE", &index)][..], &long].concat();
+    let git = |a: &[&str]| tools::git_with(&place, a, &env);
+    let empty = || std::fs::remove_dir_all(&place).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).and_then(|()| std::fs::create_dir_all(&place)).map_err(|e| e.to_string());
+    let (mut hits, mut seen) = (HashSet::new(), vec![]);
+    let mut look = |found: &BTreeSet<(&str, &str)>| -> Result<(), String> {
+        // A name can start with a sign that means something to git. After "./" it is only a name.
+        let paths = found.iter().map(|f| f.0).filter(|p| !hits.contains(*p)).map(|p| format!("./{p}")).collect::<Vec<_>>().join("\0");
+        if paths.is_empty() {
+            return Ok(());
+        }
+        // With -v git also names a rule that takes a file out again. That one starts with a "!".
+        let all = match tools::git_fed(&place, &["check-ignore", "--no-index", "-v", "-z", "--stdin"], &env, paths) {
+            Err((Some(1), _)) => String::new(),
+            got => got.map_err(|e| e.1)?,
+        };
+        hits.extend(all.split('\0').collect::<Vec<_>>().as_chunks().0.iter().filter(|[_, _, rule, _]| !rule.starts_with('!')).map(|[.., path]| path["./".len()..].to_string()));
+        Ok(())
+    };
+    for (i, state) in states.iter().enumerate() {
+        empty()?;
+        git(&["read-tree", "--no-sparse-checkout", state])?;
+        if i == 0 {
+            let had = git(&["ls-files", "-z"])?;
+            let had: HashSet<&str> = had.split('\0').collect();
+            found.retain(|(p, _)| !had.contains(p));
+        }
+        let rules = git(&["ls-files", "-s", "-z", "--", RULES])?;
+        if seen.contains(&rules) {
+            continue;
+        }
+        let names: Vec<&str> = rules.split('\0').filter_map(|l| Some(l.split_once('\t')?.1)).collect();
+        if !names.is_empty() {
+            tools::git_fed(&place, &["checkout-index", "-f", "-z", "--stdin"], &env, names.join("\0")).map_err(|e| e.1)?;
+        }
+        look(found)?;
+        seen.push(rules);
+    }
+    // The user may have written a rule that is in no commit yet. The copy doesn't have it.
+    empty()?;
+    for f in tools::git(project, &["ls-files", "-c", "-o", "--exclude-standard", "-z", "--", RULES])?.split('\0').filter(|f| !f.is_empty() && project.join(f).symlink_metadata().is_ok_and(|m| m.is_file())) {
+        let to = place.join(f);
+        std::fs::create_dir_all(to.parent().unwrap_or(&place)).and_then(|()| std::fs::copy(project.join(f), &to)).map_err(|e| format!("Couldn't read {f}: {e}"))?;
+    }
+    look(found)?;
+    Ok(hits)
+}
+
+/// Those files' names for a question. Single ones come first, and what fills a folder is one name.
+fn names(found: &[String]) -> String {
+    let mut tops: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for p in found.iter().filter_map(|f| Some(f.split_once(' ')?.1)) {
+        tops.entry(p.split('/').next().unwrap_or(p)).or_default().insert(p);
+    }
+    let word = |p: &str| format!("`{}`", pi::seen(p).replace(['`', '\n', '\t'], " ").chars().take(160).collect::<String>());
+    let (many, few): (Vec<_>, Vec<_>) = tops.into_iter().partition(|(_, all)| all.len() > 3);
+    let mut all: Vec<String> = few.iter().flat_map(|(_, all)| all).map(|p| word(p)).collect();
+    all.extend(many.iter().map(|(top, all)| format!("{} ({} files)", word(&format!("{top}/")), all.len())));
+    let more = all.len().saturating_sub(12);
+    all.truncate(12);
+    match (more, all.pop()) {
+        (0, Some(last)) if all.is_empty() => last,
+        (0, Some(last)) => format!("{} and {last}", all.join(", ")),
+        (n, last) => format!("{}, {} and {n} more", all.join(", "), last.unwrap_or_default()),
+    }
+}
+
+/// What the user has to know before a yes. Empty if there is nothing to say.
+pub(crate) fn warning(found: &Result<Vec<String>, String>, what: &str) -> String {
+    match found {
+        Ok(f) if f.is_empty() => String::new(),
+        Ok(f) => format!("Look first: {what} {}, which Git ignores. What was in a commit once stays readable in the history, even if it was deleted later. If a password or a key is in there, say no and ask Lala to take it out of the history. ", names(f)),
+        Err(e) => format!("Look first: Lala couldn't check this work for files Git ignores. {}. ", e.trim_end_matches('.')),
+    }
+}
+
+/// The same files as one short string, to know later if a question named them.
+pub(crate) fn about(found: &Result<Vec<String>, String>) -> Option<String> {
+    match found {
+        Ok(f) if f.is_empty() => None,
+        Ok(f) => Some(files::hash(f.join("\0").as_bytes())),
+        Err(_) => Some("unknown".into()),
+    }
 }
 
 fn last_entry(file: &Path) -> Option<String> {
@@ -275,6 +422,72 @@ impl Lala {
     pub(crate) fn agree(&self, id: &str) -> Result<(), String> {
         let head = tools::git(&self.own(id), &["rev-parse", "HEAD"])?;
         self.edit(id, |s| s.agreed = Some(head))
+    }
+
+    /// Files git ignores that a session's work holds, or the commits that `names` name, without those the user said may stay.
+    pub(crate) fn exposed(&self, s: &Session, names: &[String]) -> Result<Vec<String>, String> {
+        self.exposed_with(s, names, &[])
+    }
+
+    /// The same, and in what else `along` stands for.
+    pub(crate) fn exposed_with(&self, s: &Session, names: &[String], along: &[&str]) -> Result<Vec<String>, String> {
+        let (own, dir) = (self.own(&s.id), self.dir(&s.id));
+        if !own.is_dir() {
+            return Ok(vec![]);
+        }
+        let base = s.base.as_ref().ok_or("There is no commit to start from.")?;
+        let project = self.project(&s.project)?.path;
+        let mut found = unhidden(&own, Path::new(&project), &s.id, base, &std::fs::read_to_string(dir.join("ignored")).unwrap_or_default(), names, along)?;
+        let stay: HashSet<String> = store::read_json(&dir.join(STAY)).unwrap_or_default();
+        found.retain(|f| !stay.contains(f));
+        Ok(found)
+    }
+
+    /// Whether the session's copy stands on another branch than its own. What is moved there is not the session's.
+    pub(crate) fn away(&self, id: &str) -> bool {
+        let own = self.own(id);
+        tools::git(&own, &["symbolic-ref", "-q", "--short", "HEAD"]).is_ok_and(|b| b != branch(&own, id))
+    }
+
+    /// The user said yes to these.
+    pub(crate) fn may_stay(&self, id: &str, found: Vec<String>) -> Result<(), String> {
+        if found.is_empty() {
+            return Ok(());
+        }
+        let f = self.dir(id).join(STAY);
+        let mut all: BTreeSet<String> = store::read_json(&f).unwrap_or_default();
+        all.extend(found);
+        store::write_json(&f, &all)
+    }
+
+    /// Work is saved or shared only after the user was told about the files git ignores in it. The question stays in the session,
+    /// and after a yes the same button works.
+    fn told(&self, id: &str) -> Result<(), String> {
+        let s = self.get(id)?;
+        let found = self.exposed(&s, &[]);
+        if let Err(e) = &found {
+            return Err(format!("Nothing was done, because Lala couldn't check this work for files Git ignores. {e}"));
+        }
+        let about = about(&found);
+        if about.is_none() {
+            // A question from before they were taken out has nothing left to ask.
+            return if s.asks.iter().any(|a| a.kind == Kind::Ignored) { self.edit(id, |s| s.asks.retain(|a| a.kind != Kind::Ignored)) } else { Ok(()) };
+        }
+        if !s.asks.iter().any(|a| a.kind == Kind::Ignored && a.about == about) {
+            self.edit(id, |s| s.asks.retain(|a| a.kind != Kind::Ignored))?;
+            self.ask(id, Ask { who: "Lala".into(), q: "Keep files Git ignores in this work?".into(), why: warning(&found, "this work holds").trim().into(), yes: "Keep them".into(), no: "Not yet".into(), about, ..crate::ask(Kind::Ignored) })?;
+        }
+        Err("Nothing was done yet, because this work holds files Git ignores. Answer the question in the chat, then try again.".into())
+    }
+
+    /// The user said yes to a question from `told`. If other files are there by now, it is asked again.
+    pub(crate) fn keep_ignored(&self, id: &str, a: &Ask) -> Result<(), String> {
+        let found = self.exposed(&self.get(id)?, &[]);
+        if about(&found) == a.about {
+            return self.may_stay(id, found?);
+        }
+        let _ = self.told(id);
+        Ok(())
     }
 
     /// Whether a copy can go without taking anything along. If git can't tell, it can't.
@@ -493,6 +706,7 @@ impl Lala {
         let own = self.still(id)?;
         let s = self.session(id)?;
         let words = if words.trim().is_empty() { s.title.as_str() } else { words.trim() };
+        self.told(id)?;
         unhide(&own, &|a| tools::git(&own, a))?;
         tools::git(&own, &["add", "-A"])?;
         let named = tools::git(&own, &["config", "user.email"]).is_ok();
@@ -531,6 +745,7 @@ impl Lala {
     pub fn push(&self, id: &str) -> Result<(), String> {
         let own = self.still(id)?;
         let branch = whole(&own, id)?;
+        self.told(id)?;
         tools::git(&own, &["push", "-u", "origin", &branch])?;
         self.write_chat(id, "note", &format!("You pushed the branch {branch}."));
         Ok(())
@@ -568,7 +783,7 @@ impl Lala {
         // folder. A link counts as a file.
         let new = tools::git(dir, &["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", &format!("HEAD...{branch}")])?;
         let all = tools::git(dir, &["ls-tree", "-r", "-t", "--name-only", "--full-tree", "-z", "HEAD"])?;
-        let known: std::collections::HashSet<&str> = all.split('\0').collect();
+        let known: HashSet<&str> = all.split('\0').collect();
         for f in new.split('\0').filter(|f| !f.is_empty()) {
             let parents = f.match_indices('/').map(|(i, _)| &f[..i]).filter(|p| dir.join(p).symlink_metadata().is_ok_and(|m| !m.is_dir()));
             let same = Some(f).filter(|f| dir.join(f).symlink_metadata().is_ok());
@@ -578,6 +793,7 @@ impl Lala {
                 return Err(format!("Your own folder has a file {f} that is in no commit, and this work brings one too. Move or rename yours first, so it isn't lost."));
             }
         }
+        self.told(id)?;
         if let Err(e) = tools::git(dir, &["merge", "--no-edit", &branch]) {
             let _ = tools::git(dir, &["merge", "--abort"]);
             return Err(format!("The two don't fit together, so nothing was changed. Ask Lala to bring {into} into this session first. Git said: {e}"));

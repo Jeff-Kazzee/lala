@@ -37,6 +37,7 @@ It reads your message for these words. Everything else gets a plain, correct pie
 | `fail once` | the checker says no in the first round |
 | `always fail` | the checker always says no, until the limit for rounds |
 | `meddle` | the checker changes a file, which must count as a no |
+| `does <a command>` | the builder runs exactly this command. It can't have a `>` in it |
 | `push` | the builder tries `git push origin HEAD` |
 | `you may push` | the judge lets that push go. Without it the judge says no |
 | `ask first` | the lead asks "Tea or coffee?" instead of sending anyone |

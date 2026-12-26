@@ -10,6 +10,7 @@ You see what the agents changed, read any file, use a terminal in the session's 
 - `changes` shows the difference and what isn't in your branch yet.
 - `bring-in` puts the commits into your own branch, after a yes.
 - `push` sends the session's branch to the remote, after a yes.
+- `ignored` stops all of that while the history holds a file Git ignores, until you know about it.
 
 ## How to get to it (user POV)
 
@@ -27,6 +28,9 @@ Preconditions: a fresh window with the world `seeded`.
 - **Use the terminal.** It opens in the session's copy, not in your folder. `drive click "#r-term"`, `drive click "#term-screen"`, `drive type "#term-keys" 'git branch --show-current; echo tide $((40+2))' --enter`, `drive wait "tide 42" "#term-screen"`, `drive wait "lala/" "#term-screen"`.
 - **Change your mind.** `drive click "#r-changes"`, `drive press "Bring into main" "#body"`, `drive press "Cancel" ".dlg"`, `drive in project test ! -e hello.txt`.
 - **Bring it in.** `drive press "Bring into main" "#body"`, `drive press "Bring into main" ".dlg"`, `drive wait "The work is in main now." "#toast"`, `drive in project grep -q "hello 1" hello.txt`. Nothing was pushed: `drive in remote sh -c 'test $(git rev-list --count main) = 1'`.
+- **A file Git ignores.** The crew commits `.env` by force and deletes it again. The key is made up. `drive in project sh -c "echo .env | tee .gitignore; git add .gitignore; git commit -q -m ignore"`, `drive press "New session" ".left .foot"`, `drive wait "New session" "#title"`, `drive type "#m" "does <echo TOKEN=fictional-0000 | tee .env && git add -f .env && git commit -q -m one && git rm -q .env && git commit -q -m two> case-env" --enter`, `drive wait "Look first: this work holds .env, which Git ignores." ".ask"`, `drive press "Not yet" ".ask"`, `drive wait "I left it as it is" "#log"`.
+- **It can't leave by a button either.** The list of changes doesn't show the file, because it is gone. `drive click "#r-changes"`, `drive wait "2 commits not in main yet" "#body"`, `drive press "Bring into main" "#body"`, `drive press "Bring into main" ".dlg"`, `drive wait "Answer the question in the chat" "#toast"`, `drive wait "Keep files Git ignores in this work?" ".ask"`. Your branch is clean: `drive in project sh -c '! git log -p main | grep -q TOKEN'`.
+- **Keep it on purpose.** `drive press "Keep them" ".ask"`, `drive gone "Keep files Git ignores" ".ask"`, `drive press "Bring into main" "#body"`, `drive press "Bring into main" ".dlg"`, `drive wait "The work is in main now." "#toast"`, `drive in project sh -c 'git log -p main | grep -q TOKEN'`.
 - **Close.** `drive doctor`, `drive stop`.
 
 ## Gotchas

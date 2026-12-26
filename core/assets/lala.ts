@@ -165,7 +165,8 @@ const change = ({ path, content, edits, ...rest }: any) => [String(path ?? ""), 
 
 /// What stands in the way of a call. `kind` and `text` are what the list is asked about, `rule` is what it would get.
 /// Without a `kind` only the user can say yes. With `user` the list can too, but not the judge. `loud` is worth a line in the chat when the judge lets it go.
-type Held = { why: string; what: string; kind?: string; text?: string; rule?: string; hit?: RegExp; user?: boolean; loud?: boolean };
+/// `theirs` is a command that touches the user's own folder and not only the session's copy.
+type Held = { why: string; what: string; kind?: string; text?: string; rule?: string; hit?: RegExp; user?: boolean; loud?: boolean; theirs?: boolean };
 
 const judging = `You guard a person's computer. An AI agent wants to make one tool call while the person is away. You decide if it may go ahead without asking them.
 
@@ -341,13 +342,13 @@ export default function (pi: any) {
     if ((pis && !reading.test(e.toolName) && !handled.test(e.toolName)) || (!pis && !(own && lalas.test(e.toolName)))) return unknown(e, cwd, trusted, { from, pis, namespace, hint: !!annotations?.readOnlyHint });
     const ours = settings(trusted), { inside, above } = programs(cwd);
     if (e.toolName === "bash" || e.toolName === "powershell") {
-      const what = String(e.input.command ?? ""), text = what.trim(), run = { what, text, kind: "run" };
-      const named = paths(what, cwd);
+      const what = String(e.input.command ?? ""), text = what.trim(), named = paths(what, cwd);
+      const theirs = !!project && [cwd, ...named].some((p) => !outside(project, p)), run = { what, text, kind: "run", theirs };
       if (!plainly(what) && (oursIn.test(what) || named.some(ours))) return { why: "touches Lala's or Pi's own settings", what };
       if (!onlyLooks(what) && (paths(started(what), cwd).some(inside) || (places.test(what) && named.some(above)))) return { why: "touches the folders Lala starts programs from", what };
       const hit = asksFirst.find(([r]) => r.test(what)) ?? (named.some(isKey) ? [keys, "opens sign-ins or keys"] as const : undefined);
       // In a session's copy a commit stays on the session's branch, and Lala sees it at the end. In the user's own folder it is in their history at once.
-      if (commits(what) && !onlyLooks(what) && project && [cwd, ...named].some((p) => !outside(project, p))) return { ...run, why: "saves a commit straight into your own project", rule: hit ? text : offer(text), hit: hit?.[0], user: true };
+      if (commits(what) && !onlyLooks(what) && theirs) return { ...run, why: "saves a commit straight into your own project", rule: hit ? text : offer(text), hit: hit?.[0], user: true };
       if (hit) return { ...run, why: hit[1], rule: text, hit: hit[0], loud: true };
       return (mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd)) ? { ...run, why: "runs a command", rule: offer(text) } : undefined;
     }
@@ -370,13 +371,14 @@ export default function (pi: any) {
     if (!h || typeof h === "string") return h;
     let judged;
     if (h.kind) {
-      const { rules = [], asked = [] } = JSON.parse((await ctx.ui.input("lala:may", JSON.stringify({ kind: h.kind, text: h.text }))) || "{}");
+      const { rules = [], asked = [], no } = JSON.parse((await ctx.ui.input("lala:may", JSON.stringify({ kind: h.kind, text: h.text, theirs: h.theirs }))) || "{}");
+      if (no) return no;
       // "npm run *" doesn't reach as far as "npm run x publish". A rule covers a command on the list above only when it names it.
       if (rules.some((r: string) => !h.hit || (h.kind === "run" && r === h.text) || h.hit.test(r))) return;
       if (mode === "auto" && !h.user) judged = await judge(ctx, tool, h, asked);
     }
     // Lala decides: it counts the judge's yes, or asks the user.
-    const ok = await ctx.ui.confirm("lala:gate", JSON.stringify({ why: h.why, what: h.what, kind: h.kind, loud: h.loud, judged, rule: h.rule ? { kind: h.kind, text: h.rule } : null }));
+    const ok = await ctx.ui.confirm("lala:gate", JSON.stringify({ why: h.why, what: h.what, kind: h.kind, loud: h.loud, theirs: h.theirs, judged, rule: h.rule ? { kind: h.kind, text: h.rule } : null }));
     return ok ? undefined : "The user said no. Don't try another way around it. Carry on without it, or say what is blocked.";
   };
 
