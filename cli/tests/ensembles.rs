@@ -299,7 +299,10 @@ fn a_yes_covers_the_ignored_files_it_named_and_no_others() {
     m.answer(&id, &q.id, true).unwrap();
     assert_eq!(phase(&m, &id), Phase::Done);
     assert!(quietly(&m, &id, "case-stay-next").is_none(), "it was asked and answered");
-    m.push(&id).unwrap();
+    assert!(m.push(&id).is_err());
+    let share = m.prepare_share(&id, false).unwrap();
+    assert!(share.warning.contains(".env") && !share.warning.contains(KEY));
+    m.share(&id, None, Some(&share.ticket)).unwrap();
     // The same name with something else in it.
     assert!(quietly(&m, &id, "does <echo TOKEN=fictional-1111 | tee .env && git add -f .env && git commit -q -m three && git rm -q .env && git commit -q -m four> case-stay-other").is_some());
     let q = named(&m, &id, &[".env"]);
@@ -380,7 +383,11 @@ fn a_session_from_before_is_looked_at_again() {
     assert!(m.push(&fork).is_err());
     let q = m.session(&fork).unwrap().asks[0].clone();
     m.answer(&fork, &q.id, true).unwrap();
-    m.push(&fork).unwrap();
+    assert!(m.push(&fork).is_err());
+    let share = m.prepare_share(&fork, false).unwrap();
+    assert!(share.warning.contains(".env") && !share.warning.contains(KEY));
+    m.share(&fork, None, Some(&share.ticket)).unwrap();
+    assert!(origin(&w, &["log", "-p", "--all", "--", ".env"]).contains(KEY));
 }
 
 #[test]
@@ -1687,7 +1694,7 @@ fn keeping_a_file_does_not_grant_permission_to_publish_it() {
     assert!(leaks(&w, &id) && m.allowed().is_empty());
     m.send_ensemble(&id, "build", "does <git push origin HEAD> case-send-later", &[]).unwrap();
     let gate = asked(&m, &id, Kind::Gate);
-    assert!(gate.why == "git push origin HEAD" && !gate.note.contains("Look first") && gate.always.is_some());
+    assert!(gate.why == "git push origin HEAD" && gate.note.contains(".env") && gate.always.is_none());
     m.answer(&id, &gate.id, false).unwrap();
     asked(&m, &id, Kind::End);
     assert!(origin(&w, &["for-each-ref"]).is_empty() && leaks(&w, &id));
@@ -1896,6 +1903,43 @@ fn accepting_the_final_edit_keeps_the_staged_version_out_of_history() {
 }
 
 #[test]
+fn retained_history_needs_separate_consent_for_each_agent_push() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    let id = w.run(&m, &format!("does <{FORGETS}> you may push case-kept"));
+    let initial = asked(&m, &id, Kind::Gate);
+    m.answer(&id, &initial.id, false).unwrap();
+    let end = named(&m, &id, &[".env"]);
+    m.answer(&id, &end.id, true).unwrap();
+    until(&m, &id, "the local save", |m| !m.busy());
+    assert!(leaks(&w, &id) && m.allowed().is_empty());
+    // A judge's yes, then a saved rule, then a second call after allowing one.
+    for (n, yes) in [false, true, false].into_iter().enumerate() {
+        if n == 1 {
+            m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: "git push origin HEAD".into(), project: None }).unwrap();
+        }
+        let before = origin(&w, &["for-each-ref"]);
+        m.send_ensemble(&id, "build", &format!("does <git push origin HEAD> case-again-{n}"), &[]).unwrap();
+        let q = first_decision(&m, &id);
+        assert_eq!(origin(&w, &["for-each-ref"]), before, "nothing before the separate answer");
+        assert_eq!(q.kind, Kind::Gate);
+        assert!(q.note.contains(".env") && !q.note.contains(KEY) && q.always.is_none());
+        assert!(m.always(&id, &q.id).is_err());
+        m.answer(&id, &q.id, yes).unwrap();
+        let end = asked(&m, &id, Kind::End);
+        assert!(end.about.is_none(), "keeping this version is still allowed locally");
+        m.answer(&id, &end.id, false).unwrap();
+        if yes {
+            assert!(origin(&w, &["log", "-p", "--all", "--", ".env"]).contains(KEY));
+        } else {
+            assert_eq!(origin(&w, &["for-each-ref"]), before);
+        }
+    }
+    assert_eq!(m.allowed().len(), 1, "the existing preference is unchanged");
+}
+
+#[test]
 fn narrow_fetch_settings_do_not_stop_push_or_setting_upstream() {
     for button in [true, false] {
         let w = world();
@@ -1966,6 +2010,53 @@ fn a_formatting_hook_that_changed_the_commit_is_reported_accurately() {
     assert!(note.contains("commit was made"), "{note}");
     assert_eq!(m.session(&id).unwrap().agreed, agreed);
     assert_eq!(origin(&w, &["for-each-ref"]), "");
+}
+
+#[test]
+fn a_push_confirmation_is_for_one_action_on_one_destination_and_one_tip() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    let id = w.run(&m, &format!("does <{FORGETS}> case-button-consent"));
+    let local = named(&m, &id, &[".env"]);
+    m.answer(&id, &local.id, true).unwrap();
+    until(&m, &id, "local acceptance", |m| !m.busy());
+    m.close();
+    drop(m);
+    let m = w.open();
+    let own = m.own(&id);
+    let git = |a: &[&str]| tools::git(&own, a).unwrap();
+    // The local choice survives reopening. A new remote confirmation is still required.
+    assert!(m.push(&id).is_err() && m.pull_request(&id, "title").is_err());
+    assert!(m.session(&id).unwrap().asks.is_empty());
+    let confirm = |pr| {
+        let share = m.prepare_share(&id, pr).unwrap();
+        assert_eq!(share.branch, format!("lala/{id}"));
+        assert!(share.warning.contains(".env") && !share.warning.contains(KEY));
+        share.ticket
+    };
+    let cancelled = confirm(false);
+    m.cancel_share(&id, &cancelled);
+    assert!(m.share(&id, None, Some(&cancelled)).is_err());
+    let pr = confirm(true);
+    assert!(m.share(&id, None, Some(&pr)).is_err());
+    let push = confirm(false);
+    git(&["commit", "--allow-empty", "-qm", "later"]);
+    assert!(m.share(&id, None, Some(&push)).is_err());
+    let push = confirm(false);
+    let other = w.home.with_file_name("another.git");
+    git(&["init", "--bare", "-q", other.to_str().unwrap()]);
+    git(&["remote", "set-url", "--push", "origin", other.to_str().unwrap()]);
+    assert!(m.share(&id, None, Some(&push)).is_err());
+    assert_eq!(tools::git(&other, &["for-each-ref"]).unwrap(), "");
+    git(&["config", "--unset", "remote.origin.pushurl"]);
+    assert!(m.share(&id, None, Some(&push)).is_err());
+    let push = confirm(false);
+    assert_eq!(origin(&w, &["for-each-ref"]), "");
+    m.share(&id, None, Some(&push)).unwrap();
+    assert!(origin(&w, &["log", "--all", "-p", "--", ".env"]).contains(KEY));
+    assert!(m.share(&id, None, Some(&push)).is_err());
+    assert!(m.push(&id).is_err() && m.allowed().is_empty());
 }
 
 #[test]

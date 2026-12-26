@@ -9,7 +9,7 @@ You see what the agents changed, read any file, use a terminal in the session's 
 - `terminal` runs your own commands in the session's copy.
 - `changes` shows the difference and what isn't in your branch yet.
 - `bring-in` puts the commits into your own branch, after a yes.
-- `push` sends the session's branch to the remote, after a yes.
+- `push` and `pr` send the session's branch after a separate yes. The pretend GitHub CLI records which branch it received.
 - `ignored` stops all of that while the history holds a file Git ignores, until you know about it.
 
 ## How to get to it (user POV)
@@ -32,7 +32,11 @@ Preconditions: a fresh window with the world `seeded`.
 - **Bring it in.** `drive press "Bring into main" "#body"`, `drive press "Bring into main" ".dlg"`, `drive wait "The work is in main now." "#toast"`, `drive in project grep -q "hello 1" hello.txt`. Nothing was pushed: `drive in remote sh -c 'test $(git rev-list --count main) = 1'`.
 - **A file Git ignores.** The crew commits `.env` by force and deletes it again. The key is made up. `drive in project sh -c "echo .env | tee .gitignore; git add .gitignore; git commit -q -m ignore"`, `drive press "New session" ".left .foot"`, `drive wait "New session" "#title"`, `drive type "#m" "does <echo TOKEN=fictional-0000 | tee .env && git add -f .env && git commit -q -m one && git rm -q .env && git commit -q -m two> case-env" --enter`, `drive wait "Look first: this work holds .env, which Git ignores." ".ask"`, `drive press "Not yet" ".ask"`, `drive wait "I left it as it is" "#log"`.
 - **It can't leave by a button either.** The list of changes doesn't show the file, because it is gone. `drive click "#r-changes"`, `drive wait "2 commits not in main yet" "#body"`, `drive press "Bring into main" "#body"`, `drive press "Bring into main" ".dlg"`, `drive wait "Answer the question in the chat" "#toast"`, `drive wait "Keep files Git ignores in this work?" ".ask"`. Your branch is clean: `drive in project sh -c '! git log -p main | grep -q TOKEN'`.
-- **Keep it on purpose.** `drive press "Keep them" ".ask"`, `drive gone "Keep files Git ignores" ".ask"`, `drive press "Bring into main" "#body"`, `drive press "Bring into main" ".dlg"`, `drive wait "The work is in main now." "#toast"`, `drive in project sh -c 'git log -p main | grep -q TOKEN'`.
+- **Keep it locally.** `drive press "Keep them" ".ask"`, `drive gone "Keep files Git ignores" ".ask"`, `drive press "Push" "#body"`, `drive wait "this push shares .env" ".dlg"`, `drive press "Cancel" ".dlg"`, `drive in remote sh -ec '! git log --all -p -- .env | grep -q TOKEN'`.
+- **Check at night too.** `drive press "Night" ".paint"`, `drive press "Open a pull request" "#body"`, `drive wait "this push shares .env" ".dlg"`, `drive press "Cancel" ".dlg"`, `drive in remote sh -ec 'test $(wc -l < ../pr-heads) = 1 && test -z "$(git rev-list --all -- .env)"'`.
+- **A separate yes to share.** Simulate a locked Git config so the upstream cannot be saved. `drive in project touch .git/config.lock`, `drive press "Open a pull request" "#body"`, `drive wait "this push shares .env" ".dlg"`, `drive press "Push and open" ".dlg"`, `drive wait "Opened the pull request." "#toast"`, `drive wait "The push succeeded, but Git couldn't set the upstream branch." "#log"`, `drive in project mv .git/config.lock ../test-lock`, `drive in remote sh -ec 'test $(wc -l < ../pr-heads) = 2; git log -p $(tail -1 ../pr-heads) -- .env | grep -q TOKEN'`.
+- **Push again.** `drive press "Day" ".paint"`, `drive press "Push" "#body"`, `drive wait "this push shares .env" ".dlg"`, `drive press "Push this history" ".dlg"`, `drive wait "Pushed." "#toast"`, `drive in project sh -ec 'b=$(tail -1 ../pr-heads); test "$(git config branch.$b.merge)" = refs/heads/$b'`.
+- **Bring it in locally.** `drive press "Bring into main" "#body"`, `drive press "Bring into main" ".dlg"`, `drive wait "The work is in main now." "#toast"`, `drive in project sh -c 'git log -p main | grep -q TOKEN'`.
 - **Close.** `drive doctor`, `drive stop`.
 
 ## Gotchas

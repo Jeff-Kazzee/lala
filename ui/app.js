@@ -428,14 +428,18 @@ function changes() {
 }
 async function gitDo(what) {
   const s = session(), w = work;
+  const sharing = what === "push" || what === "pr";
+  const share = sharing ? await call("prepare_share", { id: s.id, pr: what === "pr" }) : null;
+  const cancel = () => share && call("git", { id: s.id, what: "cancel", text: "", ticket: share.ticket });
+  if (sharing && (!share || session()?.id !== s.id)) return cancel();
   const v = await ask({
     commit: { title: "Commit the changes", text: `They are saved on ${w.branch}. Nothing leaves this computer.`, fields: [{ name: "text", label: "What changed", value: s.title, need: true }], yes: "Commit" },
     merge: { title: `Bring this work into ${w.into}?`, text: `The commits go into ${w.into} in your own folder. Nothing is pushed.`, yes: `Bring into ${w.into}` },
-    push: { title: "Push this branch?", text: `${w.branch} goes to origin, the project's remote, where others may see it.`, yes: "Push" },
-    pr: { title: "Open a pull request", text: "This pushes the branch and opens the pull request on GitHub, under your name.", fields: [{ name: "text", label: "Title", value: s.title, need: true }], yes: "Open it" },
+    push: { title: "Push this branch?", text: `${share?.warning}${share?.branch} goes to origin, the project's remote, where others may see it.`, yes: share?.warning ? "Push this history" : "Push", bad: !!share?.warning },
+    pr: { title: "Open a pull request", text: `${share?.warning}This pushes ${share?.branch} to origin and opens the pull request on GitHub, under your name.`, bad: !!share?.warning, fields: [{ name: "text", label: "Title", value: s.title, need: true }], yes: share?.warning ? "Push and open" : "Open it" },
   }[what]);
-  if (!v) return;
-  const r = await call("git", { id: s.id, what, text: v.text ?? "" });
+  if (!v) return cancel();
+  const r = await call("git", { id: s.id, what, text: v.text ?? "", ticket: share?.ticket });
   if (r === undefined) return;
   toast({ commit: "Saved.", merge: `The work is in ${w.into} now.`, push: "Pushed.", pr: "Opened the pull request." }[what]);
   readWork();

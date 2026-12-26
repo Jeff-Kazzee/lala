@@ -203,14 +203,27 @@ fn changes(m: M, id: String) -> Res<Option<work::Changes>> {
 
 /// The buttons under Changes. Each one is something the user clicked, never an agent.
 #[tauri::command(async)]
-fn git(m: M, id: String, what: String, text: String) -> Res<Option<String>> {
+fn prepare_share(m: M, id: String, pr: bool) -> Res<work::Share> {
+    m.get()?.prepare_share(&id, pr)
+}
+
+#[tauri::command(async)]
+fn git(m: M, id: String, what: String, text: String, ticket: Option<String>) -> Res<Option<String>> {
     let m = m.get()?;
     match what.as_str() {
         "commit" => m.commit(&id, &text).map(|()| None),
         "discard" => m.discard(&id, &text).map(|()| None),
-        "push" => m.push(&id).map(|()| None),
+        "cancel" => {
+            if let Some(ticket) = ticket {
+                m.cancel_share(&id, &ticket);
+            }
+            Ok(None)
+        }
+        "push" | "pr" => {
+            let ticket = ticket.as_deref().ok_or("Check the branch before sharing it.")?;
+            m.share(&id, (what == "pr").then_some(text.as_str()), Some(ticket))
+        }
         "merge" => m.merge(&id).map(|()| None),
-        "pr" => m.pull_request(&id, &text).map(Some),
         _ => Err("Lala doesn't know that step.".into()),
     }
 }
@@ -438,7 +451,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             view, ready, chat, add_project, rename_project, delete_project, new_session, say, run, unqueue, answer, always, allow, forbid, choose, set,
             rename, pin, fork, only_here, delete_session, compact, export, settle, stop, search, list_files, find_files, read_file,
-            save_file, changes, git, github, usage, look, change, desk_answer, desk_stop, add_mcp, remove_mcp, try_mcp, sign_in_mcp,
+            save_file, changes, prepare_share, git, github, usage, look, change, desk_answer, desk_stop, add_mcp, remove_mcp, try_mcp, sign_in_mcp,
             find_plugins, text, save_text, delete_text, own, choose_member, save_schedule, delete_schedule, drop_copy, term_open,
             term_view, term_write, term_size, term_close, open_link, usable
         ])

@@ -88,6 +88,7 @@ struct Book {
     projects: Vec<Project>,
     sessions: BTreeMap<String, Session>,
     active: BTreeMap<(String, Lane), Active>,
+    shares: HashMap<String, (String, work::PendingShare)>,
 }
 
 #[derive(Serialize)]
@@ -808,7 +809,7 @@ impl Lala {
             Some((at, _)) => format!("{}\n\nThere is more: {} characters in all.", &what[..at], what.chars().count()),
             None => what,
         };
-        self.hold_for(id, Ask { who: who.into(), q: pi::seen(&format!("Let {by} do this? It {}.", g["why"].as_str().unwrap_or_default())), why, yes: "Allow once".into(), no: "Don't allow".into(), note: format!("{warning}{said}").trim().into(), always, ..ask(Kind::Gate) }, stop).0
+        self.hold_for(id, Ask { who: who.into(), q: pi::seen(&format!("Let {by} do this? It {}.", g["why"].as_str().unwrap_or_default())), why, yes: "Allow once".into(), no: "Don't allow".into(), note: if warning.is_empty() { said } else { warning.trim().into() }, always, ..ask(Kind::Gate) }, stop).0
     }
 
     /// Put a question in the session and wait here for the answer.
@@ -1242,7 +1243,7 @@ impl Lala {
             Ok(c) => c,
             Err(e) => return self.retry_check(id, e),
         };
-        let warning = work::warning(&checked.files, "this work holds");
+        let warning = checked.local_warning();
         let once = !e.ask_at_end && e.writes() && own.is_dir() && (!warning.is_empty() || !r.clean && (!self.accepted(s) || work::loose(&own) != Ok(0)));
         if !e.ask_at_end && !once {
             if !warning.is_empty() {

@@ -25,6 +25,23 @@ pub struct Changes {
     pub diff: String,
 }
 
+/// The confirmation dialog receives names only. Its exact destination and
+/// inspected objects stay in memory, separate from local acceptance and rules.
+#[derive(Serialize)]
+pub struct Share {
+    pub ticket: String,
+    pub branch: String,
+    pub warning: String,
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct PendingShare {
+    pr: bool,
+    branch: String,
+    push: crate::push::Push,
+    files: Vec<String>,
+}
+
 #[derive(Serialize)]
 pub struct Change {
     pub path: String,
@@ -335,6 +352,8 @@ pub(crate) fn warning(found: &[String], what: &str) -> String {
 #[derive(Default, PartialEq, Eq)]
 pub(crate) struct Checked {
     pub(crate) files: Vec<String>,
+    // Includes versions the user already agreed to keep locally.
+    has_ignored: bool,
     pub(crate) head: String,
     tree: String,
     pub(crate) tip: String,
@@ -344,6 +363,14 @@ pub(crate) struct Checked {
 impl Checked {
     pub(crate) fn about(&self) -> Option<String> {
         (!self.files.is_empty()).then(|| files::hash(self.files.join("\0").as_bytes()))
+    }
+
+    pub(crate) fn local_warning(&self) -> String {
+        let mut note = warning(&self.files, "this work holds");
+        if !note.is_empty() {
+            note += "Sharing this history needs a separate yes. ";
+        }
+        note
     }
 
     /// Prepare the exact tree again with Git's index lock held. Only install that index
@@ -535,10 +562,8 @@ impl Lala {
     pub(crate) fn inspect(&self, s: &Session, tips: &[String]) -> Result<Vec<String>, String> {
         let base = s.base.as_ref().ok_or("There is no commit to start from.")?;
         let history = self.remember_rules(s, false)?;
-        let (mut found, hits) = unhidden(&self.own(&s.id), base, tips, &history)?;
+        let (found, hits) = unhidden(&self.own(&s.id), base, tips, &history)?;
         self.remember_hits(&s.id, &hits)?;
-        let stay: HashSet<String> = store::read_json(&self.dir(&s.id).join(STAY)).unwrap_or_default();
-        found.retain(|f| !stay.contains(f));
         Ok(found)
     }
 
@@ -554,8 +579,12 @@ impl Lala {
             let now = snapshot(&own)?;
             let head = git(&["rev-parse", &format!("{now}^")])?;
             let tree = git(&["rev-parse", &format!("{now}^{{tree}}")])?;
-            let files = self.inspect(s, &[now, tip.clone()])?;
-            Ok(Checked { files, head, tree, tip, branch })
+            // Only local actions remember a yes. Sharing always inspects the unfiltered list.
+            let mut files = self.inspect(s, &[now, tip.clone()])?;
+            let has_ignored = !files.is_empty();
+            let stay: HashSet<String> = store::read_json(&self.dir(&s.id).join(STAY)).unwrap_or_default();
+            files.retain(|f| !stay.contains(f));
+            Ok(Checked { files, has_ignored, head, tree, tip, branch })
         };
         run().map_err(|e: String| format!("Nothing was done, because Lala couldn't check this work for files Git ignores. {e}"))
     }
@@ -601,7 +630,7 @@ impl Lala {
         }
         if !s.asks.iter().any(|a| a.kind == Kind::Ignored && a.about == about) {
             self.edit(id, |s| s.asks.retain(|a| a.kind != Kind::Ignored))?;
-            self.ask(id, Ask { who: "Lala".into(), q: "Keep files Git ignores in this work?".into(), why: warning(&checked.files, "this work holds").trim().into(), yes: "Keep them".into(), no: "Not yet".into(), about, ..crate::ask(Kind::Ignored) })?;
+            self.ask(id, Ask { who: "Lala".into(), q: "Keep files Git ignores in this work?".into(), why: checked.local_warning().trim().into(), yes: "Keep them".into(), no: "Not yet".into(), about, ..crate::ask(Kind::Ignored) })?;
         }
         Ok(())
     }
@@ -703,6 +732,7 @@ impl Lala {
         }
         std::fs::remove_dir_all(self.dir(id)).map_err(|e| format!("Couldn't delete it: {e}"))?;
         b.sessions.remove(id);
+        b.shares.remove(id);
         drop(b);
         let _ = hold(&self.db).execute("DELETE FROM chat WHERE session = ?1", [id]);
         self.changed(id);
@@ -874,26 +904,69 @@ impl Lala {
         Ok(())
     }
 
-    pub fn push(&self, id: &str) -> Result<(), String> {
+    fn outgoing(&self, id: &str, pr: bool) -> Result<PendingShare, String> {
         let own = self.still(id)?;
         let branch = whole(&own, id)?;
         let checked = self.told(id)?;
-        if let Some(note) = crate::push::Push::button(&own, &branch, &checked)?.send(&own)? {
-            self.write_chat(id, "note", note);
-        }
-        self.write_chat(id, "note", &format!("You pushed the branch {branch}."));
-        Ok(())
+        let push = crate::push::Push::button(&own, &branch, &checked)?;
+        // The check covers both the files on disk and the branch. Only when that
+        // union contains ignored files do we need to narrow the warning to the branch.
+        let files = if checked.has_ignored { self.inspect(&self.get(id)?, &[checked.tip])? } else { vec![] };
+        Ok(PendingShare { pr, branch, push, files })
     }
 
-    /// Push, then open a pull request with what the last ensemble said about its work.
-    pub fn pull_request(&self, id: &str, title: &str) -> Result<String, String> {
+    /// The existing Push or Open PR confirmation also names the ignored versions
+    /// in the branch, including those previously approved to keep on this computer.
+    pub fn prepare_share(&self, id: &str, pr: bool) -> Result<Share, String> {
+        hold(&self.book).shares.remove(id);
+        let plan = self.outgoing(id, pr)?;
+        let ticket = new_id();
+        let warning = warning(&plan.files, "this push shares").replace('`', "");
+        let branch = plan.branch.clone();
+        hold(&self.book).shares.insert(id.into(), (ticket.clone(), plan));
+        Ok(Share { ticket, branch, warning })
+    }
+
+    pub fn cancel_share(&self, id: &str, ticket: &str) {
+        let mut book = hold(&self.book);
+        if book.shares.get(id).is_some_and(|(t, _)| t == ticket) {
+            book.shares.remove(id);
+        }
+    }
+
+    /// Consume the answer before rechecking, even when the push fails. Callers
+    /// without a dialog can never send ignored history on a local yes alone.
+    pub fn share(&self, id: &str, title: Option<&str>, ticket: Option<&str>) -> Result<Option<String>, String> {
+        let previous = hold(&self.book).shares.remove(id);
+        let plan = self.outgoing(id, title.is_some())?;
+        if let Some(ticket) = ticket {
+            if !previous.is_some_and(|(was, old)| was == ticket && old == plan) {
+                return Err("The work or destination changed. Nothing was sent. Check the branch again.".into());
+            }
+        } else if !plan.files.is_empty() {
+            return Err("Sharing files Git ignores needs your permission each time. Check the branch first.".into());
+        }
+        let own = self.own(id);
         let s = self.session(id)?;
-        self.push(id)?;
+        let note = plan.push.send(&own)?;
+        self.write_chat(id, "note", &format!("You pushed the branch {}.", plan.branch));
+        if let Some(note) = note {
+            self.write_chat(id, "note", note);
+        }
+        let Some(title) = title else { return Ok(None) };
         let title = if title.trim().is_empty() { &s.title } else { title.trim() };
         let body = s.run.map(|r| r.summary).unwrap_or_default();
-        let url = tools::output("gh", &["pr", "create", "--head", &branch(&self.own(id), id), "--title", title, "--body", &body], Some(&self.own(id)))?.trim().to_string();
+        let url = tools::output("gh", &["pr", "create", "--head", &plan.branch, "--title", title, "--body", &body], Some(&own))?.trim().to_string();
         self.write_chat(id, "note", &format!("You opened a pull request: {url}"));
-        Ok(url)
+        Ok(Some(url))
+    }
+
+    pub fn push(&self, id: &str) -> Result<(), String> {
+        self.share(id, None, None).map(drop)
+    }
+
+    pub fn pull_request(&self, id: &str, title: &str) -> Result<String, String> {
+        self.share(id, Some(title), None)?.ok_or_else(|| "No pull request opened.".into())
     }
 
     /// Bring the session's commits into the branch the user's own folder is on.

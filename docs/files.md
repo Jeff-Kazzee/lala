@@ -23,7 +23,7 @@ Inside a session, `session.json` holds the state and questions. `chat.jsonl` hol
 - `agents/` holds prompts and Pi conversations. `pictures/` holds attachments.
 - `marks.jsonl` and `kept/` help Lala go back to earlier messages. `usage.jsonl` records this session's usage.
 - `ignore-rules.json` keeps the ignore rules and ignored names Lala has seen, including private exclusions. Older sessions can also have a list of names in `ignored`. Keep these records private.
-- `ignored.json` pairs each ignored path you agreed to keep with the Git ID of its contents. Allowing one push doesn't change this file.
+- `ignored.json` pairs each ignored path you agreed to keep locally with the Git ID of its contents. This file grants no permission to push. Allowing a push leaves it unchanged.
 
 Pi keeps its own settings and accounts separately. **Setup → Behaviour** shows Pi's folder. The window also remembers appearance and pane layout in local web storage.
 
