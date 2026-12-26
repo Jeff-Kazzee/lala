@@ -8,7 +8,7 @@ Start from `dev`. Read the [project rules](../AGENTS.md) and [contribution guide
 2. In [the core](../core/src/lib.rs), `new_with` creates a session. `say_with` records a message and queues it for the lead. `start` keeps one lead turn running at a time.
 3. `lead_spec` combines the [lead instructions](../core/assets/lead.md), available crews, memory and session choices. [The Pi client](../core/src/pi.rs) starts Pi in offline [RPC mode](https://docs.earendil.com/pi/latest/rpc). The selected model can still be remote.
 4. [Lala's Pi extension](../core/assets/lala.ts) registers tools for each role. Tool requests travel through Pi's extension dialogs. Rust answers them and sends progress back to the window.
-5. `start_ensemble` reaches `send_ensemble`. Rust loads the [crew definition](../core/src/ensemble.rs), creates a Git working copy when possible and starts `drive`. The worker keeps one Pi history per run. The checker gets a new one each round.
+5. `start_ensemble` reaches `send_ensemble`. Rust loads the [crew definition](../core/src/ensemble.rs), creates a Git working copy and starts `drive`. Only a project without Git or a first commit goes without a copy. If Git fails, no crew starts. The worker keeps one Pi history per run. The checker gets a new one each round.
 6. `member` collects the handoff or verdict. `drive` compares [project fingerprints](../core/src/files.rs), writes evidence and decides whether to retry, ask or finish. `finish` tries to commit pending work and wakes the lead if the session has one.
 
 ## Where to make a change

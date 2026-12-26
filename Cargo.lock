@@ -2003,7 +2003,7 @@ dependencies = [
 
 [[package]]
 name = "lala-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lala-core",
  "serde",
@@ -2017,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "lala-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "lala-core",
  "serde_json",
@@ -2026,7 +2026,7 @@ dependencies = [
 
 [[package]]
 name = "lala-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",

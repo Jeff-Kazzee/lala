@@ -2,7 +2,7 @@
 
 ## The system blocks the installer or app
 
-Lala 0.1.0 has unsigned installers. Windows and macOS have had less testing than Linux. Check that you got the file from this repository's **Releases** page. Continue only if you trust the download.
+Lala 0.1.1 has unsigned installers. Windows and macOS have had less testing than Linux. Check that you got the file from this repository's **Releases** page. Continue only if you trust the download.
 
 - **Windows** may show “Windows protected your PC”. Choose **More info**, then **Run anyway** if offered.
 - **macOS** may refuse to open Lala. Try opening it once, then open **System Settings → Privacy & Security**. Look for **Open Anyway** beside Lala. See [Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).

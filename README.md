@@ -6,7 +6,7 @@
 
 **A quiet desktop app for small teams of AI agents.**
 
-<a href="https://github.com/Jeff-Kazzee/lala/releases"><img src="docs/badges/download-0.1.0.svg" alt="Download Lala 0.1.0"></a>
+<a href="https://github.com/Jeff-Kazzee/lala/releases"><img src="docs/badges/download-0.1.1.svg" alt="Download Lala 0.1.1"></a>
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/windows-dark.svg"><img src="docs/badges/windows-light.svg" alt="Windows"></picture> <picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/macos-dark.svg"><img src="docs/badges/macos-light.svg" alt="macOS"></picture> <picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/linux-dark.svg"><img src="docs/badges/linux-light.svg" alt="Linux"></picture> <a href="https://pi.dev"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/pi-dark.svg"><img src="docs/badges/pi-light.svg" alt="Built on Pi"></picture></a> <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/badges/mit-dark.svg"><img src="docs/badges/mit-light.svg" alt="License: MIT"></picture></a>
 
