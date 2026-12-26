@@ -18,6 +18,23 @@ fn name_ok(n: &str) -> bool {
     !n.is_empty() && n.len() < 60 && n.starts_with(|c: char| c.is_ascii_alphanumeric()) && n.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && !n.contains("..")
 }
 
+/// The part of Pi's answer that Lala keeps: what the window needs to draw at once. The rest stays in Pi's own files, and
+/// `saved` tells the window to ask for it.
+fn kept(v: &Value) -> Value {
+    let mut v = v.clone();
+    for s in v["mcp"].as_array_mut().into_iter().flatten() {
+        *s = json!({"name": s["name"], "web": s["web"], "on": s["on"]});
+    }
+    for r in v["resources"].as_array_mut().into_iter().flatten().filter(|r| !matches!(r["from"].as_str(), Some("" | "builtin"))) {
+        r["from"] = "a plugin".into();
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.retain(|k, _| k != "packages" && k != "problem");
+    }
+    v["saved"] = true.into();
+    v
+}
+
 impl Lala {
     /// Pi's own folder: settings, sign-ins, skills and prompts.
     pub fn pi_dir(&self) -> PathBuf {
@@ -70,7 +87,7 @@ impl Lala {
     }
 
     /// Everything Setup and the model picker show, as Pi has it. Reading Pi takes a few seconds, so the last answer
-    /// is kept, with its age.
+    /// is kept, with its age and without what `kept` leaves out.
     pub fn look(&self, project: Option<&str>, fresh: bool) -> Result<Value, String> {
         let saved = || self.cached(&format!("pi:{}", project.unwrap_or_default())).filter(|_| !fresh).map(|(at, body)| {
             let mut v: Value = serde_json::from_str(&body).unwrap_or_default();
@@ -87,7 +104,7 @@ impl Lala {
 
     fn look_now(&self, project: Option<&str>) -> Result<Value, String> {
         let mut v = self.desk(project, &[json!({"do": "look"})], 1)?;
-        self.cache(&format!("pi:{}", project.unwrap_or_default()), &v.to_string());
+        self.cache(&format!("pi:{}", project.unwrap_or_default()), &kept(&v).to_string());
         if let Some(id) = project {
             let mut b = hold(&self.book);
             let on = v["trusted"] == true;
