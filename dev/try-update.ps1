@@ -73,5 +73,6 @@ switch ($do) {
     else { [void][W]::PostMessage($h, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero); 'sent it a click' }
   }
   'fill' { [W]::Fill([IntPtr][int64]$what, $text) }
-  'close' { Tops | ForEach-Object { [void][W]::PostMessage($_.h, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero) } }
+  # Only the window with a name. Tao has one more, without one, that nobody sees and that its event loop needs.
+  'close' { Tops | Where-Object { [W]::Text($_.h) } | ForEach-Object { [void][W]::PostMessage($_.h, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero) } }
 }
