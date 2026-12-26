@@ -149,7 +149,7 @@ const draws = {
   },
   memory: () => head("Memory", "What Lala keeps for every future session. Agents add a line when they learn something that will stay true.") + editor(),
   projects: () => head("Projects", "Folders Lala may work in. Deleting one here never touches the folder.") +
-    V.projects.map((p) => item(p.name, E(p.path), btn("Rename", `data-do="p-rename" data-id="${E(p.id)}"`) + btn("Delete", `data-do="p-delete" data-id="${E(p.id)}"`, true), `<small>${[p.git ? "" : p.unborn ? "No commit yet, so agents change it directly" : "Not in git, so agents change it directly", p.repo ?? "", p.trusted ? "Trusted" : ""].filter(Boolean).map(E).join(", ")}</small>`)).join("") +
+    V.projects.map((p) => item(p.name, E(p.path), btn("Rename", `data-do="p-rename" data-id="${E(p.id)}"`) + btn("Delete", `data-do="p-delete" data-id="${E(p.id)}"`, true), `<small>${[p.git_error ? `Git could not be read: ${p.git_error}` : p.git ? "" : p.unborn ? "No commit yet, so agents change it directly" : "Not in git, so agents change it directly", p.repo ?? "", p.trusted ? "Trusted" : ""].filter(Boolean).map(E).join(", ")}</small>`)).join("") +
     `<div class="act"><button class="btn go" data-do="p-add">Add a project</button></div>`,
   archive: () => {
     const l = V.sessions.filter((s) => s.settled), left = own?.copies.filter((c) => c.settled && c.title) ?? [];
