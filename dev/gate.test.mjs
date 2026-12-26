@@ -492,7 +492,14 @@ await point("a commit in the user's own folder is theirs to allow, and one in a 
     same(last.rule, { kind: "run", text: "git commit *" });
     same(await asks("bash", { command: "git commit -m y" }, ["git commit *"], undefined, app), "free", "always allowed");
     same(await asks("bash", { command: "git commit -m x && git push" }, [], undefined, app), "user", "a push the judge lets go takes no commit along");
-    for (const c of ["git status", "git add -A", 'git log --grep "git commit"', "npm test"]) same(await asks("bash", { command: c }, [], undefined, app), "free", c);
+    // An option before it can hold anything, and git's own way of splitting it isn't ours to guess.
+    const odd = [`git -c user.name='A B' commit -m x`, `git -c "user.name=A B" commit -m x`, `git -c user.name="A & B; C | D" commit -m x`, `git -C "${at}/my in" commit -m x`, "git.exe commit -m x", 'git "commit" -m x', "git \\\n  -c user.name=x \\\n  commit -m x"];
+    for (const c of odd) same([await asks("bash", { command: c }, [], undefined, app), last?.why], ["user", "saves a commit straight into your own project"], c);
+    same(await asks("bash", { command: `git -C "${at}/my in" commit -m x` }, [], undefined, copy), "user", "from the copy, with a space");
+    const long = Date.now();
+    same(await asks("bash", { command: "git -c x ".repeat(20000) + "commit" }, [], undefined, app), "user", "a very long one");
+    assert.ok(Date.now() - long < 5000, `a very long one took ${Date.now() - long} ms`);
+    for (const c of ["git status", "git add -A", "git log -3", "git log && git show HEAD", 'git log --grep "git commit"', "npm test"]) same(await asks("bash", { command: c }, [], undefined, app), "free", c);
     await start("full");
     same(await asks("bash", { command: "git commit -m x" }, [], undefined, app), "free");
   } finally { delete process.env.LALA_PROJECT; }

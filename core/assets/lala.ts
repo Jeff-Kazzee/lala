@@ -85,7 +85,7 @@ const settings = (trusted: string) => {
 // the folders that aren't there yet. An agent that puts a "git" in one of those under the user's home, the folder it works in or
 // the project would have Lala start it. Of nvm's versions Lala takes the newest, so a new one counts too.
 const starting = [...(process.env.PATH ?? "").split(delimiter).filter(isAbsolute), join(homedir(), ".nvm", "versions", "node")];
-const commits = /\bgit(\.exe)?\s+(-\S+\s+([^\s-]\S*\s+)?)*commit\b/i; // also with options before it
+const commits = (c: string) => c.split(/\bgit\b/i).slice(1).some((after) => /\bcommit\b/i.test(after)); // anywhere after git: one question too many does no harm
 const project = process.env.LALA_PROJECT ?? ""; // the user's own folder. An agent mostly works in a copy of it.
 const upwards = (p: string): string[] => (dirname(p) === p ? [] : [dirname(p), ...upwards(dirname(p))]);
 /// `inside`: a path in such a folder. `above`: a folder on the way to one, where a copy can bring the rest along.
@@ -347,7 +347,7 @@ export default function (pi: any) {
       if (!onlyLooks(what) && (paths(started(what), cwd).some(inside) || (places.test(what) && named.some(above)))) return { why: "touches the folders Lala starts programs from", what };
       const hit = asksFirst.find(([r]) => r.test(what)) ?? (named.some(isKey) ? [keys, "opens sign-ins or keys"] as const : undefined);
       // In a session's copy a commit stays on the session's branch, and Lala sees it at the end. In the user's own folder it is in their history at once.
-      if (commits.test(what) && !onlyLooks(what) && project && [cwd, ...named].some((p) => !outside(project, p))) return { ...run, why: "saves a commit straight into your own project", rule: hit ? text : offer(text), hit: hit?.[0], user: true };
+      if (commits(what) && !onlyLooks(what) && project && [cwd, ...named].some((p) => !outside(project, p))) return { ...run, why: "saves a commit straight into your own project", rule: hit ? text : offer(text), hit: hit?.[0], user: true };
       if (hit) return { ...run, why: hit[1], rule: text, hit: hit[0], loud: true };
       return (mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd)) ? { ...run, why: "runs a command", rule: offer(text) } : undefined;
     }
