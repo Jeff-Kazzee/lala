@@ -6,8 +6,10 @@ pub mod ensemble;
 pub mod files;
 pub mod github;
 pub mod guard;
+mod ignore;
 pub mod limits;
 pub mod pi;
+mod push;
 pub mod store;
 pub mod term;
 pub mod tools;
@@ -231,7 +233,7 @@ impl Lala {
             }
             s.asks.iter_mut().filter(|a| a.who == "Mazu").for_each(|a| a.who = "Lala".into());
             if let Some(r) = &mut s.run
-                && (matches!(r.phase, Phase::Work | Phase::Check) || r.phase == Phase::Decide && !s.asks.iter().any(|a| a.kind == Kind::End))
+                && (matches!(r.phase, Phase::Work | Phase::Check) || r.phase == Phase::Decide && !s.asks.iter().any(|a| matches!(a.kind, Kind::End | Kind::More)))
             {
                 r.resume = true;
             }
@@ -783,12 +785,14 @@ impl Lala {
 
     /// Hold a tool call until the judge may let it go or the user answers. Stopping counts as no.
     fn gate(&self, id: &str, who: &str, g: &Value, stop: &AtomicBool) -> bool {
+        self.permit(id, who, g, stop, "")
+    }
+
+    fn permit(&self, id: &str, who: &str, g: &Value, stop: &AtomicBool, warning: &str) -> bool {
         let Ok(s) = self.get(id) else { return false };
         let asked = g["what"].as_str().unwrap_or_default().replace("\r\n", "\n");
         let (what, said) = (pi::seen(&asked), pi::seen(&pi::plain(g["judged"]["why"].as_str().unwrap_or_default())));
         // The judge sees only the command, not what goes out with it.
-        let moves = self.moves(id, &asked);
-        let warning = self.hides(&s, &moves, self.theirs(id, &moves, g)).replace('`', "");
         if warning.is_empty() && guard::judge_may(s.mode, g) {
             if g["loud"] == true {
                 let line: String = what.lines().next().unwrap_or_default().chars().take(200).collect();
@@ -1114,8 +1118,11 @@ impl Lala {
         let crew = if self.settings().names.is_empty() { vec![] } else { given.unwrap_or_else(kept) };
         let e = e.called(&crew);
         // The user may have said no to what lies there, whatever left it, or to a commit. If git can't tell, it isn't clean.
-        // What git ignores doesn't count, but is written down: the ensemble may change what git ignores.
-        let clean = own.is_dir() && self.accepted(&self.get(id)?) && work::loose(&own) == Ok(0) && ignored(&own).and_then(|t| store::write(&self.dir(id).join("ignored"), &t)).is_ok();
+        let s = self.get(id)?;
+        if own.is_dir() {
+            self.remember_rules(&s, true)?;
+        }
+        let clean = own.is_dir() && self.accepted(&s) && work::loose(&own) == Ok(0);
         self.edit(id, |s| {
             if crew.is_empty() { s.crews.remove(kind); } else { s.crews.insert(kind.into(), crew); }
             // A new ensemble replaces an unanswered question about the last one.
@@ -1231,8 +1238,11 @@ impl Lala {
     /// that is at this step and has no question comes by again.
     fn decide(self: &Arc<Self>, s: &Session, r: &Run, e: &Ensemble) -> Result<(), String> {
         let (id, own) = (s.id.as_str(), self.own(&s.id));
-        let found = self.exposed(s, &[]);
-        let warning = work::warning(&found, "this work holds");
+        let checked = match self.checked(s) {
+            Ok(c) => c,
+            Err(e) => return self.retry_check(id, e),
+        };
+        let warning = work::warning(&checked.files, "this work holds");
         let once = !e.ask_at_end && e.writes() && own.is_dir() && (!warning.is_empty() || !r.clean && (!self.accepted(s) || work::loose(&own) != Ok(0)));
         if !e.ask_at_end && !once {
             if !warning.is_empty() {
@@ -1247,7 +1257,7 @@ impl Lala {
         let checks = match passed { 0 => "The checks".into(), 1 => "The one check".into(), n => format!("All {n} checks") };
         self.ask(id, Ask {
             who: e.checker.name.clone(), q: format!("Accept what {} did?", e.name), why: format!("{warning}{first}{} {checks} passed.", short(&r.summary, 320)),
-            yes: "Accept it".into(), no: "Not yet".into(), file: Some(file), about: work::about(&found), ..ask(Kind::End)
+            yes: "Accept it".into(), no: "Not yet".into(), file: Some(file), about: checked.about(), ..ask(Kind::End)
         })
     }
 
@@ -1317,6 +1327,11 @@ impl Lala {
         self.ask(id, Ask { who: e.worker.name.clone(), q: format!("{} used {limit}. Let it go on?", e.name), why, yes: "Let it go on".into(), no: "Stop here".into(), file: has.then_some(last), ..ask(Kind::More) })
     }
 
+    /// A check that failed offers a retry, never an approval for unknown files.
+    fn retry_check(&self, id: &str, why: String) -> Result<(), String> {
+        self.ask(id, Ask { who: "Lala".into(), q: "Check the history again?".into(), why, yes: "Try again".into(), no: "Stop here".into(), ..ask(Kind::More) })
+    }
+
     /// The work of run `number` passed. `yes` is the question, if the user was asked and accepted it.
     fn finish(self: &Arc<Self>, id: &str, number: u32, yes: Option<&Ask>) -> Result<(), String> {
         let s = self.get(id)?;
@@ -1327,36 +1342,38 @@ impl Lala {
         }
         let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?.called(s.crew(&r.ensemble));
         let own = self.own(id);
-        if let Some(a) = yes {
-            // Look again. The copy may have changed since, or an older version of Lala asked without naming them.
-            let found = self.exposed(&s, &[]);
-            if work::about(&found).is_some_and(|x| a.about.as_ref() != Some(&x)) {
-                self.write_chat(id, "note", "Nothing was saved yet. Lala looked again and found something the question didn't name.");
-                return self.decide(&s, &r, &e);
-            }
-            self.may_stay(id, found.unwrap_or_default())?;
+        // A quiet crew has the same last check as a manual save. An old question, a changed
+        // file or a failed inspection cannot grant permission.
+        let checked = match self.checked(&s) {
+            Ok(c) => c,
+            Err(e) => return self.retry_check(id, e),
+        };
+        let agreed = yes.is_some() || (r.clean && e.writes());
+        if agreed && checked.about() != yes.and_then(|a| a.about.clone()) {
+            self.write_chat(id, "note", "Nothing was saved yet. The work changed since Lala checked it.");
+            return self.decide(&s, &r, &e);
         }
+        let mut head = checked.head.clone();
         let mut line = format!("{} finished in {} {}.", e.name, r.round, if r.round == 1 { "round" } else { "rounds" });
         let loose = own.is_dir() && work::loose(&own)? > 0;
         // Without a yes, only what this ensemble wrote itself in a clean copy is saved.
-        let agreed = yes.is_some() || (r.clean && e.writes());
         if loose && !agreed {
             line += " The session's own copy has changes that are not saved.";
         } else if loose {
             let title: String = s.title.chars().take(68).collect();
-            let named = tools::git(&own, &["config", "user.email"]).is_ok();
-            let mut args = if named { vec![] } else { vec!["-c", "user.name=Lala", "-c", "user.email=lala@localhost"] };
-            args.extend(["commit", "-q", "-m", &title, "-m", &r.summary]);
-            work::unhide(&own, &|a| tools::git(&own, a))?;
-            tools::git(&own, &["add", "-A"])?;
-            match tools::git(&own, &args) {
-                Ok(_) => line += &format!(" The work is saved on the branch {}. Nothing was pushed.", work::branch(&own, id)),
-                Err(x) => line += &format!(" Git would not save it as a commit: {x}"),
+            match checked.save(&own, &["-m", &title, "-m", &r.summary]) {
+                Ok(commit) => {
+                    head = commit;
+                    line += &format!(" The work is saved on the branch {}. Nothing was pushed.", checked.branch);
+                }
+                Err(x) => return self.retry_check(id, format!("Git would not save it as a commit: {x}")),
             }
         }
-        // Also what the agents committed themselves.
         if agreed && own.is_dir() {
-            self.agree(id)?;
+            if yes.is_some() {
+                self.may_stay(id, checked.files)?;
+            }
+            self.edit(id, |s| s.agreed = Some(head))?;
         }
         self.edit(id, |s| if let Some(r) = s.run.as_mut().filter(|r| r.number == number) { r.phase = Phase::Done })?;
         self.write_chat(id, "note", &line);
@@ -1488,6 +1505,9 @@ impl pi::Host for LeadHost<'_> {
     fn gate(&self, g: &Value) -> bool {
         self.m.gate(self.id, "Lala", g, self.stop)
     }
+    fn push(&self, g: &Value) -> Value {
+        self.m.agent_push(self.id, "Lala", g, self.stop)
+    }
     fn may(&self, call: &Value) -> Value {
         self.m.may(self.id, call)
     }
@@ -1545,6 +1565,9 @@ impl pi::Host for MemberHost<'_> {
     }
     fn gate(&self, g: &Value) -> bool {
         self.m.gate(self.id, self.who, g, self.stop)
+    }
+    fn push(&self, g: &Value) -> Value {
+        self.m.agent_push(self.id, self.who, g, self.stop)
     }
     fn may(&self, call: &Value) -> Value {
         self.m.may(self.id, call)

@@ -53,6 +53,8 @@ pub trait Host {
     fn doing(&self, tool: &str, detail: &str);
     /// Something needs the user: {why, what, rule}.
     fn gate(&self, g: &Value) -> bool;
+    /// Ask for a push of an exact set of commits. The raw command is never run.
+    fn push(&self, g: &Value) -> Value;
     /// What the user already allowed that covers {kind, text}.
     fn may(&self, call: &Value) -> Value;
     fn call(&self, name: &str, args: Value) -> String;
@@ -430,6 +432,7 @@ fn run(spec: &Spec, prompt: &str, pictures: &[Value], host: &dyn Host, stop: &At
                     ("confirm", "lala:gate") => {
                         json!({"confirmed": host.gate(&serde_json::from_str(s("message")).unwrap_or_default())})
                     }
+                    ("input", "lala:push") => json!({"value": host.push(&serde_json::from_str(s("placeholder")).unwrap_or_default()).to_string()}),
                     ("input", "lala:may") => json!({"value": host.may(&serde_json::from_str(s("placeholder")).unwrap_or_default()).to_string()}),
                     ("input", title) if title.starts_with("lala:") => {
                         json!({"value": host.call(&title[5..], serde_json::from_str(s("placeholder")).unwrap_or_default())})

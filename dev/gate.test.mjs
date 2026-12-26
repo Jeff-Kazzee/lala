@@ -366,6 +366,28 @@ await point("a call that changes after it was checked doesn't run", async () => 
   same(await go("bash", i), undefined);
   i.command = "ls -l";
 });
+await point("a saved push runs only the checked command, and only if Lala returns one", async () => {
+  await start("auto");
+  const raw = "git push --all origin", checked = "git push origin " + "a".repeat(40) + "~0:refs/heads/main";
+  for (const toolName of ["bash", "powershell"]) {
+    for (const reply of [{ command: checked }, { no: "Work changed." }, {}, undefined]) {
+      const input = { command: raw }, calls = [];
+      const ui = { input: async (title, data) => {
+        calls.push(title);
+        if (title === "lala:may") return JSON.stringify({ push: true, rules: [raw] });
+        assert.equal(JSON.parse(data).allowed, true);
+        return JSON.stringify(reply);
+      } };
+      const result = await hook({ toolName, input }, { cwd, ui });
+      assert.deepEqual(calls, ["lala:may", "lala:push"]);
+      if (reply?.command) {
+        assert.equal(result, undefined);
+        assert.equal(input.command, checked);
+        assert.throws(() => { input.command = raw; }, /changed this call/);
+      } else assert.equal(result?.block, true);
+    }
+  }
+});
 await point("a codemode script can't spend money on other models without a question", async () => {
   const run = async (mode, role) => {
     await start(mode, undefined, role);

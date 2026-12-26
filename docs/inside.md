@@ -19,6 +19,7 @@ Start from `dev`. Read the [project rules](../AGENTS.md) and [contribution guide
 | Permissions | [lala.ts](../core/assets/lala.ts) classifies calls, runs hooks and consults the judge. [guard.rs](../core/src/guard.rs) matches saved rules. Rust's `gate` accepts a judge's answer or asks the user. |
 | Setup | [setup.js](../ui/setup.js), [desk.rs](../core/src/desk.rs) and a separate Pi process with [setup.ts](../core/assets/setup.ts). Leave Pi itself unchanged. |
 | Session files, search and recovery | [store.rs](../core/src/store.rs) and `Lala::open`. Store durable state in files. SQLite holds indexes and caches. |
+| Ignored history | `inspect` in [work.rs](../core/src/work.rs) checks pinned tips against the session base. [ignore.rs](../core/src/ignore.rs) keeps observed rules and matches. [push.rs](../core/src/push.rs) resolves supported pushes and sends only the checked commits. |
 | Git, deletion and snapshots | [work.rs](../core/src/work.rs). The session branch belongs to the project's repository. |
 | Schedules | [clock.rs](../core/src/clock.rs). The desktop app starts the clock. |
 | Untrusted text | [text.js](../ui/text.js) and the [content security policy](../app/tauri.conf.json). Keep scripts and styles out of inline markup. |

@@ -142,6 +142,9 @@ pub struct Session {
     pub run: Option<Run>,
     /// The commit the session's own branch started from.
     pub base: Option<String>,
+    /// Missing saved ignore rules are an error once a session has had them.
+    #[serde(default)]
+    pub has_rules: bool,
     /// The commit the session's own copy was on after the last yes to it: the user accepted or saved the work or brought it in,
     /// or an ensemble that doesn't have to ask finished. None is the base.
     #[serde(default, skip_serializing_if = "Option::is_none")]

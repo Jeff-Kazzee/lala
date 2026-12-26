@@ -1,7 +1,7 @@
 //! What the user can do to a session besides talking in it: go back, branch off, tidy its memory, look at the
 //! changes and save or share them. Nothing here runs because an agent asked for it.
 use crate::store::{Ask, Kind, Mark, Message, Phase, Session, Used, new_id, now};
-use crate::{Active, Lane, Lala, files, hold, pi, store, tools};
+use crate::{Active, Lane, Lala, files, hold, ignore, pi, store, tools};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -108,11 +108,19 @@ pub(crate) fn unhide(dir: &Path, git: Git) -> Result<(), String> {
 
 /// Look at a working copy with an index that hides nothing, without touching the copy or its own index.
 pub(crate) fn look<T>(dir: &Path, f: impl FnOnce(Git) -> Result<T, String>) -> Result<T, String> {
+    with_index(dir, |git, _| f(git))
+}
+
+fn with_index<T>(dir: &Path, f: impl FnOnce(Git, &str) -> Result<T, String>) -> Result<T, String> {
     let at = |name: &str| tools::git(dir, &["rev-parse", "--path-format=absolute", "--git-path", name]);
     let (index, real) = (at(&format!("lala-index-{}", new_id()))?, at("index")?);
-    let _ = std::fs::copy(real, &index);
-    let git = |args: &[&str]| tools::git_with(dir, args, &[("GIT_INDEX_FILE", &index)]);
-    let done = unhide(dir, &git).and_then(|()| f(&git));
+    match std::fs::copy(real, &index) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Couldn't inspect the Git index: {e}")),
+    }
+    let git = |args: &[&str]| tools::git_with(dir, args, &[("GIT_INDEX_FILE", &index), ("GIT_NO_REPLACE_OBJECTS", "1")]);
+    let done = unhide(dir, &git).and_then(|()| f(&git, &index));
     let _ = std::fs::remove_file(&index);
     done
 }
@@ -142,61 +150,84 @@ fn astray(dir: &Path, id: &str) -> Result<usize, String> {
     tools::git(dir, &["rev-list", "--count", "HEAD", "--not", &format!("refs/heads/{}", branch(dir, id))])?.parse().map_err(|_| "Git gave no number.".into())
 }
 
-/// Files git ignores that a session's work holds all the same: in any commit since it began, also when a later one deleted
-/// them, or in what the next commit would take in. One the project already had at the beginning is the user's own choice.
-/// `before` is what git ignored in the copy when the last crew started. `names` are words that may name more commits to look at,
-/// and `along` is what else to look at, as far as no remote has it yet. Each file is its content's name in git and its path.
-fn unhidden(own: &Path, project: &Path, id: &str, base: &str, before: &str, names: &[String], along: &[&str]) -> Result<Vec<String>, String> {
-    // An agent can make git show another commit in the place of the real one, but the real one is what gets shared.
+/// Enumerate the complete union of the inspected tips, never a set inferred from words in
+/// a shell command. Only the recorded session base is exempt. Tracking refs are just local files.
+fn unhidden(own: &Path, base: &str, tips: &[String], history: &ignore::History) -> Result<(Vec<String>, HashSet<String>), String> {
     const REAL: (&str, &str) = ("GIT_NO_REPLACE_OBJECTS", "1");
-    let now = snapshot(own)?;
-    let mut list = vec!["rev-list", &now];
-    // The branch can be ahead of the copy, and it is what gets shared.
-    let tip = tools::git(own, &["rev-parse", "--verify", &format!("refs/heads/{}", branch(own, id))]).ok();
-    list.extend(tip.as_deref());
-    let more = if names.is_empty() { String::new() } else {
-        let ask = names.iter().flat_map(|n| n.split(':')).flat_map(|n| n.split("..")).map(|n| format!("{}^{{commit}}\n", n.trim_start_matches(['+', '.']))).collect();
-        tools::git_fed(own, &["cat-file", "--batch-check=%(objecttype) %(objectname)"], &[REAL], ask).map_err(|e| e.1)?
-    };
-    list.extend(more.lines().filter_map(|l| l.strip_prefix("commit ")));
-    list.extend(["--not", base]);
-    let mut commits = tools::git_with(own, &list, &[REAL])?;
-    if !along.is_empty() {
-        commits += "\n";
-        commits += &tools::git_with(own, &[&["rev-list"], along, &["--not", base, "--remotes"]].concat(), &[REAL])?;
+    if tips.is_empty() {
+        return Ok(Default::default());
     }
-    // A merge is compared with each of its parents.
-    let all = tools::git_fed(own, &["diff-tree", "--stdin", "-m", "-r", "--root", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none"], &[REAL], commits.lines().filter(|l| !l.is_empty()).map(|l| format!("{l}\n")).collect()).map_err(|e| e.1)?;
-    // The rules can change from commit to commit. A file counts if any of them ignores it.
-    let (mut states, mut at, mut found) = (vec![base, now.as_str()], "", BTreeSet::new());
-    let mut words = all.split('\0');
+    if !oid(base) || tips.iter().any(|t| !oid(t)) {
+        return Err("Git didn't identify all the commits.".into());
+    }
+    let grafts = tools::git(own, &["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"])?;
+    if Path::new(&grafts).try_exists().map_err(|e| e.to_string())? {
+        return Err("This repository has a graft file. Lala needs the original commit history.".into());
+    }
+    let input = format!("{}\n^{base}\n", tips.join("\n"));
+    let commits = tools::git_fed(own, &["rev-list", "--stdin"], &[REAL], input).map_err(|e| e.1)?;
+    if commits.is_empty() {
+        return Ok(Default::default());
+    }
+    if tools::git(own, &["rev-parse", "--is-shallow-repository"])? == "true" {
+        let file = tools::git(own, &["rev-parse", "--path-format=absolute", "--git-path", "shallow"])?;
+        let missing = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        let ends: HashSet<_> = missing.lines().collect();
+        if commits.lines().any(|c| ends.contains(c)) {
+            return Err("Git has only part of this history. Get the missing history and try again.".into());
+        }
+    }
+    // Compare every merge with each parent. A later deletion doesn't remove an earlier blob.
+    let mut missing: HashSet<_> = commits.lines().map(str::to_string).collect();
+    let all = tools::git_fed(own, &["diff-tree", "--always", "--stdin", "-m", "-r", "--root", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none"], &[REAL], commits).map_err(|e| e.1)?;
+    let (mut states, mut at, mut found) = (vec![base], "", BTreeSet::new());
+    let mut words = all.split_terminator('\0');
+    let bad = "Git didn't return the full list of changes.";
+    if !all.ends_with('\0') {
+        return Err(bad.into());
+    }
     while let Some(w) = words.next() {
-        let Some(w) = w.strip_prefix(':') else { at = w; continue };
-        let Some(path) = words.next() else { break };
+        if oid(w) {
+            missing.remove(w);
+            at = w;
+            continue;
+        }
+        let fields: Vec<_> = w.strip_prefix(':').ok_or(bad)?.split(' ').collect();
+        let [_, _, _, blob, how] = fields[..] else { return Err(bad.into()) };
+        let path = words.next().ok_or(bad)?;
+        if path.is_empty() || at.is_empty() || !oid(blob) {
+            return Err(bad.into());
+        }
         if Path::new(path).file_name().is_some_and(|n| n == ".gitignore") && !states.contains(&at) {
             states.push(at);
         }
-        if let [_, _, _, blob, how] = w.split(' ').collect::<Vec<_>>()[..] && how != "D" {
+        if how != "D" {
             found.insert((path, blob));
         }
     }
-    if found.is_empty() {
-        return Ok(vec![]);
+    if !missing.is_empty() {
+        return Err(bad.into());
     }
-    // Git answers in an empty folder with nothing but the rules in it, so what lies in the copy, such as a link, can't get in the way.
-    let path = |p: &str| tools::git(own, &["rev-parse", "--path-format=absolute", p]);
-    let room = Path::new(&path("--git-dir")?).join(format!("lala-rules-{}", new_id()));
-    let done = ignored_by_any(project, &room, &path("--git-dir")?, &states, REAL, &mut found);
+    if found.is_empty() {
+        return Ok(Default::default());
+    }
+    let dir = tools::git(own, &["rev-parse", "--path-format=absolute", "--git-dir"])?;
+    let room = Path::new(&dir).join(format!("lala-rules-{}", new_id()));
+    let done = ignored_by_any(history, &room, &dir, &states, REAL, &mut found);
     let _ = std::fs::remove_dir_all(&room);
     let hits = done?;
-    let was = |p: &str| before.split('\0').any(|b| !b.is_empty() && (p == b || b.ends_with('/') && p.starts_with(b)));
-    Ok(found.into_iter().filter(|(p, _)| hits.contains(*p) || was(p)).map(|(p, blob)| format!("{blob} {p}")).collect())
+    let entries = found.into_iter().filter(|(p, _)| hits.contains(*p) || history.contains(p)).map(|(p, blob)| format!("{blob} {p}")).collect();
+    Ok((entries, hits))
 }
 
-/// Which of the files `found` git ignores by the rules in one of `states`, or by those in the user's own folder now. The first
-/// state is the beginning, and what it has is taken out of `found`.
-fn ignored_by_any(project: &Path, room: &Path, git_dir: &str, states: &[&str], real: (&str, &str), found: &mut BTreeSet<(&str, &str)>) -> Result<HashSet<String>, String> {
-    const RULES: &str = ":(top,glob)**/.gitignore";
+pub(crate) fn oid(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Apply every distinct committed and saved view of the rules. The first state is the
+/// original base. Its tracked paths stay ordinary project files.
+fn ignored_by_any(history: &ignore::History, room: &Path, git_dir: &str, states: &[&str], real: (&str, &str), found: &mut BTreeSet<(&str, &str)>) -> Result<HashSet<String>, String> {
+    use ignore::RULES;
     let (place, index) = (room.join("rules"), files::plain(&room.join("index")));
     let to = files::plain(&place);
     // Windows needs to be told that a path may be long, and this folder is a few names deeper than the copy.
@@ -205,18 +236,26 @@ fn ignored_by_any(project: &Path, room: &Path, git_dir: &str, states: &[&str], r
     let git = |a: &[&str]| tools::git_with(&place, a, &env);
     let empty = || std::fs::remove_dir_all(&place).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).and_then(|()| std::fs::create_dir_all(&place)).map_err(|e| e.to_string());
     let (mut hits, mut seen) = (HashSet::new(), vec![]);
-    let mut look = |found: &BTreeSet<(&str, &str)>| -> Result<(), String> {
-        // A name can start with a sign that means something to git. After "./" it is only a name.
-        let paths = found.iter().map(|f| f.0).filter(|p| !hits.contains(*p)).map(|p| format!("./{p}")).collect::<Vec<_>>().join("\0");
+    let mut look = |found: &BTreeSet<(&str, &str)>, view: &[(&str, &str)]| -> Result<(), String> {
+        let paths = found.iter().map(|f| f.0).filter(|p| !hits.contains(*p)).map(|p| format!("./{p}\0")).collect::<String>();
         if paths.is_empty() {
             return Ok(());
         }
-        // With -v git also names a rule that takes a file out again. That one starts with a "!".
-        let all = match tools::git_fed(&place, &["check-ignore", "--no-index", "-v", "-z", "--stdin"], &env, paths) {
-            Err((Some(1), _)) => String::new(),
+        // Git reports both exclusions and explicit negations with -v.
+        let all = match tools::git_fed(&place, &["check-ignore", "--no-index", "-v", "-z", "--stdin"], view, paths) {
+            Err((Some(1), _)) => return Ok(()),
             got => got.map_err(|e| e.1)?,
         };
-        hits.extend(all.split('\0').collect::<Vec<_>>().as_chunks().0.iter().filter(|[_, _, rule, _]| !rule.starts_with('!')).map(|[.., path]| path["./".len()..].to_string()));
+        let items: Vec<_> = all.split_terminator('\0').collect();
+        let (matched, tail) = items.as_chunks::<4>();
+        if !tail.is_empty() {
+            return Err("Git didn't finish checking which files it ignores.".into());
+        }
+        for [_, _, rule, path] in matched {
+            if !rule.starts_with('!') {
+                hits.insert(path.strip_prefix("./").ok_or("Git returned an unexpected path.")?.to_string());
+            }
+        }
         Ok(())
     };
     for (i, state) in states.iter().enumerate() {
@@ -233,55 +272,88 @@ fn ignored_by_any(project: &Path, room: &Path, git_dir: &str, states: &[&str], r
         }
         let names: Vec<&str> = rules.split('\0').filter_map(|l| Some(l.split_once('\t')?.1)).collect();
         if !names.is_empty() {
-            tools::git_fed(&place, &["checkout-index", "-f", "-z", "--stdin"], &env, names.join("\0")).map_err(|e| e.1)?;
+            tools::git_fed(&place, &["checkout-index", "-f", "-z", "--stdin"], &env, names.join("\0") + "\0").map_err(|e| e.1)?;
         }
-        look(found)?;
+        look(found, &env)?;
         seen.push(rules);
     }
-    // The user may have written a rule that is in no commit yet. The copy doesn't have it.
-    empty()?;
-    for f in tools::git(project, &["ls-files", "-c", "-o", "--exclude-standard", "-z", "--", RULES])?.split('\0').filter(|f| !f.is_empty() && project.join(f).symlink_metadata().is_ok_and(|m| m.is_file())) {
-        let to = place.join(f);
-        std::fs::create_dir_all(to.parent().unwrap_or(&place)).and_then(|()| std::fs::copy(project.join(f), &to)).map_err(|e| format!("Couldn't read {f}: {e}"))?;
-    }
-    look(found)?;
+    history.replay(room, &place, |env| look(found, env))?;
     Ok(hits)
 }
 
-/// Those files' names for a question. Single ones come first, and what fills a folder is one name.
-fn names(found: &[String]) -> String {
-    let mut tops: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for p in found.iter().filter_map(|f| Some(f.split_once(' ')?.1)) {
-        tops.entry(p.split('/').next().unwrap_or(p)).or_default().insert(p);
+/// Use the full set for both display and consent. A folder, a clipped path, or "more"
+/// cannot stand in for a file. Distinguish multiple versions without showing their contents.
+pub(crate) fn warning(found: &[String], what: &str) -> String {
+    if found.is_empty() {
+        return String::new();
     }
-    let word = |p: &str| format!("`{}`", pi::seen(p).replace(['`', '\n', '\t'], " ").chars().take(160).collect::<String>());
-    let (many, few): (Vec<_>, Vec<_>) = tops.into_iter().partition(|(_, all)| all.len() > 3);
-    let mut all: Vec<String> = few.iter().flat_map(|(_, all)| all).map(|p| word(p)).collect();
-    all.extend(many.iter().map(|(top, all)| format!("{} ({} files)", word(&format!("{top}/")), all.len())));
-    let more = all.len().saturating_sub(12);
-    all.truncate(12);
-    match (more, all.pop()) {
-        (0, Some(last)) if all.is_empty() => last,
-        (0, Some(last)) => format!("{} and {last}", all.join(", ")),
-        (n, last) => format!("{}, {} and {n} more", all.join(", "), last.unwrap_or_default()),
+    let mut paths = BTreeMap::new();
+    for f in found {
+        let (_, p) = f.split_once(' ').expect("a Git object and its path");
+        *paths.entry(p).or_insert(0) += 1;
     }
+    let mut names: Vec<_> = paths.into_iter().map(|(p, count)| {
+        let p = pi::seen(&p.replace('\\', "\\\\").replace('\r', "\\r").replace('\n', "\\n").replace('\t', "\\t").replace(char::from(96), "\\x60"));
+        if count == 1 { format!("`{p}`") } else { format!("`{p}` ({count} versions)") }
+    }).collect();
+    let last = names.pop().expect("at least one file");
+    let all = if names.is_empty() { last } else { format!("{} and {last}", names.join(", ")) };
+    format!("Look first: {what} {all}, which Git ignores. What was in a commit once stays readable in the history, even if it was deleted later. If a password or a key is in there, say no and ask Lala to take it out of the history. ")
 }
 
-/// What the user has to know before a yes. Empty if there is nothing to say.
-pub(crate) fn warning(found: &Result<Vec<String>, String>, what: &str) -> String {
-    match found {
-        Ok(f) if f.is_empty() => String::new(),
-        Ok(f) => format!("Look first: {what} {}, which Git ignores. What was in a commit once stays readable in the history, even if it was deleted later. If a password or a key is in there, say no and ask Lala to take it out of the history. ", names(f)),
-        Err(e) => format!("Look first: Lala couldn't check this work for files Git ignores. {}. ", e.trim_end_matches('.')),
-    }
+/// The tree Lala inspected and both places that can hold session commits. The temporary
+/// snapshot's own id varies with the clock, so keep its tree and parent instead.
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct Checked {
+    pub(crate) files: Vec<String>,
+    pub(crate) head: String,
+    tree: String,
+    pub(crate) tip: String,
+    pub(crate) branch: String,
 }
 
-/// The same files as one short string, to know later if a question named them.
-pub(crate) fn about(found: &Result<Vec<String>, String>) -> Option<String> {
-    match found {
-        Ok(f) if f.is_empty() => None,
-        Ok(f) => Some(files::hash(f.join("\0").as_bytes())),
-        Err(_) => Some("unknown".into()),
+impl Checked {
+    pub(crate) fn about(&self) -> Option<String> {
+        (!self.files.is_empty()).then(|| files::hash(self.files.join("\0").as_bytes()))
+    }
+
+    /// Prepare the exact tree again with Git's index lock held. Only install that index
+    /// after a successful commit. A refusal, changed file or failed hook leaves staging intact.
+    pub(crate) fn save(&self, own: &Path, message: &[&str]) -> Result<String, String> {
+        let index = tools::git(own, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+        let lock = format!("{index}.lock");
+        std::fs::File::create_new(&lock).map_err(|e| format!("Couldn't lock the Git index: {e}"))?;
+        let done = with_index(own, |git, temp| {
+            if tools::git(own, &["branch", "--show-current"])? != self.branch || git(&["rev-parse", "HEAD"])? != self.head {
+                return Err("The session's branch changed. Put the work on its own branch and try again.".into());
+            }
+            let merge = git(&["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"])?;
+            if Path::new(&merge).try_exists().map_err(|e| e.to_string())? {
+                return Err("Finish the merge in the session's copy first.".into());
+            }
+            // An all-files commit would drop a staged version that differs from both HEAD and disk.
+            let status = git(&["status", "--porcelain", "-z", "--no-renames", "-uno"])?;
+            if status.split_terminator('\0').any(|l| matches!(l.as_bytes(), [x, y, ..] if *x != b' ' && *y != b' ')) {
+                return Err("Some staged files also have unsaved edits. Choose which version to keep in the session's copy first.".into());
+            }
+            git(&["add", "-A"])?;
+            if git(&["write-tree"])? != self.tree {
+                return Err("The files changed during the check. Look again and retry.".into());
+            }
+            let named = git(&["config", "user.email"]).is_ok();
+            let mut args = if named { vec![] } else { vec!["-c", "user.name=Lala", "-c", "user.email=lala@localhost"] };
+            args.extend(["commit", "-q"]);
+            args.extend_from_slice(message);
+            git(&args)?;
+            std::fs::rename(temp, &index).map_err(|e| format!("The commit was made, but Git's index couldn't be updated: {e}"))?;
+            let head = git(&["rev-parse", "HEAD"])?;
+            if git(&["rev-parse", &format!("{head}^{{tree}}")])? != self.tree || git(&["rev-parse", &format!("{head}^")])? != self.head {
+                return Err("The commit differs from the checked work. Look at it again before accepting.".into());
+            }
+            Ok(head)
+        });
+        let _ = std::fs::remove_file(lock);
+        done
     }
 }
 
@@ -418,29 +490,34 @@ impl Lala {
         tools::git(&self.own(&s.id), &["rev-parse", "HEAD"]).is_ok_and(|h| [&s.agreed, &s.base].into_iter().flatten().any(|a| *a == h))
     }
 
-    /// Everything the session's copy stands on now has a yes.
-    pub(crate) fn agree(&self, id: &str) -> Result<(), String> {
-        let head = tools::git(&self.own(id), &["rev-parse", "HEAD"])?;
-        self.edit(id, |s| s.agreed = Some(head))
-    }
-
-    /// Files git ignores that a session's work holds, or the commits that `names` name, without those the user said may stay.
-    pub(crate) fn exposed(&self, s: &Session, names: &[String]) -> Result<Vec<String>, String> {
-        self.exposed_with(s, names, &[])
-    }
-
-    /// The same, and in what else `along` stands for.
-    pub(crate) fn exposed_with(&self, s: &Session, names: &[String], along: &[&str]) -> Result<Vec<String>, String> {
-        let (own, dir) = (self.own(&s.id), self.dir(&s.id));
-        if !own.is_dir() {
-            return Ok(vec![]);
-        }
+    /// The only check for ignored history. The caller supplies the complete set of pinned
+    /// Git objects it is about to accept, merge or send. Errors are never permissions.
+    pub(crate) fn inspect(&self, s: &Session, tips: &[String]) -> Result<Vec<String>, String> {
         let base = s.base.as_ref().ok_or("There is no commit to start from.")?;
-        let project = self.project(&s.project)?.path;
-        let mut found = unhidden(&own, Path::new(&project), &s.id, base, &std::fs::read_to_string(dir.join("ignored")).unwrap_or_default(), names, along)?;
-        let stay: HashSet<String> = store::read_json(&dir.join(STAY)).unwrap_or_default();
+        let history = self.remember_rules(s, false)?;
+        let (mut found, hits) = unhidden(&self.own(&s.id), base, tips, &history)?;
+        self.remember_hits(&s.id, &hits)?;
+        let stay: HashSet<String> = store::read_json(&self.dir(&s.id).join(STAY)).unwrap_or_default();
         found.retain(|f| !stay.contains(f));
         Ok(found)
+    }
+
+    pub(crate) fn checked(&self, s: &Session) -> Result<Checked, String> {
+        let own = self.own(&s.id);
+        if s.base.is_none() && !own.is_dir() {
+            return Ok(Checked::default()); // a crew working directly in a folder without a starting commit
+        }
+        let run = || {
+            let branch = branch(&own, &s.id);
+            let git = |a: &[&str]| tools::git_with(&own, a, &[("GIT_NO_REPLACE_OBJECTS", "1")]);
+            let tip = git(&["rev-parse", "--verify", &format!("refs/heads/{branch}^{{commit}}")])?;
+            let now = snapshot(&own)?;
+            let head = git(&["rev-parse", &format!("{now}^")])?;
+            let tree = git(&["rev-parse", &format!("{now}^{{tree}}")])?;
+            let files = self.inspect(s, &[now, tip.clone()])?;
+            Ok(Checked { files, head, tree, tip, branch })
+        };
+        run().map_err(|e: String| format!("Nothing was done, because Lala couldn't check this work for files Git ignores. {e}"))
     }
 
     /// Whether the session's copy stands on another branch than its own. What is moved there is not the session's.
@@ -454,6 +531,7 @@ impl Lala {
         if found.is_empty() {
             return Ok(());
         }
+        let _one = hold(&self.guard);
         let f = self.dir(id).join(STAY);
         let mut all: BTreeSet<String> = store::read_json(&f).unwrap_or_default();
         all.extend(found);
@@ -462,32 +540,40 @@ impl Lala {
 
     /// Work is saved or shared only after the user was told about the files git ignores in it. The question stays in the session,
     /// and after a yes the same button works.
-    fn told(&self, id: &str) -> Result<(), String> {
+    fn told(&self, id: &str) -> Result<Checked, String> {
         let s = self.get(id)?;
-        let found = self.exposed(&s, &[]);
-        if let Err(e) = &found {
-            return Err(format!("Nothing was done, because Lala couldn't check this work for files Git ignores. {e}"));
-        }
-        let about = about(&found);
-        if about.is_none() {
-            // A question from before they were taken out has nothing left to ask.
-            return if s.asks.iter().any(|a| a.kind == Kind::Ignored) { self.edit(id, |s| s.asks.retain(|a| a.kind != Kind::Ignored)) } else { Ok(()) };
-        }
-        if !s.asks.iter().any(|a| a.kind == Kind::Ignored && a.about == about) {
-            self.edit(id, |s| s.asks.retain(|a| a.kind != Kind::Ignored))?;
-            self.ask(id, Ask { who: "Lala".into(), q: "Keep files Git ignores in this work?".into(), why: warning(&found, "this work holds").trim().into(), yes: "Keep them".into(), no: "Not yet".into(), about, ..crate::ask(Kind::Ignored) })?;
+        let checked = self.checked(&s)?;
+        self.ask_ignored(&s, &checked)?;
+        if checked.files.is_empty() {
+            return Ok(checked);
         }
         Err("Nothing was done yet, because this work holds files Git ignores. Answer the question in the chat, then try again.".into())
     }
 
-    /// The user said yes to a question from `told`. If other files are there by now, it is asked again.
-    pub(crate) fn keep_ignored(&self, id: &str, a: &Ask) -> Result<(), String> {
-        let found = self.exposed(&self.get(id)?, &[]);
-        if about(&found) == a.about {
-            return self.may_stay(id, found?);
+    fn ask_ignored(&self, s: &Session, checked: &Checked) -> Result<(), String> {
+        let id = &s.id;
+        let about = checked.about();
+        if about.is_none() {
+            if s.asks.iter().any(|a| a.kind == Kind::Ignored) {
+                self.edit(id, |s| s.asks.retain(|a| a.kind != Kind::Ignored))?;
+            }
+            return Ok(());
         }
-        let _ = self.told(id);
+        if !s.asks.iter().any(|a| a.kind == Kind::Ignored && a.about == about) {
+            self.edit(id, |s| s.asks.retain(|a| a.kind != Kind::Ignored))?;
+            self.ask(id, Ask { who: "Lala".into(), q: "Keep files Git ignores in this work?".into(), why: warning(&checked.files, "this work holds").trim().into(), yes: "Keep them".into(), no: "Not yet".into(), about, ..crate::ask(Kind::Ignored) })?;
+        }
         Ok(())
+    }
+
+    /// An old or stale question grants nothing. A yes never executes a previously held button.
+    pub(crate) fn keep_ignored(&self, id: &str, a: &Ask) -> Result<(), String> {
+        let s = self.get(id)?;
+        let checked = self.checked(&s)?;
+        if a.about.is_some() && checked.about() == a.about {
+            return self.may_stay(id, checked.files);
+        }
+        self.ask_ignored(&s, &checked)
     }
 
     /// Whether a copy can go without taking anything along. If git can't tell, it can't.
@@ -706,14 +792,9 @@ impl Lala {
         let own = self.still(id)?;
         let s = self.session(id)?;
         let words = if words.trim().is_empty() { s.title.as_str() } else { words.trim() };
-        self.told(id)?;
-        unhide(&own, &|a| tools::git(&own, a))?;
-        tools::git(&own, &["add", "-A"])?;
-        let named = tools::git(&own, &["config", "user.email"]).is_ok();
-        let mut args = if named { vec![] } else { vec!["-c", "user.name=Lala", "-c", "user.email=lala@localhost"] };
-        args.extend(["commit", "-q", "-m", words]);
-        tools::git(&own, &args)?;
-        self.agree(id)?;
+        let checked = self.told(id)?;
+        let head = checked.save(&own, &["-m", words])?;
+        self.edit(id, |s| s.agreed = Some(head))?;
         self.write_chat(id, "note", &format!("You saved the changes as a commit: {words}"));
         Ok(())
     }
@@ -745,8 +826,8 @@ impl Lala {
     pub fn push(&self, id: &str) -> Result<(), String> {
         let own = self.still(id)?;
         let branch = whole(&own, id)?;
-        self.told(id)?;
-        tools::git(&own, &["push", "-u", "origin", &branch])?;
+        let checked = self.told(id)?;
+        crate::push::Push::send(&own, &branch, &checked)?;
         self.write_chat(id, "note", &format!("You pushed the branch {branch}."));
         Ok(())
     }
@@ -781,7 +862,9 @@ impl Lala {
         }
         // Git writes over a file it ignores without a word, and that one is in no commit. It can also lie where the work has a
         // folder. A link counts as a file.
-        let new = tools::git(dir, &["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", &format!("HEAD...{branch}")])?;
+        let tip = tools::git(&own, &["rev-parse", "--verify", &format!("refs/heads/{branch}")])?;
+        let target = tools::git(dir, &["rev-parse", "HEAD"])?;
+        let new = tools::git(dir, &["--no-replace-objects", "diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", &format!("{target}...{tip}")])?;
         let all = tools::git(dir, &["ls-tree", "-r", "-t", "--name-only", "--full-tree", "-z", "HEAD"])?;
         let known: HashSet<&str> = all.split('\0').collect();
         for f in new.split('\0').filter(|f| !f.is_empty()) {
@@ -793,12 +876,15 @@ impl Lala {
                 return Err(format!("Your own folder has a file {f} that is in no commit, and this work brings one too. Move or rename yours first, so it isn't lost."));
             }
         }
-        self.told(id)?;
-        if let Err(e) = tools::git(dir, &["merge", "--no-edit", &branch]) {
+        let checked = self.told(id)?;
+        if tip != checked.tip || target != tools::git(dir, &["rev-parse", "HEAD"])? || into != tools::git(dir, &["branch", "--show-current"])? {
+            return Err("A branch changed. Look at the work again before bringing it in.".into());
+        }
+        if let Err(e) = tools::git(dir, &["--no-replace-objects", "merge", "--no-edit", &tip]) {
             let _ = tools::git(dir, &["merge", "--abort"]);
             return Err(format!("The two don't fit together, so nothing was changed. Ask Lala to bring {into} into this session first. Git said: {e}"));
         }
-        self.agree(id)?;
+        self.edit(id, |s| s.agreed = Some(checked.head))?;
         self.write_chat(id, "note", &format!("You brought this work into {into} in {}.", p.path));
         Ok(())
     }

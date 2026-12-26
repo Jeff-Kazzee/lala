@@ -46,9 +46,15 @@ A clear yes can let the action run, even a push you asked for. Lala notes certai
 Lala looks for pushes, publishing, changes on GitHub, live services, deletions, lost work, admin rights, remote access, uploads, keys, sign-ins and other agents. It also checks writes outside the working folder, unfamiliar commands and plugin tools.
 
 - In Auto, a service tool marked read-only can run on the server's word. A plugin's own read-only claim doesn't get that exception.
-- A push, a merge into your branch or another Git command that would take along a [file Git ignores](how-it-works.md#when-the-crew-finishes) goes to you directly, except in YOLO. The judge and **Always allow** don't cover it. For a plain `git push`, Lala looks at what it sends. For any other such command, it looks at every branch and tag that no remote has yet. An agent can't commit and push in one command: Lala has it do the two one after the other, so it can look in between.
+- A command rule or a yes from the judge can allow an agent's push. If the history includes an unapproved [file Git ignores](how-it-works.md#when-the-crew-finishes), Lala still needs your answer. **Allow once** covers just that push. It doesn't accept the work or save a rule.
 - Agents can keep drafts in the session's `evidence` folder. Round records get no draft exception.
 - Recognized changes to Lala or Pi settings, a trusted project's `.pi` folder and protected folders Lala starts programs from go to you directly, except in YOLO.
+
+## What can an agent push?
+
+Outside YOLO, use a separate `git push origin HEAD`, name one or more branches, or use `git push --all origin`. Lala also understands a plain `git push` when the upstream and settings clearly identify the same branch. It checks the commits going to each destination and gives Git those exact commit IDs. For an authorized push of all branches it can ask the destination which tips already match and leave those out. A local copy of a remote branch never counts as proof.
+
+If a branch or destination changes while you answer, ask the agent to try again. If Lala can't tell what would go, it stops. This includes aliases, patterns, mirrors, forced updates, tags and commands that make a commit and send it in one step. Use **Bring into** for the project's own branch. Lala's **Push** and **Open a pull request** send only the session branch.
 
 Lala checks the call it sees. It can miss what a script does, and the judge can be wrong. Even an ordinary build can run project code. Commands you type yourself and [hooks](models-and-tools.md#hooks) run under your account without this review.
 

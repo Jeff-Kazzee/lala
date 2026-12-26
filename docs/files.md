@@ -22,7 +22,8 @@ Inside a session, `session.json` holds the state and questions. `chat.jsonl` hol
 - `evidence/` holds round records and drafts. A new report can replace `report.md`.
 - `agents/` holds prompts and Pi conversations. `pictures/` holds attachments.
 - `marks.jsonl` and `kept/` help Lala go back to earlier messages. `usage.jsonl` records this session's usage.
-- `ignored` lists what Git left out of the copy when the last crew started. `ignored.json` lists the files Git ignores that you said may stay in the work.
+- `ignore-rules.json` keeps the ignore rules and ignored names Lala has seen, including private exclusions. Older sessions can also have a list of names in `ignored`. Keep these records private.
+- `ignored.json` pairs each ignored path you agreed to keep with the Git ID of its contents. Allowing one push doesn't change this file.
 
 Pi keeps its own settings and accounts separately. **Setup → Behaviour** shows Pi's folder. The window also remembers appearance and pane layout in local web storage.
 

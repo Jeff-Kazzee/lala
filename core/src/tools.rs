@@ -158,15 +158,15 @@ fn ended(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[
         c.current_dir(d);
     }
     let mut child = c.spawn().map_err(|e| format!("Couldn't start {program}: {e}"))?;
-    // Beside the reading below, or a long text could make the two wait for each other. One that stops reading early is no error.
-    if let (Some(mut to), Some(t)) = (child.stdin.take(), input) {
-        std::thread::spawn(move || to.write_all(t.as_bytes()));
-    }
+    // Write alongside the readers so a long reply cannot deadlock with the input pipe.
+    let send = child.stdin.take().zip(input).map(|(mut to, t)| std::thread::spawn(move || to.write_all(t.as_bytes())));
     let read = |r: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut b = Vec::new();
-            let _ = r.map(|mut r| r.read_to_end(&mut b));
-            String::from_utf8_lossy(&b).into_owned()
+            if let Some(mut r) = r {
+                r.read_to_end(&mut b)?;
+            }
+            Ok::<_, std::io::Error>(b)
         })
     };
     let out = read(child.stdout.take().map(|r| Box::new(r) as _));
@@ -184,7 +184,19 @@ fn ended(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[
         std::thread::sleep(Duration::from_millis(pause));
         pause = (pause * 2).min(50);
     };
-    Ok((status, out.join().unwrap_or_default(), err.join().unwrap_or_default()))
+    if let Some(sent) = send
+        && !matches!(sent.join(), Ok(Ok(()))) && matches!(status.code(), Some(0 | 1))
+    {
+        return Err(format!("Couldn't send all the input to {program}."));
+    }
+    let collect = |r: std::thread::JoinHandle<std::io::Result<Vec<u8>>>| {
+        r.join().ok().and_then(Result::ok).ok_or_else(|| format!("Couldn't read all the output from {program}."))
+    };
+    let (out, err) = (collect(out)?, collect(err)?);
+    let text = if program == "git" && args.contains(&"-z") {
+        String::from_utf8(out).map_err(|_| "Git returned a file name Lala can't display safely.")?
+    } else { String::from_utf8_lossy(&out).into_owned() };
+    Ok((status, text, String::from_utf8_lossy(&err).into_owned()))
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -202,6 +214,11 @@ const OWN: &[&str] = &["-c", "status.showUntrackedFiles=normal", "-c", "core.fsm
 /// The same with something for git to read. An error has the number git ended with: for some commands 1 only means no.
 pub(crate) fn git_fed(dir: &Path, args: &[&str], env: &[(&str, &str)], input: String) -> Result<String, (Option<i32>, String)> {
     let (status, out, err) = ended("git", &[OWN, args].concat(), Some(dir), 120, env, Some(input)).map_err(|e| (None, e))?;
+    // Git can skip unreadable paths or broken refs with only a warning. A partial
+    // answer cannot serve as evidence, even with exit code 0 (or 1 for no match).
+    if matches!(status.code(), Some(0 | 1)) && !err.trim().is_empty() {
+        return Err((None, format!("Git couldn't confirm the full result: {}", said(&err))));
+    }
     if status.success() { Ok(out) } else { Err((status.code(), said(&err))) }
 }
 

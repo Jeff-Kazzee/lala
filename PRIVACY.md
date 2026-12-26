@@ -15,6 +15,7 @@ Agents need a model, though, and you may connect other services. This is what le
 | Which version of Pi and its plugins you have, to download newer ones | When you press *Update Pi and its plugins* in Setup | pi.dev and npm, or wherever a plugin comes from |
 | Which repositories you ask about | When you open Issues or Pull requests, with a project that is on GitHub | GitHub, through the `gh` program and your sign-in there |
 | A branch, or a pull request | When you press the button for it | GitHub, or wherever your project is kept |
+| A request for the current branch tips | After an agent has permission to push all branches, before a possible question about ignored files. This request sends no commits | The destination Git remote |
 | A question about how much of your plan is used | When you open Usage | Anthropic, OpenAI, xAI or OpenCode, through their own programs, and only the ones you have installed |
 | What an agent asks a server or plugin, and what a plugin sends by itself | When you added one and it is on | That server, or whoever the plugin talks to |
 | What an agent is about to do or has just done, if a hook's command sends it on | When you wrote a hook and it is on | Whoever that command talks to |

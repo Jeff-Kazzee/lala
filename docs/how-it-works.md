@@ -28,7 +28,11 @@ A failed check, a missing verdict, an empty list of checks or a change Lala dete
 - **Not yet** ends that run and leaves the files as they are. Send the lead a correction, such as “Keep the first paragraph and change only the title.”
 - **Research** asks for a report with sources in `evidence/report.md`. It finishes without asking. Its agents have a shell and can change files. Lala doesn't commit what is pending in the copy after Research. It says in the chat that the changes aren't saved. Review them in **Changes**.
 
-**Files Git ignores.** What was in a commit once stays readable in the history, even if a later commit deletes it. So before work is saved or shared, Lala looks through every commit since the session began. If a file is in there that Git ignores, such as `.env`, the question names it. **Commit**, **Bring into**, **Push** and **Open a pull request** stop too, until you answer in the chat. **Not yet** changes nothing. If the file holds a password or a key, ask Lala to take it out of the history. If the work was already pushed or merged, get a new key. Lala goes by the rules in your `.gitignore` files. It doesn't look for secrets in other files.
+**Files Git ignores.** Deleting a file leaves earlier versions readable in Git. Before accepting, saving or sharing session work, Lala checks the pending snapshot and every new commit since the session's starting commit, including merged history. It names each ignored file and counts different versions. A path already tracked at the start can still be edited normally. A file Git ignores that stays outside Git can stay on disk.
+
+Lala remembers the ignore rules it sees at the start of a crew and at each check, including private and global Git exclusions. It also checks committed `.gitignore` changes. It can't recover an old private rule that disappeared before Lala ever saw it, or identify a secret by its contents.
+
+**Not yet** leaves the work in place. Ask the crew to remove sensitive files from the history. Replace any exposed keys. **Keep them** covers the named paths and their exact contents. A different version needs a new answer. **Commit**, **Bring into**, **Push** and **Open a pull request** wait for that decision. Press the button again afterward. If Lala can't check the history, fix the problem and retry. [Agent pushes](permissions.md#what-can-an-agent-push) have their own permission check.
 
 When a crew finishes, the lead can report back or send more work if the goal still needs it.
 
