@@ -437,7 +437,7 @@ async function gitDo(what) {
   if (!v) return;
   const r = await call("git", { id: s.id, what, text: v.text ?? "" });
   if (r === undefined) return;
-  toast({ commit: "Committed.", merge: `The work is in ${w.into} now.`, push: "Pushed.", pr: "Opened the pull request." }[what]);
+  toast({ commit: "Saved.", merge: `The work is in ${w.into} now.`, push: "Pushed.", pr: "Opened the pull request." }[what]);
   readWork();
 }
 

@@ -1622,11 +1622,10 @@ fn checking_and_a_failed_save_leave_the_index_and_the_working_files_alone() {
     git(&["add", "staged.txt"]);
     let index = git(&["write-tree"]);
     std::fs::write(own.join("staged.txt"), "my other version").unwrap();
-    assert!(m.commit(&id, "save").unwrap_err().contains("staged files"));
+    m.changes(&id).unwrap();
     assert_eq!(git(&["write-tree"]), index);
     assert_eq!(git(&["show", ":staged.txt"]), "staged");
     assert_eq!(std::fs::read_to_string(own.join("staged.txt")).unwrap(), "my other version");
-    git(&["restore", "staged.txt"]);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1639,9 +1638,12 @@ fn checking_and_a_failed_save_leave_the_index_and_the_working_files_alone() {
     }
     assert_eq!(git(&["write-tree"]), index);
     assert_eq!(git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(std::fs::read_to_string(own.join("staged.txt")).unwrap(), "my other version");
+    assert!(git(&["for-each-ref", &format!("refs/lala/{id}/staged/")]).is_empty());
     assert_eq!(std::fs::read_to_string(own.join("pending.txt")).unwrap(), "draft");
     m.commit(&id, "keep both").unwrap();
-    assert_eq!(git(&["show", "HEAD:staged.txt"]), "staged");
+    assert_eq!(git(&["show", "HEAD:staged.txt"]), "my other version");
+    assert_eq!(git(&["show", &format!("refs/lala/{id}/staged/{index}:staged.txt")]), "staged");
     assert_eq!(git(&["show", "HEAD:pending.txt"]), "draft");
     assert_eq!(std::fs::read_to_string(own.join(".env")).unwrap(), KEY);
     assert!(!leaks(&w, &id));
@@ -1870,4 +1872,100 @@ fn non_utf8_paths_are_distinct_and_an_unrelated_name_does_not_stop_work() {
     let next = asked(&m, &id, Kind::Ignored);
     assert!(next.why.contains(r"`raw\xfe.key`") && !next.why.contains(r"`raw\xff.key`"));
     assert_eq!(origin(&w, &["for-each-ref"]), "");
+}
+
+#[test]
+fn accepting_the_final_edit_keeps_the_staged_version_out_of_history() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "does <git add hello.txt && echo final | tee hello.txt> case-stage");
+    let q = asked(&m, &id, Kind::End);
+    let own = m.own(&id);
+    let git = |args: &[&str]| tools::git(&own, args).unwrap();
+    assert_eq!(git(&["status", "--short"]), "AM hello.txt");
+    let stage = git(&["write-tree"]);
+    m.answer(&id, &q.id, true).unwrap();
+    assert_eq!(phase(&m, &id), Phase::Done);
+    assert_eq!(git(&["show", "HEAD:hello.txt"]), "final");
+    assert_eq!(git(&["status", "--short"]), "");
+    assert_eq!(git(&["show", &format!("refs/lala/{id}/staged/{stage}:hello.txt")]), "hello 1");
+    m.push(&id).unwrap();
+    assert_eq!(origin(&w, &["show", &format!("lala/{id}:hello.txt")]), "final");
+    assert!(!origin(&w, &["log", "-p", "--all"]).contains("hello 1"));
+    assert_eq!(origin(&w, &["for-each-ref", "refs/lala"]), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_formatting_hook_that_changed_the_commit_is_reported_accurately() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world();
+    let m = w.open();
+    let id = with_aside(&w, &m);
+    let own = m.own(&id);
+    let hook = w.repo.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho formatted > hello.txt\ngit add hello.txt\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let agreed = m.session(&id).unwrap().agreed;
+    std::fs::write(own.join("hello.txt"), "unformatted\n").unwrap();
+    let note = m.commit(&id, "format").unwrap_err();
+    assert_eq!(tools::git(&own, &["show", "HEAD:hello.txt"]).unwrap(), "formatted");
+    assert!(note.contains("commit was made"), "{note}");
+    assert_eq!(m.session(&id).unwrap().agreed, agreed);
+    assert_eq!(origin(&w, &["for-each-ref"]), "");
+}
+
+#[test]
+fn editing_a_tracked_file_after_staging_never_discards_the_staged_copy() {
+    let w = world();
+    let m = w.open();
+    let id = with_aside(&w, &m);
+    let own = m.own(&id);
+    let git = |a: &[&str]| tools::git(&own, a).unwrap();
+    // Save the final edit, then repeat with a staged edit undone on disk.
+    for already in [false, true] {
+        let before = git(&["rev-parse", "HEAD"]);
+        std::fs::write(own.join("hello.txt"), "intermediate\n").unwrap();
+        git(&["add", "hello.txt"]);
+        let stage = git(&["write-tree"]);
+        std::fs::write(own.join("hello.txt"), "finished\n").unwrap();
+        assert_eq!(git(&["status", "--short"]), "MM hello.txt");
+        m.commit(&id, "final edit").unwrap();
+        assert_eq!(git(&["rev-parse", "HEAD"]) == before, already);
+        assert_eq!(git(&["show", &format!("refs/lala/{id}/staged/{stage}:hello.txt")]), "intermediate");
+        assert_eq!(git(&["show", "HEAD:hello.txt"]), "finished");
+        assert_eq!(git(&["status", "--short"]), "");
+    }
+}
+
+#[test]
+fn a_removed_staged_file_is_recoverable_locally_but_excluded_from_push_all() {
+    let w = world();
+    ignoring(&w);
+    let m = w.open();
+    let id = w.run(&m, "case-private-stage");
+    let q = asked(&m, &id, Kind::End);
+    let own = m.own(&id);
+    let git = |a: &[&str]| tools::git(&own, a).unwrap();
+    std::fs::write(own.join(".env"), KEY).unwrap();
+    git(&["add", "-f", ".env"]);
+    let blob = git(&["rev-parse", ":.env"]);
+    let stage = git(&["write-tree"]);
+    std::fs::remove_file(own.join(".env")).unwrap();
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "local save", |m| !m.busy());
+    assert_eq!(phase(&m, &id), Phase::Done);
+    let local = format!("refs/lala/{id}/staged/{stage}");
+    assert_eq!(git(&["show", &format!("{local}:.env")]), KEY);
+    let chat = note(&m, &id, "chat.jsonl");
+    assert!(chat.contains(&local) && !chat.contains(KEY));
+    assert_eq!(git(&["status", "--short"]), "");
+    assert!(!leaks(&w, &id));
+    m.allow(lala_core::guard::Rule { kind: lala_core::guard::What::Run, text: "git push --all origin".into(), project: None }).unwrap();
+    m.send_ensemble(&id, "build", "does <git push --all origin> case-all-local", &[]).unwrap();
+    assert_eq!(first_decision(&m, &id).kind, Kind::End);
+    assert_eq!(origin(&w, &["rev-parse", &format!("refs/heads/lala/{id}")]), git(&["rev-parse", "HEAD"]));
+    assert_eq!(origin(&w, &["for-each-ref", "refs/lala"]), "");
+    assert!(tools::git(&w.repo.with_file_name("remote.git"), &["cat-file", "-e", &blob]).is_err());
 }

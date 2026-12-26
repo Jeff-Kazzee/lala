@@ -348,7 +348,7 @@ impl Checked {
 
     /// Prepare the exact tree again with Git's index lock held. Only install that index
     /// after a successful commit. A refusal, changed file or failed hook leaves staging intact.
-    pub(crate) fn save(&self, own: &Path, message: &[&str]) -> Result<String, String> {
+    fn save(&self, own: &Path, message: &[&str], kept: impl FnOnce(&str)) -> Result<String, String> {
         let index = tools::git(own, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
         let lock = format!("{index}.lock");
         std::fs::File::create_new(&lock).map_err(|e| format!("Couldn't lock the Git index: {e}"))?;
@@ -360,24 +360,35 @@ impl Checked {
             if Path::new(&merge).try_exists().map_err(|e| e.to_string())? {
                 return Err("Finish the merge in the session's copy first.".into());
             }
-            // An all-files commit would drop a staged version that differs from both HEAD and disk.
-            let status = git(&["status", "--porcelain", "-z", "--no-renames", "-uno"])?;
-            if status.split_terminator('\0').any(|l| matches!(l.as_bytes(), [x, y, ..] if *x != b' ' && *y != b' ')) {
-                return Err("Some staged files also have unsaved edits. Choose which version to keep in the session's copy first.".into());
-            }
+            // Git's index can hold a third version, distinct from both the branch and disk.
+            // Keep that tree locally, outside the commit graph and out of every checked push.
+            let before = git(&["rev-parse", "HEAD^{tree}"])?;
+            let staged = git(&["write-tree"])?;
+            let backup = (staged != before && staged != self.tree).then(|| format!("refs/{}/staged/{staged}", self.branch));
             git(&["add", "-A"])?;
             if git(&["write-tree"])? != self.tree {
                 return Err("The files changed during the check. Look again and retry.".into());
             }
-            let named = git(&["config", "user.email"]).is_ok();
-            let mut args = if named { vec![] } else { vec!["-c", "user.name=Lala", "-c", "user.email=lala@localhost"] };
-            args.extend(["commit", "-q"]);
-            args.extend_from_slice(message);
-            git(&args)?;
-            std::fs::rename(temp, &index).map_err(|e| format!("The commit was made, but Git's index couldn't be updated: {e}"))?;
+            // A staged change can have been undone on disk. There is then nothing to commit.
+            let commit = self.tree != before || backup.is_none();
+            if commit {
+                let named = git(&["config", "user.email"]).is_ok();
+                let mut args = if named { vec![] } else { vec!["-c", "user.name=Lala", "-c", "user.email=lala@localhost"] };
+                args.extend(["commit", "-q"]);
+                args.extend_from_slice(message);
+                git(&args)?;
+            }
+            let failed = |e| if commit { format!("The commit was made, but the previous index is still in place. {e}") } else { e };
+            if let Some(name) = &backup {
+                git(&["update-ref", "--no-deref", name, &staged]).map_err(failed)?;
+            }
+            std::fs::rename(temp, &index).map_err(|e| failed(format!("Couldn't install the new index. {e}")))?;
+            if let Some(name) = backup {
+                kept(&name);
+            }
             let head = git(&["rev-parse", "HEAD"])?;
-            if git(&["rev-parse", &format!("{head}^{{tree}}")])? != self.tree || git(&["rev-parse", &format!("{head}^")])? != self.head {
-                return Err("The commit differs from the checked work. Look at it again before accepting.".into());
+            if git(&["rev-parse", &format!("{head}^{{tree}}")])? != self.tree || commit && git(&["rev-parse", &format!("{head}^")])? != self.head {
+                return Err("The commit was made, but it differs from the checked work. Look at it again before accepting.".into());
             }
             Ok(head)
         });
@@ -817,14 +828,25 @@ impl Lala {
         if own.is_dir() { Ok(own) } else { Err("This session has no copy of its own yet.".into()) }
     }
 
+    pub(crate) fn save_checked(&self, id: &str, checked: &Checked, message: &[&str]) -> Result<String, String> {
+        checked.save(&self.own(id), message, |name| {
+            self.write_chat(id, "note", &format!("Lala used the files on disk. Earlier staged files stay in the local repository until you delete this session. Read one with `git show {name}:path`."));
+        })
+    }
+
     pub fn commit(&self, id: &str, words: &str) -> Result<(), String> {
-        let own = self.still(id)?;
+        self.still(id)?;
         let s = self.session(id)?;
         let words = if words.trim().is_empty() { s.title.as_str() } else { words.trim() };
         let checked = self.told(id)?;
-        let head = checked.save(&own, &["-m", words])?;
+        let head = self.save_checked(id, &checked, &["-m", words])?;
+        let made = head != checked.head;
         self.edit(id, |s| s.agreed = Some(head))?;
-        self.write_chat(id, "note", &format!("You saved the changes as a commit: {words}"));
+        if made {
+            self.write_chat(id, "note", &format!("You saved the changes as a commit: {words}"));
+        } else {
+            self.write_chat(id, "note", "The files already match the last commit.");
+        }
         Ok(())
     }
 

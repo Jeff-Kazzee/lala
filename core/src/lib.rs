@@ -1361,12 +1361,12 @@ impl Lala {
             line += " The session's own copy has changes that are not saved.";
         } else if loose {
             let title: String = s.title.chars().take(68).collect();
-            match checked.save(&own, &["-m", &title, "-m", &r.summary]) {
+            match self.save_checked(id, &checked, &["-m", &title, "-m", &r.summary]) {
                 Ok(commit) => {
                     head = commit;
                     line += &format!(" The work is saved on the branch {}. Nothing was pushed.", checked.branch);
                 }
-                Err(x) => return self.retry_check(id, format!("Git would not save it as a commit: {x}")),
+                Err(x) => return self.retry_check(id, x),
             }
         }
         if agreed && own.is_dir() {

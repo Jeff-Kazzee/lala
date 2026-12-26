@@ -34,6 +34,8 @@ Lala remembers the ignore rules it sees at the start of a crew and at each check
 
 **Not yet** leaves the work in place. Ask the crew to remove sensitive files from the history. Replace any exposed keys. **Keep them** covers the named paths and their exact contents. A different version needs a new answer. **Commit**, **Bring into**, **Push** and **Open a pull request** wait for that decision. Press the button again afterward. If Lala can't check the history, fix the problem and retry. [Agent pushes](permissions.md#what-can-an-agent-push) have their own permission check.
 
+**Edits after staging.** Accept and Commit save the files as they are on disk. If the staged version differs from both the last commit and the final files, Lala keeps it locally and puts a Git command in chat to [read it again](files.md#back-up). A rejected commit leaves the previous staging in place. If a Git hook changes a commit, Lala tells you the commit exists and asks you to review it.
+
 When a crew finishes, the lead can report back or send more work if the goal still needs it.
 
 To share the branch before merging, open **Changes**. **Push** sends the branch to the project's `origin` remote. **Open a pull request** pushes first, then uses the GitHub CLI. Check where `origin` points before sharing.

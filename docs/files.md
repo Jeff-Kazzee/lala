@@ -29,6 +29,8 @@ Pi keeps its own settings and accounts separately. **Setup → Behaviour** shows
 
 ## Back up
 
+When Lala saves edits made after staging, it can keep the earlier staged tree under `refs/lala/<session>/staged/` in your project. Until you delete the session, use the reference from the chat with `git show <reference>:path/to/file`. These trees can include private files. Lala's pushes exclude them.
+
 Quit Lala and let any terminal session finish. Copy the entire Lala folder **and** your project folders, including hidden Git data. Keep the backup private. It can include file contents, tool output and pictures.
 
 Restore both sets of folders to their original locations when possible. A working copy links back to the original Git repository by path. **Save as a web page** in the session menu exports a conversation only.
