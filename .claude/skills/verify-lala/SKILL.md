@@ -83,7 +83,7 @@ Several windows can be open at once. `start` prints a name, and `LALA_RUN=<name>
 
 ## Gotchas
 
-- **The window dies in the middle of a recipe.** The container has no graphics card, so WebKit draws in software, and its drawing worker crashes now and then (`SkiaGPUWorker ... swrast_dri.so` in the kernel log, nine times on 2026-12-25, see issue #1). `drive` then says that the page's own process is gone. `drive reopen` brings Lala back with everything it kept. Run the recipe again, and put the crash in your report. A second crash at the same step is not chance: look into it.
+- **The window dies in the middle of a recipe.** The container has no graphics card, so WebKit draws in software, and its drawing worker crashes now and then (`SkiaGPUWorker ... swrast_dri.so` in the kernel log, nine times on 2026-12-25, see issue #1). Lala loads the page again by itself, but WebKit's driver can't go on with the new one, so `drive` says that the window doesn't answer. `drive reopen` brings Lala back with everything it kept. Run the recipe again, and put the crash in your report. A second crash at the same step is not chance: look into it.
 - **`press` says something is in front.** It already tried for 15 seconds. Look at the picture: it is usually the opening or a dialog.
 
 ## What this can't show
