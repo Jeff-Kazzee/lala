@@ -52,8 +52,13 @@ async function go(section) {
   if (sections.findIndex((s) => s[0] === on) > 8) return refreshOwn();
   if (!k()) await readPi(where);
   draw();
+  if (k()?.saved) rest = readPi(where, true).then(redraw);
   if (on === "plugins") refreshOwn();
 }
+/// Lala keeps only a part of what Pi said, so Pi has to say the rest again. This is that reading.
+let rest = null;
+/// Read Pi after a change. A reading from before the change can't count as the new one.
+const readAgain = async () => { await rest; return readPi(where, true); };
 async function refreshOwn() {
   own = (await call("own")) ?? own;
   draw();
@@ -99,12 +104,12 @@ const draws = {
       (list.length ? list.map((p) => item(p.name, E(p.about ?? ""), have.has(p.name) ? "<span>Installed</span>" : btn("Add", `data-do="install" data-id="${E(p.name)}" data-version="${E(p.version)}" data-picked="${p.integrity ? 1 : ""}"`), `<small>${p.integrity ? "Picked for Lala, " : ""}${E([p.version, p.by ? `by ${p.by}` : ""].filter(Boolean).join(", "))}${p.integrity ? "" : `, <span class="bad">not reviewed</span> ${btn("Read it", `data-url="https://www.npmjs.com/package/${E(p.name)}"`)}`}</small>`)).join("") : none(found ? "npm has no Pi plugin like that." : "Nothing is picked for Lala yet. Search to find any Pi plugin."));
   },
   mcp: () => {
-    const c = k(), adapter = !c.mcpOn && c.packages.find((p) => p.on && /mcp/.test(p.name));
+    const c = k(), adapter = !c.mcpOn && c.packages?.find((p) => p.on && /mcp/.test(p.name));
     const state = (s) => { const t = tried?.find?.((x) => x.name === s.name); return t ? (t.ok ? `<span class="good">Connected, ${t.n} tools</span>` : `<span class="bad">${E(t.why)}</span>`) : ""; };
     return head("MCP servers", "Other services agents can use. In Ask first their calls wait for your yes, in Auto a model judges those that may do more than read, and in YOLO nothing waits. What you always allowed just runs.") +
       (c.mcp === null ? `<p class="bad">Pi's mcp.json has a mistake in it. ${btn("Open it", 'data-do="edit" data-kind="mcp" data-id=""')}</p>` : "") +
       (adapter ? none(`Pi's own MCP part is off, because the plugin ${E(adapter.name)} does this job.`) : "") +
-      ((c.mcp ?? []).map((s) => item(s.name, E(s.target), (s.web ? btn("Sign in", `data-do="mcp-login" data-id="${E(s.name)}"`) : "") + btn("Remove", `data-do="mcp-remove" data-id="${E(s.name)}"`) + sw(s.on, `data-do="mcp-on" data-id="${E(s.name)}"`, s.name), state(s) ? `<small>${state(s)}</small>` : "")).join("") || none("No servers yet.")) +
+      ((c.mcp ?? []).map((s) => item(s.name, E(s.target ?? "Reading Pi."), (s.web ? btn("Sign in", `data-do="mcp-login" data-id="${E(s.name)}"`) : "") + btn("Remove", `data-do="mcp-remove" data-id="${E(s.name)}"`) + sw(s.on, `data-do="mcp-on" data-id="${E(s.name)}"`, s.name), state(s) ? `<small>${state(s)}</small>` : "")).join("") || none("No servers yet.")) +
       `<div class="act"><button class="btn go" data-do="mcp-add">Add a server</button>${c.mcp?.length ? '<button class="btn quiet" data-do="mcp-try">Try them</button>' : ""}</div>`;
   },
   commands: () => {
@@ -154,7 +159,7 @@ const draws = {
   archive: () => {
     const l = V.sessions.filter((s) => s.settled), left = own?.copies.filter((c) => c.settled && c.title) ?? [];
     return head("Archive", "Sessions you settled. Writing in one brings it back.") +
-      (left.length ? `<h2>Still taking up space</h2>${left.map((c) => item(c.title, `Its copy of the project has ${c.loose} ${c.loose === 1 ? "file" : "files"} nobody committed.`, btn("Remove the copy", `data-do="copy-off" data-id="${E(c.id)}"`, true))).join("")}<h2>All</h2>` : "") +
+      (left.length ? `<h2>Still taking up space</h2>${left.map((c) => item(c.title, `Its copy of the project has ${[c.loose || !c.astray ? `${c.loose} ${c.loose === 1 ? "file" : "files"} nobody committed` : "", c.astray ? `${c.astray} ${c.astray === 1 ? "commit" : "commits"} the session's branch doesn't have` : ""].filter(Boolean).join(" and ")}.`, btn("Remove the copy", `data-do="copy-off" data-id="${E(c.id)}"`, true))).join("")}<h2>All</h2>` : "") +
       (l.map((s) => item(s.title, E(`${inProject(s.project)?.name ?? ""}, ${ago(s.updated)}${ago(s.updated) === "now" ? "" : " ago"}`), btn("Open", `data-s="${E(s.id)}"`) + btn("Delete", `data-do="s-delete" data-id="${E(s.id)}"`, true))).join("") || none("Nothing settled yet."));
   },
   look: () => {
@@ -175,7 +180,7 @@ const draws = {
 function draw() {
   put(nav, sections.map(([id, name]) => (name ? `<button class="row" data-section="${id}" data-k="sec ${id}" aria-current="${id === on}"><span>${name}</span></button>` : `<h2>${id}</h2>`)).join(""));
   if (text?.alone) return put(main, `<header><div><h1>${E(text.title)}</h1><p>${E(text.path)}</p></div>${text.fresh ? "" : ["prompt", "skill", "ensemble"].includes(text.kind) ? btn("Delete", 'data-do="text-delete"', true) : ""}</header>${editor()}`);
-  const first = sections.findIndex((s) => s[0] === on) < 8, wait = first && !["rules", "why"].includes(on) && !k();
+  const first = sections.findIndex((s) => s[0] === on) < 8, wait = first && !["rules", "why"].includes(on) && (!k() || (on === "plugins" && !k().packages));
   put(main, wait ? none("Reading Pi. This takes a few seconds the first time.") : draws[on]());
   if (on === "why") big(main.querySelector("canvas"));
   main.toggleAttribute("aria-busy", !!moving);
@@ -196,7 +201,7 @@ async function saveText() {
   text.real = text.was = text.now;
   text.fresh = undefined;
   $("#saved").textContent = "Saved.";
-  if (!["memory", "hooks"].includes(text.kind)) readPi(where, true);
+  if (!["memory", "hooks"].includes(text.kind)) readAgain();
 }
 const blank = {
   skill: (n) => `---\nname: ${n}\ndescription: Say when an agent should use this.\n---\n\nSay what to do, step by step.\n`,
@@ -288,9 +293,9 @@ const does = {
   },
   "mcp-add": async () => {
     const v = await ask({ title: "Add a server", yes: "Add it", fields: [{ name: "name", label: "Short name", need: true, place: "docs" }, { name: "target", label: "Web address or command", need: true, place: "https://example.com/mcp", hint: "For a program on this computer, type the command that starts it. It runs as you." }, { name: "extra", label: "Headers or environment", type: "long", rows: 2, hint: "One NAME=value on each line, if it needs any." }] });
-    if (v && (await did("add_mcp", { name: v.name.trim(), target: v.target.trim(), extra: v.extra.split("\n").filter((l) => l.trim()) }))) { await readPi(where, true); draw(); }
+    if (v && (await did("add_mcp", { name: v.name.trim(), target: v.target.trim(), extra: v.extra.split("\n").filter((l) => l.trim()) }))) { await readAgain(); draw(); }
   },
-  "mcp-remove": async (d) => { if ((await ask({ title: `Remove ${d.id}?`, yes: "Remove", bad: true })) && (await did("remove_mcp", { name: d.id }))) { await readPi(where, true); draw(); } },
+  "mcp-remove": async (d) => { if ((await ask({ title: `Remove ${d.id}?`, yes: "Remove", bad: true })) && (await did("remove_mcp", { name: d.id }))) { await readAgain(); draw(); } },
   "mcp-login": async (d) => { const b = busy(`Signing in to ${d.id}`); b.say("Finish signing in in your browser."); if (await did("sign_in_mcp", { name: d.id })) toast(`Signed in to ${d.id}.`); b.close(); },
   "mcp-try": async () => {
     const b = busy("Connecting to your servers"), r = await call("try_mcp");
@@ -300,7 +305,7 @@ const does = {
     tried = all.map((s) => { const n = s.toolCount ?? (Array.isArray(s.tools) ? s.tools.length : s.tools), why = s.error?.message ?? s.error ?? ""; return { name: s.name, ok: !why && !/fail|error|disconnect/i.test(s.status ?? s.state ?? ""), n: n ?? 0, why: String(why || s.status || s.state || "It didn't answer.") }; });
     draw();
   },
-  again: async () => { await readPi(where, true); draw(); toast("Read Pi again."); },
+  again: async () => { await readAgain(); draw(); toast("Read Pi again."); },
   "pi-update": () => { closeSetup(); act.terminal("pi update"); },
   edit: (d) => openText(d.kind, d.id ?? "", { alone: true, title: d.kind === "project" ? `Instructions for ${inProject(d.id).name}` : d.id || d.kind + ".json" }),
   new: async (d) => {
@@ -312,7 +317,7 @@ const does = {
   save: saveText,
   leave: () => go(on),
   "text-delete": async () => {
-    if ((await ask({ title: `Delete ${text.name}?`, text: "The file is gone for good.", yes: "Delete", bad: true })) && (await did("delete_text", { kind: text.kind, name: text.name }))) { text = null; if (on !== "ensembles") await readPi(where, true); go(on); }
+    if ((await ask({ title: `Delete ${text.name}?`, text: "The file is gone for good.", yes: "Delete", bad: true })) && (await did("delete_text", { kind: text.kind, name: text.name }))) { text = null; if (on !== "ensembles") await readAgain(); go(on); }
   },
   member: (d, el) => {
     const e = own.ensembles.find((e) => e.id === d.id), m = d.checker ? e.checker : e.worker, base = k() ?? Object.values(pi)[0];
@@ -340,7 +345,7 @@ const does = {
   "p-rename": async (d) => { await act.renameProject(d.id); draw(); },
   "p-delete": async (d) => { if (await act.deleteProject(d.id)) { if (where === d.id) where = ""; draw(); } },
   "s-delete": async (d) => { if (await act.remove(d.id)) refreshOwn(); },
-  "copy-off": async (d) => { if (await ask({ title: "Remove this copy?", text: "The files nobody committed are gone for good. Commits stay on the session's branch.", yes: "Remove", bad: true })) { await did("drop_copy", { id: d.id }); refreshOwn(); } },
+  "copy-off": async (d) => { if (await ask({ title: "Remove this copy?", text: "The files nobody committed are gone for good. Commits on the session's branch stay.", yes: "Remove", bad: true })) { await did("drop_copy", { id: d.id }); refreshOwn(); } },
   light: (_, el) => light(el.value),
   wed: () => wed(), // asked for, so it plays even when the computer wants less motion
   wedding: (_, el) => (el.checked ? localStorage.removeItem("wedding") : localStorage.setItem("wedding", "off")),

@@ -75,9 +75,12 @@ pub fn plain(p: &Path) -> String {
 /// Everything git can see in a working copy, as one short string.
 pub fn fingerprint(dir: &Path) -> String {
     let mut h = Sha256::new();
-    for args in [&["status", "--porcelain", "-uall"][..], &["diff", "HEAD"], &["rev-parse", "HEAD"]] {
-        h.update(tools::git(dir, args).unwrap_or_default());
-    }
+    let _ = crate::work::look(dir, |git| {
+        for args in [&["status", "--porcelain", "-uall", "--ignore-submodules=none"][..], &["diff", "HEAD", "--ignore-submodules=none"], &["rev-parse", "HEAD"]] {
+            h.update(git(args).unwrap_or_default());
+        }
+        Ok(())
+    });
     for f in tools::git(dir, &["ls-files", "--others", "--exclude-standard"]).unwrap_or_default().lines() {
         h.update(std::fs::read(dir.join(f)).unwrap_or_default());
     }
@@ -127,9 +130,12 @@ impl Lala {
         let mut changed: Vec<String> = Vec::new();
         if let Some(b) = s.base.as_ref().filter(|_| self.own(id).is_dir()) {
             // -z keeps names with spaces and accents as they are.
-            for args in [&["diff", "--name-only", "-z", b][..], &["ls-files", "--others", "--exclude-standard", "-z"]] {
-                changed.extend(tools::git(&place, args)?.split('\0').filter(|l| !l.is_empty()).map(String::from));
-            }
+            crate::work::look(&place, |git| {
+                for args in [&["diff", "--name-only", "--ignore-submodules=none", "-z", b][..], &["ls-files", "--others", "--exclude-standard", "-z"]] {
+                    changed.extend(git(args)?.split('\0').filter(|l| !l.is_empty()).map(String::from));
+                }
+                Ok(())
+            })?;
             changed.sort();
             changed.dedup();
         }

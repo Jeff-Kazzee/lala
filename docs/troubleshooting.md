@@ -59,6 +59,10 @@ If the changes conflict, Lala tries to abort the merge. Ask the lead to bring yo
 
 If the project had no commit when work began, check the original folder. The crew may have edited it directly. There may be no branch to merge.
 
+## A crew doesn't start because of git
+
+A crew works in a copy that git makes. If git can't read the project, no crew starts and your folder stays as it was. The message in the chat ends with git's own reason. Run `git status` in the project folder, fix what it names, then ask again.
+
 ## The folder is already open
 
 Quit the other window or finish the terminal command. Only one process can use a [Lala folder](files.md) at a time.

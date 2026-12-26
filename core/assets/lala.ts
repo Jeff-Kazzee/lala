@@ -85,6 +85,7 @@ const settings = (trusted: string) => {
 // the folders that aren't there yet. An agent that puts a "git" in one of those under the user's home, the folder it works in or
 // the project would have Lala start it. Of nvm's versions Lala takes the newest, so a new one counts too.
 const starting = [...(process.env.PATH ?? "").split(delimiter).filter(isAbsolute), join(homedir(), ".nvm", "versions", "node")];
+const commits = /\bgit(\.exe)?\s+(-\S+\s+([^\s-]\S*\s+)?)*commit\b/i; // also with options before it
 const project = process.env.LALA_PROJECT ?? ""; // the user's own folder. An agent mostly works in a copy of it.
 const upwards = (p: string): string[] => (dirname(p) === p ? [] : [dirname(p), ...upwards(dirname(p))]);
 /// `inside`: a path in such a folder. `above`: a folder on the way to one, where a copy can bring the rest along.
@@ -163,8 +164,8 @@ const change = ({ path, content, edits, ...rest }: any) => [String(path ?? ""), 
   : Array.isArray(edits) ? edits.map((x: any) => [["-", x.oldText], ["+", x.newText]].map(([sign, t]) => String(t ?? "").replace(/^/gm, `${sign} `)).join("\n")).join("\n\n") : JSON.stringify(rest)].join("\n\n");
 
 /// What stands in the way of a call. `kind` and `text` are what the list is asked about, `rule` is what it would get.
-/// Without a `kind` only the user can say yes. `loud` is worth a line in the chat when the judge lets it go.
-type Held = { why: string; what: string; kind?: string; text?: string; rule?: string; hit?: RegExp; loud?: boolean };
+/// Without a `kind` only the user can say yes. With `user` the list can too, but not the judge. `loud` is worth a line in the chat when the judge lets it go.
+type Held = { why: string; what: string; kind?: string; text?: string; rule?: string; hit?: RegExp; user?: boolean; loud?: boolean };
 
 const judging = `You guard a person's computer. An AI agent wants to make one tool call while the person is away. You decide if it may go ahead without asking them.
 
@@ -345,6 +346,8 @@ export default function (pi: any) {
       if (!plainly(what) && (oursIn.test(what) || named.some(ours))) return { why: "touches Lala's or Pi's own settings", what };
       if (!onlyLooks(what) && (paths(started(what), cwd).some(inside) || (places.test(what) && named.some(above)))) return { why: "touches the folders Lala starts programs from", what };
       const hit = asksFirst.find(([r]) => r.test(what)) ?? (named.some(isKey) ? [keys, "opens sign-ins or keys"] as const : undefined);
+      // In a session's copy a commit stays on the session's branch, and Lala sees it at the end. In the user's own folder it is in their history at once.
+      if (commits.test(what) && !onlyLooks(what) && project && [cwd, ...named].some((p) => !outside(project, p))) return { ...run, why: "saves a commit straight into your own project", rule: hit ? text : offer(text), hit: hit?.[0], user: true };
       if (hit) return { ...run, why: hit[1], rule: text, hit: hit[0], loud: true };
       return (mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd)) ? { ...run, why: "runs a command", rule: offer(text) } : undefined;
     }
@@ -370,7 +373,7 @@ export default function (pi: any) {
       const { rules = [], asked = [] } = JSON.parse((await ctx.ui.input("lala:may", JSON.stringify({ kind: h.kind, text: h.text }))) || "{}");
       // "npm run *" doesn't reach as far as "npm run x publish". A rule covers a command on the list above only when it names it.
       if (rules.some((r: string) => !h.hit || (h.kind === "run" && r === h.text) || h.hit.test(r))) return;
-      if (mode === "auto") judged = await judge(ctx, tool, h, asked);
+      if (mode === "auto" && !h.user) judged = await judge(ctx, tool, h, asked);
     }
     // Lala decides: it counts the judge's yes, or asks the user.
     const ok = await ctx.ui.confirm("lala:gate", JSON.stringify({ why: h.why, what: h.what, kind: h.kind, loud: h.loud, judged, rule: h.rule ? { kind: h.kind, text: h.rule } : null }));
