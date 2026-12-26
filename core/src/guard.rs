@@ -1,7 +1,7 @@
 //! What agents may do without asking: the list behind "Always allow".
 //! It is allowed.json in Lala's folder. The gate in lala.ts says what an agent wants, and this says what the user allowed.
-use crate::store::{Message, Mode};
-use crate::{Lala, hold, store, tools};
+use crate::store::{Message, Mode, Session};
+use crate::{Lala, hold, store, tools, work};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -84,7 +84,25 @@ pub(crate) struct Moves {
     odd: Vec<String>,
     /// The words around those that move or send, or might. Some of them name commits.
     pub(crate) names: Vec<String>,
+    /// What can go along that they don't name, in words for `git rev-list`. Empty only when they surely name it all.
+    pub(crate) along: &'static [&'static str],
 }
+
+const EVERY_BRANCH: &[&str] = &["--branches", "--tags"];
+const EVERYTHING: &[&str] = &["--all"];
+
+/// A push that says all it sends. It comes first in the call, so nothing changed the folder or the branch before it, and it has
+/// no option, pattern or variable that could take more along.
+fn plain(call: &str) -> bool {
+    let mut words = call.trim_start().split(ENDS).next().unwrap_or_default().split_whitespace();
+    words.next() == Some("git") && words.next() == Some("push") && words.all(|w| {
+        matches!(w, "-u" | "--set-upstream" | "-f" | "--force" | "--force-with-lease" | "-q" | "--quiet" | "-v" | "--verbose" | "--no-verify")
+            || w.trim_start_matches('+').starts_with(|c: char| c.is_ascii_alphanumeric()) && w.chars().all(|c| c.is_ascii_alphanumeric() || "+:/._-@".contains(c))
+    })
+}
+
+/// Where one command ends and another can begin.
+const ENDS: [char; 10] = [';', '|', '&', '\r', '\n', '(', ')', '`', '<', '>'];
 
 /// A rebase with two names moves the second one, which can be any branch.
 fn two(args: &[&str]) -> bool {
@@ -95,13 +113,14 @@ fn two(args: &[&str]) -> bool {
 impl Moves {
     /// `short` are names whose meaning is in the call too.
     fn of(call: &str, short: &HashSet<String>) -> Self {
-        const NOTHING: &str = " add apply blame branch cat-file check-ignore clean config describe diff diff-tree fetch for-each-ref gc grep help init log ls-files ls-remote ls-tree merge-base mv reflog remote restore rev-list rev-parse rm shortlog show show-ref status tag version ";
+        const NOTHING: &str = " add apply blame branch cat-file check-ignore cherry clean config count-objects describe diff diff-tree fetch for-each-ref gc grep help init log ls-files ls-remote ls-tree merge-base mv name-rev range-diff reflog remote replace restore rev-list rev-parse rm shortlog show show-ref status submodule tag version whatchanged worktree ";
         const MAKES: &str = " am commit commit-tree fast-import filter-branch filter-repo stash ";
         const MOVES: &str = " checkout cherry-pick merge pull rebase reset revert switch ";
         const SENDS: &str = " push send-pack subtree symbolic-ref update-ref ";
         // Other programs push too.
         let mut m = Moves { unknown: call.to_ascii_lowercase().contains("push"), ..Default::default() };
-        for part in call.replace("\\\r\n", " ").replace("\\\n", " ").split([';', '|', '&', '\r', '\n', '(', ')', '`', '<', '>']) {
+        let mut sent = 0;
+        for part in call.replace("\\\r\n", " ").replace("\\\n", " ").split(ENDS) {
             let words: Vec<&str> = part.split(|c: char| c.is_whitespace() || c == '"' || c == '\'').filter(|w| !w.is_empty()).collect();
             let git = |w: &str| matches!(w.rsplit(['/', '\\']).next().unwrap_or(w).to_ascii_lowercase().as_str(), "git" | "git.exe");
             // Some move another branch when told to. Right after "git" a -C is only a folder.
@@ -109,7 +128,7 @@ impl Moves {
             let told = |letters: &[char]| options.iter().any(|a| a.starts_with("--force") || a.starts_with('-') && !a.starts_with("--") && a.contains(letters));
             let (branch, checkout, fetch) = (told(&['f', 'M', 'C']), told(&['B', 'C']), words.iter().any(|a| a.contains(':')));
             // gh can push too.
-            m.sends |= words.iter().any(|w| w.starts_with("--push"));
+            sent += usize::from(words.iter().any(|w| w.starts_with("--push")));
             let mut names = false;
             for (i, _) in words.iter().enumerate().filter(|(_, w)| git(w)) {
                 // What stands before the command are options, and some of them take a word.
@@ -122,8 +141,8 @@ impl Moves {
                     command = args.next().unwrap_or(&"");
                 }
                 let is = |list: &str| list.contains(&format!(" {command} "));
-                let sends = is(SENDS) || command == "branch" && branch || matches!(command, "checkout" | "switch") && checkout || matches!(command, "fetch" | "pull") && fetch || command == "rebase" && two(args.as_slice());
-                m.sends |= sends;
+                let sends = is(SENDS) || command == "branch" && branch || matches!(command, "checkout" | "switch" | "worktree") && checkout || matches!(command, "fetch" | "pull") && fetch || command == "rebase" && two(args.as_slice());
+                sent += usize::from(sends);
                 let short = short.contains(command);
                 let odd = !short && (command.is_empty() || ![NOTHING, MAKES, MOVES, SENDS].iter().any(|l| is(l)));
                 m.makes |= is(MAKES) || odd;
@@ -135,9 +154,15 @@ impl Moves {
                 }
                 names |= sends || odd || short || is(MOVES);
             }
-            if names {
+            // What another command prints can be a name here.
+            if names || call.contains(['$', '`']) {
                 m.names.extend(words.iter().map(|w| w.to_string()));
             }
+        }
+        m.sends = sent > 0;
+        let only = sent == 1 && m.moves == 0 && !m.makes && short.is_empty() && plain(call);
+        if !only && (m.sends || m.moves > 0 || !m.odd.is_empty() || !short.is_empty()) {
+            m.along = if call.contains('*') || call.contains("mirror") { EVERYTHING } else { EVERY_BRANCH };
         }
         m
     }
@@ -209,7 +234,7 @@ impl Lala {
     pub(crate) fn moves(&self, id: &str, call: &str) -> Moves {
         let (mut whole, mut asked, mut short) = (call.to_string(), HashSet::new(), HashSet::new());
         loop {
-            let m = Moves::of(&whole, &short);
+            let mut m = Moves::of(&whole, &short);
             let before = short.len();
             for o in m.odd.iter().filter(|o| asked.len() < 50 && asked.insert(o.to_string())) {
                 if let Ok(a) = tools::git(&self.own(id), &["config", "--get", &format!("alias.{o}")]) {
@@ -218,6 +243,11 @@ impl Lala {
                 }
             }
             if short.len() == before {
+                // The settings can make a push take more along than it says.
+                let set = tools::git(&self.own(id), &["config", "--get-regexp", r"^(push\.default|remote\..*\.(push|mirror))$"]).unwrap_or_default();
+                if m.sends && set.lines().any(|l| !["simple", "current", "upstream", "tracking", "nothing"].iter().any(|d| l == format!("push.default {d}"))) {
+                    m.along = EVERYTHING;
+                }
                 return m;
             }
         }
@@ -226,6 +256,18 @@ impl Lala {
     /// Whether what a call moves is the user's: it touches their own folder, or the session's copy stands on another branch.
     pub(crate) fn theirs(&self, id: &str, moves: &Moves, call: &Value) -> bool {
         call["theirs"] == true || moves.any() && self.away(id)
+    }
+
+    /// What the user has to know about files git ignores before a call goes ahead. Empty if none can leave with it.
+    pub(crate) fn hides(&self, s: &Session, moves: &Moves, theirs: bool) -> String {
+        if !moves.leaves(theirs) {
+            return String::new();
+        }
+        let named = work::warning(&self.exposed(s, &moves.names), "this work holds");
+        if named.is_empty() && !moves.along.is_empty() {
+            return work::warning(&self.exposed_with(s, &moves.names, moves.along), "this could take another branch along, which holds");
+        }
+        named
     }
 
     /// Everything on the list that covers this call in this session, and what the user asked for.
@@ -239,7 +281,7 @@ impl Lala {
             return json!({ "no": "Lala looks at new commits before they leave the session's copy, so this can't be one call. Make the commit first. Then send it on in a call of its own. If this sends nothing, leave the words of that git command out." });
         }
         // What was always allowed is the command. That files git ignores would go out with it, nobody has said yes to.
-        let hides = moves.leaves(theirs) && self.exposed(&s, &moves.names) != Ok(vec![]);
+        let hides = !self.hides(&s, &moves, theirs).is_empty();
         let rules: Vec<String> = self.allowed().into_iter().filter(|r| !hides && r.project.as_ref().is_none_or(|p| *p == s.project) && kind.is_some_and(|k| r.fits(k, text))).map(|r| r.text).collect();
         json!({ "rules": rules, "asked": self.words(id) })
     }
@@ -271,6 +313,7 @@ mod tests {
             ("git branch --show-current", false, false), ("git checkout -b next", false, true), ("git -C /x checkout next", false, true), ("cat .github/x.yml", false, false),
             ("git push", true, true), ("git -C /x -c a.b=c --no-pager push", true, true), ("/usr/bin/git push", true, true), (r"C:\Git\bin\git.exe push", true, true), ("sh -c 'git push'", true, true),
             ("git update-ref refs/heads/main HEAD", true, true), ("git branch -f main", true, true), ("git branch --force main", true, true), ("git checkout -qB main", true, true), ("git switch -C main", true, true),
+            ("git worktree list", false, false), ("git submodule update --init", false, false), ("git worktree add -B main ../x next", true, true),
             ("git fetch . HEAD:main", true, true), ("git -c alias.x=send-pack x", true, true), ("git bundle create a HEAD", true, true), ("git up", true, true), ("git send-pack origin HEAD", true, true),
             ("git pull . HEAD:main", true, true), ("git checkout main && git merge next", true, true), ("git rebase next main", true, true), ("git rebase --onto HEAD~3 HEAD~1", false, true), ("echo send-pack | xargs git", true, true), ("gh repo create --source . --push", true, true),
         ] {
@@ -284,6 +327,16 @@ mod tests {
             assert_eq!((moves(call).at_once(false), moves(call).at_once(true)), (copy, theirs), "{call}");
         }
         assert_eq!(moves("git log a && git push origin next:main").names, ["git", "push", "origin", "next:main"]);
+        assert!(moves("git push origin $(git rev-parse a):x").names.contains(&"a".into()));
+        // Only a push that surely names all it sends gets by without a look at every branch.
+        for (call, along) in [
+            ("git push", &[][..]), (" git push -u origin HEAD 2>&1 | tail -3", &[]), ("git push --force-with-lease origin next +a:refs/heads/b", &[]), ("git push origin HEAD\ngh pr create --fill", &[]), ("git commit -m one", &[]), ("npm run push", &[]),
+            ("git push --all", EVERY_BRANCH), ("git push origin :", EVERY_BRANCH), ("git push origin +:", EVERY_BRANCH), ("git push origin $B", EVERY_BRANCH), ("git push origin HEAD --follow-tags", EVERY_BRANCH), ("git worktree add ../x a && cd ../x && git push", EVERY_BRANCH), ("cd /x && git push", EVERY_BRANCH), ("git -C /x push", EVERY_BRANCH), ("X=1 git push", EVERY_BRANCH),
+            ("git push origin a && git push --tags", EVERY_BRANCH), ("git push origin a; git checkout b && git merge c", EVERY_BRANCH), ("git push origin a; gh repo create --push", EVERY_BRANCH), ("git push origin a && git up", EVERY_BRANCH), ("git merge -", EVERY_BRANCH), ("git push \\\n --all", EVERY_BRANCH),
+            ("git push --mirror", EVERYTHING), ("git push origin 'refs/heads/*'", EVERYTHING), ("git config remote.origin.mirror true; git push", EVERYTHING),
+        ] {
+            assert_eq!(moves(call).along, along, "{call}");
+        }
         let long = std::time::Instant::now();
         assert!(moves(&"git branch git push x ".repeat(20_000)).leaves(false) && long.elapsed().as_secs() < 5);
     }

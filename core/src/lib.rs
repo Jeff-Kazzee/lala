@@ -788,7 +788,7 @@ impl Lala {
         let (what, said) = (pi::seen(&asked), pi::seen(&pi::plain(g["judged"]["why"].as_str().unwrap_or_default())));
         // The judge sees only the command, not what goes out with it.
         let moves = self.moves(id, &asked);
-        let warning = if moves.leaves(self.theirs(id, &moves, g)) { work::warning(&self.exposed(&s, &moves.names)).replace('`', "") } else { String::new() };
+        let warning = self.hides(&s, &moves, self.theirs(id, &moves, g)).replace('`', "");
         if warning.is_empty() && guard::judge_may(s.mode, g) {
             if g["loud"] == true {
                 let line: String = what.lines().next().unwrap_or_default().chars().take(200).collect();
@@ -1232,7 +1232,7 @@ impl Lala {
     fn decide(self: &Arc<Self>, s: &Session, r: &Run, e: &Ensemble) -> Result<(), String> {
         let (id, own) = (s.id.as_str(), self.own(&s.id));
         let found = self.exposed(s, &[]);
-        let warning = work::warning(&found);
+        let warning = work::warning(&found, "this work holds");
         let once = !e.ask_at_end && e.writes() && own.is_dir() && (!warning.is_empty() || !r.clean && (!self.accepted(s) || work::loose(&own) != Ok(0)));
         if !e.ask_at_end && !once {
             if !warning.is_empty() {

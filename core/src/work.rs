@@ -144,9 +144,9 @@ fn astray(dir: &Path, id: &str) -> Result<usize, String> {
 
 /// Files git ignores that a session's work holds all the same: in any commit since it began, also when a later one deleted
 /// them, or in what the next commit would take in. One the project already had at the beginning is the user's own choice.
-/// `before` is what git ignored in the copy when the last crew started, and `names` are words that may name more commits to look
-/// at. Each file is its content's name in git and its path.
-fn unhidden(own: &Path, project: &Path, id: &str, base: &str, before: &str, names: &[String]) -> Result<Vec<String>, String> {
+/// `before` is what git ignored in the copy when the last crew started. `names` are words that may name more commits to look at,
+/// and `along` is what else to look at, as far as no remote has it yet. Each file is its content's name in git and its path.
+fn unhidden(own: &Path, project: &Path, id: &str, base: &str, before: &str, names: &[String], along: &[&str]) -> Result<Vec<String>, String> {
     // An agent can make git show another commit in the place of the real one, but the real one is what gets shared.
     const REAL: (&str, &str) = ("GIT_NO_REPLACE_OBJECTS", "1");
     let now = snapshot(own)?;
@@ -159,15 +159,14 @@ fn unhidden(own: &Path, project: &Path, id: &str, base: &str, before: &str, name
         tools::git_fed(own, &["cat-file", "--batch-check=%(objecttype) %(objectname)"], &[REAL], ask).map_err(|e| e.1)?
     };
     list.extend(more.lines().filter_map(|l| l.strip_prefix("commit ")));
-    for (all, options) in [("--all", &["--mirror"][..]), ("--branches", &["--all", "--branches"]), ("--tags", &["--tags", "--follow-tags"])] {
-        if names.iter().any(|n| options.contains(&n.as_str())) {
-            list.push(all);
-        }
-    }
     list.extend(["--not", base]);
-    let commits = tools::git_with(own, &list, &[REAL])?;
+    let mut commits = tools::git_with(own, &list, &[REAL])?;
+    if !along.is_empty() {
+        commits += "\n";
+        commits += &tools::git_with(own, &[&["rev-list"], along, &["--not", base, "--remotes"]].concat(), &[REAL])?;
+    }
     // A merge is compared with each of its parents.
-    let all = tools::git_fed(own, &["diff-tree", "--stdin", "-m", "-r", "--root", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none"], &[REAL], commits + "\n").map_err(|e| e.1)?;
+    let all = tools::git_fed(own, &["diff-tree", "--stdin", "-m", "-r", "--root", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none"], &[REAL], commits.lines().filter(|l| !l.is_empty()).map(|l| format!("{l}\n")).collect()).map_err(|e| e.1)?;
     // The rules can change from commit to commit. A file counts if any of them ignores it.
     let (mut states, mut at, mut found) = (vec![base, now.as_str()], "", BTreeSet::new());
     let mut words = all.split('\0');
@@ -269,10 +268,10 @@ fn names(found: &[String]) -> String {
 }
 
 /// What the user has to know before a yes. Empty if there is nothing to say.
-pub(crate) fn warning(found: &Result<Vec<String>, String>) -> String {
+pub(crate) fn warning(found: &Result<Vec<String>, String>, what: &str) -> String {
     match found {
         Ok(f) if f.is_empty() => String::new(),
-        Ok(f) => format!("Look first: this work holds {}, which Git ignores. What was in a commit once stays readable in the history, even if it was deleted later. If a password or a key is in there, say no and ask Lala to take it out of the history. ", names(f)),
+        Ok(f) => format!("Look first: {what} {}, which Git ignores. What was in a commit once stays readable in the history, even if it was deleted later. If a password or a key is in there, say no and ask Lala to take it out of the history. ", names(f)),
         Err(e) => format!("Look first: Lala couldn't check this work for files Git ignores. {}. ", e.trim_end_matches('.')),
     }
 }
@@ -427,13 +426,18 @@ impl Lala {
 
     /// Files git ignores that a session's work holds, or the commits that `names` name, without those the user said may stay.
     pub(crate) fn exposed(&self, s: &Session, names: &[String]) -> Result<Vec<String>, String> {
+        self.exposed_with(s, names, &[])
+    }
+
+    /// The same, and in what else `along` stands for.
+    pub(crate) fn exposed_with(&self, s: &Session, names: &[String], along: &[&str]) -> Result<Vec<String>, String> {
         let (own, dir) = (self.own(&s.id), self.dir(&s.id));
         if !own.is_dir() {
             return Ok(vec![]);
         }
         let base = s.base.as_ref().ok_or("There is no commit to start from.")?;
         let project = self.project(&s.project)?.path;
-        let mut found = unhidden(&own, Path::new(&project), &s.id, base, &std::fs::read_to_string(dir.join("ignored")).unwrap_or_default(), names)?;
+        let mut found = unhidden(&own, Path::new(&project), &s.id, base, &std::fs::read_to_string(dir.join("ignored")).unwrap_or_default(), names, along)?;
         let stay: HashSet<String> = store::read_json(&dir.join(STAY)).unwrap_or_default();
         found.retain(|f| !stay.contains(f));
         Ok(found)
@@ -471,7 +475,7 @@ impl Lala {
         }
         if !s.asks.iter().any(|a| a.kind == Kind::Ignored && a.about == about) {
             self.edit(id, |s| s.asks.retain(|a| a.kind != Kind::Ignored))?;
-            self.ask(id, Ask { who: "Lala".into(), q: "Keep files Git ignores in this work?".into(), why: warning(&found).trim().into(), yes: "Keep them".into(), no: "Not yet".into(), about, ..crate::ask(Kind::Ignored) })?;
+            self.ask(id, Ask { who: "Lala".into(), q: "Keep files Git ignores in this work?".into(), why: warning(&found, "this work holds").trim().into(), yes: "Keep them".into(), no: "Not yet".into(), about, ..crate::ask(Kind::Ignored) })?;
         }
         Err("Nothing was done yet, because this work holds files Git ignores. Answer the question in the chat, then try again.".into())
     }

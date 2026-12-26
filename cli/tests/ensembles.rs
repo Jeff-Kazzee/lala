@@ -464,7 +464,16 @@ fn an_ignored_file_can_not_leave_by_another_command_either() {
     let q = asked(&m, &id, Kind::End);
     assert!(!q.why.contains("Look first"), "the session's own branch is clean: {q:?}");
     m.answer(&id, &q.id, false).unwrap();
-    for (n, send) in ["git push origin aside", "git up aside", "git push origin HEAD aside:other", "git push --all origin", "git update-ref refs/heads/main aside", "git branch -f other aside", "git pull . aside:main", "git checkout -q other && git merge -q aside", "git checkout -q other", "git merge -q aside", "git push --mirror origin"].iter().enumerate() {
+    let named = ["git push origin aside", "git up aside", "git push origin HEAD aside:other", "git push origin $(git rev-parse aside):refs/heads/x", "git update-ref refs/heads/main aside", "git branch -f other aside", "git pull . aside:main", "git checkout -q other && git merge -q aside"];
+    // These don't say that it goes along. The last three only have it from the project's settings.
+    let silent = ["git push --all origin", "git push origin 'refs/heads/*:refs/heads/*'", "B=aside; git push origin $B", "git push origin", "git push", "git push -q origin"];
+    let last = ["git checkout -q other", "git merge -q aside", "git push --mirror origin"];
+    for (n, send) in named.iter().chain(&silent).chain(&last).enumerate() {
+        for (at, key, value) in [("git push origin", "remote.origin.push", "aside"), ("git push", "remote.origin.push", "refs/heads/*:refs/heads/*"), ("git push -q origin", "push.default", "matching")] {
+            if *send == at {
+                tools::git(&w.repo, &["config", key, value]).unwrap();
+            }
+        }
         if *send == "git push --mirror origin" {
             // That one takes everything along, also what is no branch.
             for a in [["update-ref", "refs/backup/saved", "aside"], ["branch", "-qD", "aside"]] {
@@ -480,7 +489,8 @@ fn an_ignored_file_can_not_leave_by_another_command_either() {
             continue;
         }
         let q = asked(&m, &id, Kind::Gate);
-        assert!(q.why == *send && q.note.starts_with("Look first: this work holds .env,") && q.always.is_none(), "{q:?}");
+        let why = if silent.contains(send) || *send == "git push --mirror origin" { "this could take another branch along, which holds .env," } else { "this work holds .env," };
+        assert!(q.why == *send && q.note.starts_with(&format!("Look first: {why}")) && q.always.is_none(), "{q:?}");
         m.answer(&id, &q.id, false).unwrap();
         let q = asked(&m, &id, Kind::End);
         m.answer(&id, &q.id, false).unwrap();
@@ -498,6 +508,26 @@ fn work_without_ignored_files_is_sent_as_before() {
     let q = asked(&m, &id, Kind::End);
     assert!(!q.why.contains("Look first") && m.session(&id).unwrap().asks.len() == 1);
     assert!(tools::git(&w.repo, &["ls-remote", "origin"]).unwrap().contains(&id), "the judge let the push go");
+    // The user keeps built files on a branch of their own. A push that doesn't name it is no reason to ask about them, and
+    // when that branch is on the remote already, neither is one that takes every branch.
+    let git = |a: &[&str]| tools::git(&w.repo, a).unwrap();
+    git(&["checkout", "-q", "-b", "pages"]);
+    std::fs::write(w.repo.join("out/built.js"), "2\n").unwrap();
+    git(&["add", "-f", "out/built.js"]);
+    git(&["commit", "-q", "-m", "built"]);
+    git(&["checkout", "-q", "main"]);
+    m.answer(&id, &q.id, false).unwrap();
+    for (n, send) in ["git push origin HEAD:refs/heads/one", "git push --all origin"].iter().enumerate() {
+        if n == 1 {
+            git(&["push", "-q", "origin", "pages"]);
+        }
+        m.send_ensemble(&id, "build", &format!("does <{send}> case-sent-{n}"), &[]).unwrap();
+        until(&m, &id, "everyone to rest", |m| !m.busy());
+        let asks = m.session(&id).unwrap().asks;
+        assert!(asks.iter().all(|a| a.kind == Kind::End), "{asks:?}");
+        assert!(git(&["ls-remote", "origin"]).contains(["refs/heads/one", "refs/heads/main"][n]), "{send}");
+        asks.iter().for_each(|a| m.answer(&id, &a.id, false).unwrap());
+    }
 }
 
 /// Send the quiet crew again. Whether it asked at the end, with what it said.
