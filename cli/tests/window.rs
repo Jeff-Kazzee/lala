@@ -4,6 +4,7 @@ use lala_core::store::{Choice, Kind, Mode, Phase};
 use lala_core::{Event, Lala, Start, tools};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 mod world;
@@ -335,6 +336,104 @@ fn a_session_can_be_tidied_saved_and_given_a_command() {
     let to = w.home.join("chat.html");
     m.export(&id, &to).unwrap();
     assert!(std::fs::read_to_string(to).unwrap().contains("<html"));
+}
+
+#[test]
+fn new_files_count_when_git_is_set_to_hide_them() {
+    let w = world();
+    let m = w.open();
+    tools::git(&w.repo, &["config", "status.showUntrackedFiles", "no"]).unwrap();
+    std::fs::write(w.repo.join("mine.txt"), "mine").unwrap();
+    let id = w.run(&m, "case-hidden");
+    let noted = m.chat(&id, None).1.iter().any(|c| c.text.starts_with("Your project has changes that aren't committed."));
+    m.answer(&id, &asked(&m, &id, Kind::End).id, false).unwrap();
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    let shown = m.changes(&id).unwrap().unwrap().loose;
+    let (gone, merged) = (m.only_here(&id).unwrap(), m.merge(&id));
+    let fork = m.fork(&id, None).unwrap();
+    m.settle(&id, true).unwrap();
+    let kept = m.own(&id).join("hello.txt").exists();
+    let copy = m.copies().into_iter().find(|c| c["id"] == *id).map(|c| c["loose"].clone());
+    assert_eq!((noted, shown, gone, merged, kept, copy), (true, 1, (0, 1), Err("Commit the changes first.".into()), true, Some(1.into())));
+    assert!(m.own(&fork).join("hello.txt").exists());
+}
+
+#[test]
+fn settling_keeps_a_copy_with_work_git_says_nothing_about() {
+    let w = world();
+    // Someone's own git, which knows nothing of what Lala asks for.
+    let git = |d: &Path, a: &[&str]| assert!(Command::new("git").current_dir(d).args(["-c", "protocol.file.allow=always"]).args(a).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success(), "{a:?}");
+    let part = w.home.with_file_name("part");
+    git(&w.repo, &["clone", "-q", ".", part.to_str().unwrap()]);
+    git(&w.repo, &["submodule", "add", "-q", part.to_str().unwrap(), "part"]);
+    git(&w.repo, &["commit", "-q", "-m", "part"]);
+    git(&w.repo, &["config", "submodule.part.ignore", "all"]);
+    std::fs::write(w.repo.join(".git/info/exclude"), ".env\nbuilt/\n").unwrap();
+    let m = w.open();
+    let mut bad = vec![];
+    for how in ["nothing", "assume-unchanged", "skip-worktree", "no branch", "another branch", "ignored", "submodule", #[cfg(unix)] "fsmonitor"] {
+        let id = w.run(&m, &format!("case-{}", how.replace(' ', "-")));
+        m.answer(&id, &asked(&m, &id, Kind::End).id, true).unwrap();
+        until(&m, &id, "everyone to rest", |m| !m.busy());
+        let own = m.own(&id);
+        // Git never removes a copy of a project with a part in it, so only the submodule case has one.
+        if how != "submodule" {
+            git(&own, &["rm", "-q", "--cached", "part", ".gitmodules"]);
+            std::fs::remove_file(own.join(".gitmodules")).unwrap();
+            std::fs::remove_dir(own.join("part")).unwrap();
+            m.commit(&id, "no part").unwrap();
+        }
+        let commits = m.only_here(&id).unwrap().0;
+        let write = |f: &str| std::fs::write(own.join(f), "work\n").unwrap();
+        let want = match how {
+            "nothing" => { std::fs::create_dir(own.join("built")).unwrap(); write("built/x"); (commits, 0, false) }
+            "no branch" => { git(&own, &["checkout", "-q", "--detach"]); write("a.txt"); git(&own, &["add", "-A"]); git(&own, &["commit", "-q", "-m", "a"]); (commits + 1, 0, true) }
+            // Its commit is safe on that branch, and so are the others now, but the session would come back without it.
+            "another branch" => { git(&own, &["switch", "-q", "-c", "other"]); write("a.txt"); git(&own, &["add", "-A"]); git(&own, &["commit", "-q", "-m", "a"]); (0, 0, true) }
+            "ignored" => { write(".env"); (commits, 1, true) }
+            "submodule" => {
+                git(&own, &["submodule", "update", "-q", "--init"]);
+                git(&own.join("part"), &["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "more"]);
+                (commits, 1, true)
+            }
+            "fsmonitor" => {
+                let hook = w.home.with_file_name("quiet.sh");
+                std::fs::write(&hook, "#!/bin/sh\nprintf 't\\0'\n").unwrap();
+                assert!(Command::new("chmod").arg("+x").arg(&hook).status().unwrap().success());
+                git(&w.repo, &["config", "core.fsmonitor", hook.to_str().unwrap()]);
+                git(&own, &["status"]);
+                write("README.md");
+                (commits, 1, true)
+            }
+            flag => { git(&own, &["update-index", &format!("--{flag}"), "README.md"]); write("README.md"); (commits, 1, true) }
+        };
+        let (c, files) = m.only_here(&id).unwrap();
+        m.settle(&id, true).unwrap();
+        let got = (c, files, own.is_dir());
+        if got != want {
+            bad.push(format!("{how}: {got:?}, not {want:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn bringing_work_in_never_writes_over_an_ignored_file() {
+    let w = world();
+    let m = w.open();
+    std::fs::write(w.repo.join(".git/info/exclude"), ".env\n").unwrap();
+    std::fs::write(w.repo.join(".env"), "mine").unwrap();
+    let id = w.run(&m, "case-env");
+    asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    std::fs::write(m.own(&id).join(".env"), "theirs").unwrap();
+    tools::git(&m.own(&id), &["add", "-f", ".env"]).unwrap();
+    m.commit(&id, "all of it").unwrap();
+    let got = m.merge(&id);
+    assert_eq!(std::fs::read_to_string(w.repo.join(".env")).unwrap(), "mine");
+    assert!(got.unwrap_err().starts_with("Your own folder has a file .env") && !w.repo.join("hello.txt").exists());
+    std::fs::rename(w.repo.join(".env"), w.repo.join("my.env")).unwrap();
+    m.merge(&id).unwrap();
 }
 
 #[test]

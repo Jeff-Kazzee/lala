@@ -476,5 +476,26 @@ await point("installing, looking at and starting programs stays as it was", () =
   await start("full");
   for (const [n, i] of [["write", { path: "~/.local/bin/git" }], ["bash", { command: "cp git ~/.local/bin/" }]]) same(await asks(n, i), "free");
 }));
+await point("a commit in the user's own folder is theirs to allow, and one in a session's copy is free", async () => {
+  const far = realpathSync(mkdtempSync(join(tmpdir(), "gate-own-"))), app = join(far, "app"), copy = join(far, "copy"), at = app.replaceAll("\\", "/");
+  for (const d of [join(app, "in"), copy]) mkdirSync(d, { recursive: true });
+  process.env.LALA_PROJECT = app;
+  try {
+    await start("auto");
+    says = '{"safe": true, "why": "Fine."}';
+    for (const c of ["git commit -m x", "git add -A && git commit -m wip", "git -c user.name=x commit -m x", "cd in && git commit -am x"]) {
+      same([await asks("bash", { command: c }, [], undefined, app), last?.why], ["user", "saves a commit straight into your own project"], c);
+      same([await asks("bash", { command: c }, [], undefined, copy), judged.length], ["free", c.includes(" -c ") ? 1 : 0], `in the copy: ${c}`);
+    }
+    for (const c of [`git -C ${at} commit -m x`, `cd ${at} && git commit -m x`, `cd ${at}/in; git commit -m x`]) same(await asks("bash", { command: c }, [], undefined, copy), "user", `from the copy: ${c}`);
+    await held("bash", { command: "git commit -m x" }, [], undefined, app);
+    same(last.rule, { kind: "run", text: "git commit *" });
+    same(await asks("bash", { command: "git commit -m y" }, ["git commit *"], undefined, app), "free", "always allowed");
+    same(await asks("bash", { command: "git commit -m x && git push" }, [], undefined, app), "user", "a push the judge lets go takes no commit along");
+    for (const c of ["git status", "git add -A", 'git log --grep "git commit"', "npm test"]) same(await asks("bash", { command: c }, [], undefined, app), "free", c);
+    await start("full");
+    same(await asks("bash", { command: "git commit -m x" }, [], undefined, app), "free");
+  } finally { delete process.env.LALA_PROJECT; }
+});
 assert.equal(wrong, 0, `${wrong} points are wrong`);
 console.log("gate: all commands and paths behave");

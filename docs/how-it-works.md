@@ -8,9 +8,9 @@ A **project** is a folder. Pick a folder inside a Git repository and Lala uses t
 
 The lead starts in your folder. It can read the project, ask questions and write session notes. Look in **Files → Notes** for `goal.md` and `decisions.md`. The lead gives the crew a task. The crew doesn't get the whole chat.
 
-When the first crew starts, Lala asks Git for a separate working folder on a branch called `lala/<session>`. It starts at the current commit. Commit your own edits first if the crew needs them. Later runs in the same session use the same files.
+When the first crew starts, Lala asks Git for a separate working folder on a branch called `lala/<session>`. It starts at the current commit. Commit your own edits first if the crew needs them. Later runs in the same session use the same files. Agents can commit in this copy. Such a commit goes on the session's branch and leaves your own branch as it is. Yours gets the work when you bring it in.
 
-**Without Git or a first commit, the crew works directly in your folder.** Rejecting work won't restore those files.
+**Without Git or a first commit, the crew works directly in your folder.** Rejecting work won't restore those files. A `git commit` there goes straight into your own history, so it waits for your yes, except in YOLO or if you always allowed it.
 
 ## What a round checks
 
@@ -54,7 +54,7 @@ The lead has its own limit of 30 minutes and 1,000,000 new tokens per turn. If i
 
 Quitting Lala stops the processes. When you reopen it, Lala tries to resume interrupted work and pending messages. A tool or plugin prompt ends with its process and may come up again. Saved questions such as whether to accept work stay in the session. Check what already ran before repeating an action.
 
-**Settle** puts an idle session in **Setup → Archive**. Answer open questions first. Lala can remove a clean working copy to save space. The branch stays. Choose **Bring back** from the session menu or write another message to continue.
+**Settle** puts an idle session in **Setup → Archive**. Answer open questions first. Lala can remove a clean working copy to save space. The branch stays. A copy that still holds unsaved files stays too, also files Git ignores, such as `.env`. A folder Git ignores as a whole, such as `node_modules`, goes with the copy. Choose **Bring back** from the session menu or write another message to continue.
 
 ## Schedule a message
 
