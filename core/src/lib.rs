@@ -193,7 +193,7 @@ impl Lala {
     pub fn open(home: &Path) -> Result<Arc<Lala>, String> {
         std::fs::create_dir_all(home).map_err(|e| format!("Couldn't create {}: {e}", home.display()))?;
         let lock = std::fs::File::create(home.join(LOCK)).map_err(|e| e.to_string())?;
-        lock.try_lock().map_err(|_| format!("{} is already open in another Lala, or in an old Mazu. Close that one first.", home.display()))?;
+        lock.try_lock().map_err(|_| format!("{} is already open in another Lala. Close that one first.", home.display()))?;
         store::write(&home.join("lala.ts"), include_str!("../assets/lala.ts"))?;
         store::write(&home.join("setup.ts"), include_str!("../assets/setup.ts"))?;
         ensemble::install(&home.join("ensembles"))?;
