@@ -110,7 +110,7 @@ export const act = {
     if (!(await ask({ title: `Delete "${s.title}"?`, text: `Its chat, its notes and its own copy of the project are gone for good.${busy}${await only([id])} Your own folder stays as it is.`, yes: "Delete", no: "Keep it", bad: true }))) return false;
     if (!(await did("delete_session", { id }))) return false;
     delete draft[id];
-    if (id === cur) cur = null;
+    if (id === cur) here(null);
     await refreshNow();
     if (!cur && !isOpen()) pick(V.sessions.find((s) => !s.settled)?.id ?? null);
     toast("Deleted.");
@@ -122,8 +122,7 @@ export const act = {
     const with_ = ids.length ? ` ${ids.length === 1 ? "Its session goes" : `Its ${ids.length} sessions go`} with it, for good.${await only(ids)}` : "";
     if (!(await ask({ title: `Delete ${p.name} from Lala?`, text: `The folder ${p.path} stays as it is.${with_}`, yes: "Delete", no: "Keep it", bad: true }))) return false;
     if (!(await did("delete_project", { id }))) { await refreshNow(); return false; }
-    if (ids.includes(cur)) cur = null;
-    if (project === id) project = null;
+    here(ids.includes(cur) ? null : cur, project === id ? null : project);
     delete pi[id];
     await refreshNow();
     if (!cur && !isOpen()) pick(V.sessions.find((s) => !s.settled)?.id ?? null);
@@ -489,8 +488,8 @@ export async function pick(id) {
   if (!(await mayLeave())) return;
   if (isOpen()) closeSetup();
   draft[cur ?? ""] = box.value;
-  cur = id;
   box.value = draft[id ?? ""] ?? "";
+  here(id);
   size();
   thumbs();
   view = shown = found = editing = work = null;
@@ -523,7 +522,18 @@ export async function pick(id) {
   else body();
 }
 
+/// The session and project the person is at. Every change goes through here, so it is also where the page goes on if it has to load again.
+function here(id, p = project) {
+  cur = id;
+  project = p;
+  keepPlace();
+}
+/// WebKit keeps this in memory until Lala closes.
+function keepPlace() {
+  try { sessionStorage.setItem("place", JSON.stringify({ cur, project, draft: { ...draft, [cur ?? ""]: box.value } })); } catch { /* too long to keep */ }
+}
 const size = () => {
+  keepPlace();
   if (CSS.supports("field-sizing", "content")) return;
   box.style.height = "auto";
   box.style.height = box.scrollHeight + "px";
@@ -545,17 +555,17 @@ async function send() {
   if (!done) { if (cur === id && !box.value) { box.value = text; size(); } return givePics(pictures); }
   if (id) return void (log.scrollTop = log.scrollHeight);
   V = (await call("view")) ?? V;
-  cur = null;
+  here(null);
   pick(done);
 }
 
 export const start = (id, text) => {
-  project = id || project;
+  here(cur, id || project);
   pick(null).then(() => { if (text) { box.value = text; size(); } });
 };
 export async function addProject() {
   const p = await call("add_project");
-  if (p) { project = p.id; await refreshNow(); }
+  if (p) { here(cur, p.id); await refreshNow(); }
   return p;
 }
 
@@ -567,7 +577,7 @@ const refresh = calm(async () => {
   if (mine) await newMessages();
   left();
   sky();
-  if (cur && !session()) cur = null; // deleted from somewhere else
+  if (cur && !session()) here(null); // deleted from somewhere else
   if (cur) tail(); else fresh();
   redraw();
 }, 80);
@@ -579,7 +589,7 @@ const clicks = {
   pm: (d, el) => projectMenu(d.pm, el),
   s: (d) => pick(d.s),
   new: (d) => start(d.new),
-  p: (d) => { project = d.p; fresh(); reread(); if (right === "term") side("term"); box.focus(); },
+  p: (d) => { here(null, d.p); fresh(); reread(); if (right === "term") side("term"); box.focus(); },
   f: (d) => openFile(d.f, d.note === undefined || d.note === "1"),
   pic: (d) => openFile(d.pic, true),
   yes: (d) => call("answer", { id: cur, ask: d.yes, yes: true, text: d.text ?? document.getElementById("field-" + d.yes)?.value ?? null }),
@@ -761,7 +771,10 @@ $("#why").innerHTML = heart;
 $(".wm").insertAdjacentHTML("beforeend", written);
 $("#water").innerHTML = her(0, ...lead) + '<path id="ribbon"/>';
 light(look());
-if (wanted()) wed();
+// The page's process ended and Lala loaded the page again: go on from where it was.
+const back = location.hash === "#back" ? JSON.parse(sessionStorage.getItem("place")) ?? {} : null;
+if (back) history.replaceState(null, "", "/");
+else if (wanted()) wed();
 document.body.classList.remove("wait");
 addEventListener("resize", label);
 addEventListener("panes", label);
@@ -784,7 +797,13 @@ try {
   V = await invoke("view"); // anything that happened before we were listening
   missing = await invoke("ready");
   sky();
-  await pick(V.sessions.find((s) => s.state === "needs")?.id ?? V.sessions.find((s) => !s.settled)?.id ?? null);
+  if (back) {
+    Object.assign(draft, back.draft);
+    project = back.project ?? null;
+    box.value = draft[""] ?? "";
+    toast("The window stopped, so Lala loaded it again. Agents kept working.");
+  }
+  await pick(back && (back.cur === null || session(back.cur)) ? back.cur : V.sessions.find((s) => s.state === "needs")?.id ?? V.sessions.find((s) => !s.settled)?.id ?? null);
   if (window.timing) requestAnimationFrame(() => requestAnimationFrame(() => invoke("usable"))); // dev/measure.mjs
   setInterval(left, 60_000);
   addEventListener("focus", refresh); // a first commit made elsewhere changes where agents work
