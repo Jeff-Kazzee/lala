@@ -1793,3 +1793,81 @@ fn direct_commits_wait_for_a_person_and_the_crew_can_switch_back() {
         assert_eq!(tools::git(&own, &["log", "-1", "--format=%s"]).unwrap(), "first");
     }
 }
+
+#[test]
+fn non_utf8_comments_keep_ignore_rules_effective_across_restarts() {
+    let w = world();
+    std::fs::write(w.repo.join(".gitignore"), b"# caf\xe9\n*.log\n").unwrap();
+    tools::git(&w.repo, &["add", ".gitignore"]).unwrap();
+    tools::git(&w.repo, &["commit", "-qm", "rules"]).unwrap();
+    let private = w.repo.join(".git/info/exclude");
+    std::fs::write(&private, b"# caf\xe9\n.env\n").unwrap();
+    let m = w.open();
+    let id = w.run(&m, "case-byte-comments");
+    let q = asked(&m, &id, Kind::End);
+    assert!(q.about.is_none());
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "the crew to stop", |m| !m.busy());
+    let own = m.own(&id);
+    assert_eq!(tools::git(&own, &["show", "HEAD:hello.txt"]).unwrap(), "hello 1");
+    m.close();
+    drop(m);
+    std::fs::write(private, "").unwrap();
+    only_in_history(&own, ".env", KEY);
+    let m = w.open();
+    assert!(m.commit(&id, "save").is_err());
+    let q = asked(&m, &id, Kind::Ignored);
+    assert!(q.why.contains("`.env`") && !q.why.contains(KEY) && leaks(&w, &id));
+    assert_eq!(origin(&w, &["for-each-ref"]), "");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn non_utf8_paths_are_distinct_and_an_unrelated_name_does_not_stop_work() {
+    use std::os::unix::ffi::OsStrExt;
+    let w = world();
+    let tracked = std::ffi::OsStr::from_bytes(b"caf\xe9");
+    std::fs::write(w.repo.join(tracked), "original").unwrap();
+    std::fs::write(w.repo.join(".gitignore"), "*.key\n").unwrap();
+    tools::git(&w.repo, &["add", "-A"]).unwrap();
+    tools::git(&w.repo, &["commit", "-qm", "tracked"]).unwrap();
+    let m = w.open();
+    let id = w.run(&m, "case-byte-paths");
+    let q = asked(&m, &id, Kind::End);
+    assert!(q.about.is_none());
+    m.answer(&id, &q.id, true).unwrap();
+    until(&m, &id, "the crew to stop", |m| !m.busy());
+    let own = m.own(&id);
+    let git = |a: &[&str]| tools::git(&own, a).unwrap();
+    assert_eq!(git(&["show", "HEAD:hello.txt"]), "hello 1");
+    assert_eq!(std::fs::read_to_string(own.join(tracked)).unwrap(), "original");
+    // An unrelated byte name does not obstruct a clean merge or hide a collision.
+    std::fs::write(w.repo.join("hello.txt"), "mine").unwrap();
+    assert!(m.merge(&id).unwrap_err().starts_with("Your own folder has a file hello.txt"));
+    assert_eq!(std::fs::read_to_string(w.repo.join("hello.txt")).unwrap(), "mine");
+    std::fs::rename(w.repo.join("hello.txt"), w.repo.join("mine.txt")).unwrap();
+    m.merge(&id).unwrap();
+    assert_eq!(std::fs::read_to_string(w.repo.join(tracked)).unwrap(), "original");
+    assert_eq!(std::fs::read_to_string(w.repo.join("hello.txt")).unwrap(), "hello 1\n");
+    // Three names that would collide under lossy decoding or unescaped display.
+    for name in [b"raw\xff.key".as_slice(), br"raw\xff.key", "raw�.key".as_bytes()] {
+        std::fs::write(own.join(std::ffi::OsStr::from_bytes(name)), KEY).unwrap();
+    }
+    git(&["add", "-f", "--", "*.key"]);
+    git(&["commit", "-qm", "three"]);
+    git(&["rm", "-q", "--", "*.key"]);
+    git(&["commit", "-qm", "gone"]);
+    assert!(m.commit(&id, "save").is_err());
+    let q = asked(&m, &id, Kind::Ignored);
+    assert!(leaks(&w, &id) && !q.why.contains(KEY));
+    for name in [r"raw\xff.key", r"raw\\xff.key", "raw�.key"] {
+        assert!(q.why.contains(&format!("`{name}`")), "{name}");
+    }
+    m.answer(&id, &q.id, true).unwrap();
+    std::fs::write(own.join(std::ffi::OsStr::from_bytes(b"raw\xfe.key")), KEY).unwrap();
+    git(&["add", "-f", "--", "*.key"]);
+    assert!(m.commit(&id, "another").is_err());
+    let next = asked(&m, &id, Kind::Ignored);
+    assert!(next.why.contains(r"`raw\xfe.key`") && !next.why.contains(r"`raw\xff.key`"));
+    assert_eq!(origin(&w, &["for-each-ref"]), "");
+}

@@ -1416,10 +1416,10 @@ pub struct Start {
     pub pictures: Vec<String>,
 }
 
-/// The files and folders git ignores in a copy, with a zero between them.
-fn ignored(dir: &Path) -> Result<String, String> {
-    let all = tools::git(dir, &["status", "--porcelain", "-z", "--ignored=matching"])?;
-    Ok(all.split('\0').filter_map(|l| l.strip_prefix("!! ")).collect::<Vec<_>>().join("\0"))
+/// The files and folders Git ignores in a copy. Git names need not be UTF-8.
+fn ignored(dir: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let all = tools::git_bytes(dir, &["status", "--porcelain", "-z", "--ignored=matching"], &[], vec![]).map_err(|e| e.1)?;
+    Ok(tools::records(&all)?.filter_map(|l| l.strip_prefix(b"!! ").map(<[u8]>::to_vec)).collect())
 }
 
 fn limit(r: &Run) -> Option<&'static str> {

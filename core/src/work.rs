@@ -95,12 +95,20 @@ type Git<'a> = &'a dyn Fn(&[&str]) -> Result<String, String>;
 
 /// Git can be told not to look at a file any more, and then says nothing of a change in it. Make it look again.
 /// One that isn't on disk was left out on purpose.
-pub(crate) fn unhide(dir: &Path, git: Git) -> Result<(), String> {
-    let all = git(&["ls-files", "-v", "-z"])?;
-    for (tags, flag) in [("Ss", "--no-skip-worktree"), ("hs", "--no-assume-unchanged")] {
-        let odd: Vec<&str> = all.split('\0').filter(|l| l.starts_with(|c| tags.contains(c))).filter_map(|l| l.get(2..)).filter(|p| dir.join(p).symlink_metadata().is_ok()).collect();
-        for some in odd.chunks(200) {
-            git(&[&["update-index", flag, "--"], some].concat())?;
+fn unhide(dir: &Path, env: &[(&str, &str)]) -> Result<(), String> {
+    let git = |a: &[&str], input| tools::git_bytes(dir, a, env, input).map_err(|e| e.1);
+    let all = git(&["ls-files", "-v", "-z"], vec![])?;
+    for (tags, flag) in [(b"Ss", "--no-skip-worktree"), (b"hs", "--no-assume-unchanged")] {
+        let mut odd = vec![];
+        for entry in tools::records(&all)? {
+            let [tag, b' ', p @ ..] = entry else { return Err("Git didn't identify a tracked file.".into()) };
+            if tags.contains(tag) && dir.join(ignore::path(p).map_err(|e| e.to_string())?).symlink_metadata().is_ok() {
+                odd.extend_from_slice(p);
+                odd.push(0);
+            }
+        }
+        if !odd.is_empty() {
+            git(&["update-index", flag, "-z", "--stdin"], odd)?;
         }
     }
     Ok(())
@@ -119,8 +127,9 @@ fn with_index<T>(dir: &Path, f: impl FnOnce(Git, &str) -> Result<T, String>) -> 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("Couldn't inspect the Git index: {e}")),
     }
-    let git = |args: &[&str]| tools::git_with(dir, args, &[("GIT_INDEX_FILE", &index), ("GIT_NO_REPLACE_OBJECTS", "1")]);
-    let done = unhide(dir, &git).and_then(|()| f(&git, &index));
+    let env = [("GIT_INDEX_FILE", index.as_str()), ("GIT_NO_REPLACE_OBJECTS", "1")];
+    let git = |args: &[&str]| tools::git_with(dir, args, &env);
+    let done = unhide(dir, &env).and_then(|()| f(&git, &index));
     let _ = std::fs::remove_file(&index);
     done
 }
@@ -142,7 +151,7 @@ pub(crate) fn loose(dir: &Path) -> Result<usize, String> {
 /// How many files would go with a copy: the same, and each file git ignores, such as an .env. A folder it ignores as a
 /// whole, such as node_modules, can be made again.
 fn unsaved(dir: &Path) -> Result<usize, String> {
-    Ok(loose(dir)? + crate::ignored(dir)?.split('\0').filter(|p| !p.is_empty() && !p.ends_with('/')).count())
+    Ok(loose(dir)? + crate::ignored(dir)?.iter().filter(|p| !p.ends_with(b"/")).count())
 }
 
 /// How many commits a copy stands on that its session's own branch doesn't have.
@@ -179,14 +188,12 @@ fn unhidden(own: &Path, base: &str, tips: &[String], history: &ignore::History) 
     }
     // Compare every merge with each parent. A later deletion doesn't remove an earlier blob.
     let mut missing: HashSet<_> = commits.lines().map(str::to_string).collect();
-    let all = tools::git_fed(own, &["diff-tree", "--always", "--stdin", "-m", "-r", "--root", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none"], &[REAL], commits).map_err(|e| e.1)?;
+    let all = tools::git_bytes(own, &["diff-tree", "--always", "--stdin", "-m", "-r", "--root", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none"], &[REAL], commits.into_bytes()).map_err(|e| e.1)?;
     let (mut states, mut at, mut found) = (vec![base], "", BTreeSet::new());
-    let mut words = all.split_terminator('\0');
+    let mut words = tools::records(&all)?;
     let bad = "Git didn't return the full list of changes.";
-    if !all.ends_with('\0') {
-        return Err(bad.into());
-    }
     while let Some(w) = words.next() {
+        let w = std::str::from_utf8(w).map_err(|_| bad)?;
         if oid(w) {
             missing.remove(w);
             at = w;
@@ -198,7 +205,7 @@ fn unhidden(own: &Path, base: &str, tips: &[String], history: &ignore::History) 
         if path.is_empty() || at.is_empty() || !oid(blob) {
             return Err(bad.into());
         }
-        if Path::new(path).file_name().is_some_and(|n| n == ".gitignore") && !states.contains(&at) {
+        if (path == b".gitignore" || path.ends_with(b"/.gitignore")) && !states.contains(&at) {
             states.push(at);
         }
         if how != "D" {
@@ -216,8 +223,8 @@ fn unhidden(own: &Path, base: &str, tips: &[String], history: &ignore::History) 
     let done = ignored_by_any(history, &room, &dir, &states, REAL, &mut found);
     let _ = std::fs::remove_dir_all(&room);
     let hits = done?;
-    let entries = found.into_iter().filter(|(p, _)| hits.contains(*p) || history.contains(p)).map(|(p, blob)| format!("{blob} {p}")).collect();
-    Ok((entries, hits))
+    let entries = found.into_iter().filter(|(p, _)| hits.contains(*p) || history.contains(p)).map(|(p, blob)| format!("{blob} {}", ignore::key(p))).collect();
+    Ok((entries, hits.iter().map(|p| ignore::key(p).into_owned()).collect()))
 }
 
 pub(crate) fn oid(s: &str) -> bool {
@@ -226,34 +233,41 @@ pub(crate) fn oid(s: &str) -> bool {
 
 /// Apply every distinct committed and saved view of the rules. The first state is the
 /// original base. Its tracked paths stay ordinary project files.
-fn ignored_by_any(history: &ignore::History, room: &Path, git_dir: &str, states: &[&str], real: (&str, &str), found: &mut BTreeSet<(&str, &str)>) -> Result<HashSet<String>, String> {
+fn ignored_by_any(history: &ignore::History, room: &Path, git_dir: &str, states: &[&str], real: (&str, &str), found: &mut BTreeSet<(&[u8], &str)>) -> Result<HashSet<Vec<u8>>, String> {
     use ignore::RULES;
     let (place, index) = (room.join("rules"), files::plain(&room.join("index")));
     let to = files::plain(&place);
     // Windows needs to be told that a path may be long, and this folder is a few names deeper than the copy.
     let long = [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "core.longpaths"), ("GIT_CONFIG_VALUE_0", "true")];
     let env = [&[real, ("GIT_DIR", git_dir), ("GIT_WORK_TREE", &to), ("GIT_INDEX_FILE", &index)][..], &long].concat();
-    let git = |a: &[&str]| tools::git_with(&place, a, &env);
+    let git = |a: &[&str]| tools::git_bytes(&place, a, &env, vec![]).map_err(|e| e.1);
     let empty = || std::fs::remove_dir_all(&place).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).and_then(|()| std::fs::create_dir_all(&place)).map_err(|e| e.to_string());
     let (mut hits, mut seen) = (HashSet::new(), vec![]);
-    let mut look = |found: &BTreeSet<(&str, &str)>, view: &[(&str, &str)]| -> Result<(), String> {
-        let paths = found.iter().map(|f| f.0).filter(|p| !hits.contains(*p)).map(|p| format!("./{p}\0")).collect::<String>();
+    let mut look = |found: &BTreeSet<(&[u8], &str)>, view: &[(&str, &str)]| -> Result<(), String> {
+        let mut paths = Vec::new();
+        for &(path, _) in found {
+            if !hits.contains(path) {
+                paths.extend_from_slice(b"./");
+                paths.extend_from_slice(path);
+                paths.push(0);
+            }
+        }
         if paths.is_empty() {
             return Ok(());
         }
         // Git reports both exclusions and explicit negations with -v.
-        let all = match tools::git_fed(&place, &["check-ignore", "--no-index", "-v", "-z", "--stdin"], view, paths) {
+        let all = match tools::git_bytes(&place, &["check-ignore", "--no-index", "-v", "-z", "--stdin"], view, paths) {
             Err((Some(1), _)) => return Ok(()),
             got => got.map_err(|e| e.1)?,
         };
-        let items: Vec<_> = all.split_terminator('\0').collect();
+        let items: Vec<_> = tools::records(&all)?.collect();
         let (matched, tail) = items.as_chunks::<4>();
         if !tail.is_empty() {
             return Err("Git didn't finish checking which files it ignores.".into());
         }
         for [_, _, rule, path] in matched {
-            if !rule.starts_with('!') {
-                hits.insert(path.strip_prefix("./").ok_or("Git returned an unexpected path.")?.to_string());
+            if !rule.starts_with(b"!") {
+                hits.insert(path.strip_prefix(b"./").ok_or("Git returned an unexpected path.")?.to_vec());
             }
         }
         Ok(())
@@ -263,16 +277,21 @@ fn ignored_by_any(history: &ignore::History, room: &Path, git_dir: &str, states:
         git(&["read-tree", "--no-sparse-checkout", state])?;
         if i == 0 {
             let had = git(&["ls-files", "-z"])?;
-            let had: HashSet<&str> = had.split('\0').collect();
+            let had: HashSet<_> = tools::records(&had)?.collect();
             found.retain(|(p, _)| !had.contains(p));
         }
         let rules = git(&["ls-files", "-s", "-z", "--", RULES])?;
         if seen.contains(&rules) {
             continue;
         }
-        let names: Vec<&str> = rules.split('\0').filter_map(|l| Some(l.split_once('\t')?.1)).collect();
+        let mut names = vec![];
+        for entry in tools::records(&rules)? {
+            let name = entry.splitn(2, |&b| b == b'\t').nth(1).ok_or("Git didn't identify an ignore file.")?;
+            names.extend_from_slice(name);
+            names.push(0);
+        }
         if !names.is_empty() {
-            tools::git_fed(&place, &["checkout-index", "-f", "-z", "--stdin"], &env, names.join("\0") + "\0").map_err(|e| e.1)?;
+            tools::git_bytes(&place, &["checkout-index", "-f", "-z", "--stdin"], &env, names).map_err(|e| e.1)?;
         }
         look(found, &env)?;
         seen.push(rules);
@@ -293,7 +312,17 @@ pub(crate) fn warning(found: &[String], what: &str) -> String {
         *paths.entry(p).or_insert(0) += 1;
     }
     let mut names: Vec<_> = paths.into_iter().map(|(p, count)| {
-        let p = pi::seen(&p.replace('\\', "\\\\").replace('\r', "\\r").replace('\n', "\\n").replace('\t', "\\t").replace(char::from(96), "\\x60"));
+        // Keys come from ignore::key in this check. Never conflate a raw byte
+        // with the replacement character or a literal backslash in a name.
+        let bytes = ignore::bytes(p).expect("an inspected Git path");
+        let mut name = String::new();
+        for chunk in bytes.utf8_chunks() {
+            name += &chunk.valid().replace('\\', "\\\\").replace('\r', "\\r").replace('\n', "\\n").replace('\t', "\\t").replace(char::from(96), "\\x60");
+            for b in chunk.invalid() {
+                name += &format!("\\x{b:02x}");
+            }
+        }
+        let p = pi::seen(&name);
         if count == 1 { format!("`{p}`") } else { format!("`{p}` ({count} versions)") }
     }).collect();
     let last = names.pop().expect("at least one file");
@@ -865,14 +894,14 @@ impl Lala {
         let tip = tools::git(&own, &["rev-parse", "--verify", &format!("refs/heads/{branch}")])?;
         let target = tools::git(dir, &["rev-parse", "HEAD"])?;
         let new = tools::git(dir, &["--no-replace-objects", "diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", &format!("{target}...{tip}")])?;
-        let all = tools::git(dir, &["ls-tree", "-r", "-t", "--name-only", "--full-tree", "-z", "HEAD"])?;
-        let known: HashSet<&str> = all.split('\0').collect();
+        let all = tools::git_bytes(dir, &["--no-replace-objects", "ls-tree", "-r", "-t", "--name-only", "--full-tree", "-z", &target], &[], vec![]).map_err(|e| e.1)?;
+        let known: HashSet<_> = tools::records(&all)?.collect();
         for f in new.split('\0').filter(|f| !f.is_empty()) {
             let parents = f.match_indices('/').map(|(i, _)| &f[..i]).filter(|p| dir.join(p).symlink_metadata().is_ok_and(|m| !m.is_dir()));
             let same = Some(f).filter(|f| dir.join(f).symlink_metadata().is_ok());
             // A folder there goes with all that is in it.
             let inside = if dir.join(f).is_dir() { tools::git(dir, &["--literal-pathspecs", "ls-files", "--others", "-z", "--", f])? } else { String::new() };
-            if let Some(f) = parents.chain(same).find(|p| !known.contains(p)).or(inside.split('\0').find(|p| !p.is_empty())) {
+            if let Some(f) = parents.chain(same).find(|p| !known.contains(p.as_bytes())).or(inside.split('\0').find(|p| !p.is_empty())) {
                 return Err(format!("Your own folder has a file {f} that is in no commit, and this work brings one too. Move or rename yours first, so it isn't lost."));
             }
         }

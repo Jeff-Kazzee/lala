@@ -140,7 +140,14 @@ pub fn output_within(program: &str, args: &[&str], cwd: Option<&Path>, seconds: 
 
 pub fn output_with(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[(&str, &str)]) -> Result<String, String> {
     let (status, out, err) = ended(program, args, cwd, seconds, env, None)?;
-    if status.success() { Ok(out) } else { Err(said(&err)) }
+    if !status.success() {
+        return Err(said(&err));
+    }
+    if program == "git" && args.contains(&"-z") {
+        String::from_utf8(out).map_err(|_| "Git returned a file name Lala can't display safely.".into())
+    } else {
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
 }
 
 /// What a command that failed has to say for itself.
@@ -149,7 +156,7 @@ fn said(err: &str) -> String {
 }
 
 /// Run a command to its end, with `input` for it to read: how it ended, what it printed and what it complained about.
-fn ended(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[(&str, &str)], input: Option<String>) -> Result<(ExitStatus, String, String), String> {
+fn ended(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[(&str, &str)], input: Option<Vec<u8>>) -> Result<(ExitStatus, Vec<u8>, String), String> {
     let exe = find(program).ok_or_else(|| format!("{program} is not installed, or Lala can't find it."))?;
     let mut c = command(exe);
     // Never let git or gh stop to ask a question nobody can see.
@@ -159,7 +166,7 @@ fn ended(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[
     }
     let mut child = c.spawn().map_err(|e| format!("Couldn't start {program}: {e}"))?;
     // Write alongside the readers so a long reply cannot deadlock with the input pipe.
-    let send = child.stdin.take().zip(input).map(|(mut to, t)| std::thread::spawn(move || to.write_all(t.as_bytes())));
+    let send = child.stdin.take().zip(input).map(|(mut to, t)| std::thread::spawn(move || to.write_all(&t)));
     let read = |r: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut b = Vec::new();
@@ -193,10 +200,7 @@ fn ended(program: &str, args: &[&str], cwd: Option<&Path>, seconds: u64, env: &[
         r.join().ok().and_then(Result::ok).ok_or_else(|| format!("Couldn't read all the output from {program}."))
     };
     let (out, err) = (collect(out)?, collect(err)?);
-    let text = if program == "git" && args.contains(&"-z") {
-        String::from_utf8(out).map_err(|_| "Git returned a file name Lala can't display safely.")?
-    } else { String::from_utf8_lossy(&out).into_owned() };
-    Ok((status, text, String::from_utf8_lossy(&err).into_owned()))
+    Ok((status, out, String::from_utf8_lossy(&err).into_owned()))
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -213,6 +217,13 @@ const OWN: &[&str] = &["-c", "status.showUntrackedFiles=normal", "-c", "core.fsm
 
 /// The same with something for git to read. An error has the number git ended with: for some commands 1 only means no.
 pub(crate) fn git_fed(dir: &Path, args: &[&str], env: &[(&str, &str)], input: String) -> Result<String, (Option<i32>, String)> {
+    let out = git_bytes(dir, args, env, input.into_bytes())?;
+    String::from_utf8(out).map_err(|_| (None, "Git returned text Lala couldn't read.".into()))
+}
+
+/// Path lists in Git are byte strings separated by NUL, including on repositories
+/// that otherwise use UTF-8. Preserve the bytes all the way to Git's next command.
+pub(crate) fn git_bytes(dir: &Path, args: &[&str], env: &[(&str, &str)], input: Vec<u8>) -> Result<Vec<u8>, (Option<i32>, String)> {
     let (status, out, err) = ended("git", &[OWN, args].concat(), Some(dir), 120, env, Some(input)).map_err(|e| (None, e))?;
     // Git can skip unreadable paths or broken refs with only a warning. A partial
     // answer cannot serve as evidence, even with exit code 0 (or 1 for no match).
@@ -220,6 +231,14 @@ pub(crate) fn git_fed(dir: &Path, args: &[&str], env: &[(&str, &str)], input: St
         return Err((None, format!("Git couldn't confirm the full result: {}", said(&err))));
     }
     if status.success() { Ok(out) } else { Err((status.code(), said(&err))) }
+}
+
+/// Read complete NUL-terminated records only. An empty result is also valid.
+pub(crate) fn records(bytes: &[u8]) -> Result<impl Iterator<Item = &[u8]>, String> {
+    if !bytes.is_empty() && !bytes.ends_with(&[0]) {
+        return Err("Git didn't finish listing the files.".into());
+    }
+    Ok(bytes.split_inclusive(|&b| b == 0).map(|r| &r[..r.len() - 1]))
 }
 
 /// owner/name for a folder whose origin is on GitHub.
