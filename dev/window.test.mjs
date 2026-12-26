@@ -665,8 +665,8 @@ driver.kill();
 await new Promise((r) => driver.once("exit", r));
 mkdirSync(at("back")); json("back/settings.json", { pi_dir: at("pi") });
 json("back/projects.json", [{ id: "clock", name: "Tide Clock", path: at("repo") }, { id: "bell", name: "Bell Tower", path: at("bin") }]);
-mkdirSync(at("back/sessions")); execFileSync("cp", ["-r", at("lala/sessions/tide-1"), at("back/sessions/old")]);
-writeFileSync(at("back/sessions/old/session.json"), readFileSync(at("back/sessions/old/session.json"), "utf8").replace("tide-1", "old").replace("Moon phases on the dial", "To be deleted"));
+mkdirSync(at("back/sessions/old"), { recursive: true });
+json("back/sessions/old/session.json", { id: "old", project: "clock", title: "To be deleted", created: now - 9e5, updated: now - 7200, settled: false, asks: [], run: null, base: null, pending: [] });
 const third = spawn("tauri-driver", ["--port", "4444"], { stdio: "inherit", env: { ...process.env, LALA_HOME: at("back"), XDG_DATA_HOME: at("back-data") } });
 /// A process this driver started, never anyone else's. /proc/1/stat is "1 (name) state parent ...".
 const started = (name) => {
