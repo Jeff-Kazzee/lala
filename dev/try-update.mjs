@@ -289,7 +289,7 @@ step(way === "open" ? "0.1.0 stays open" : "0.1.0 closes with its cross", async 
   before = kept();
 }, true);
 
-step("0.1.1 installs over it, and nothing was removed first", async () => {
+step("0.1.1 installs over it, and this test removed nothing first", async () => {
   if (WIN) {
     const seen = await wizard(next, "install-new", way === "closed-keep" ? "Do not uninstall" : undefined);
     if (way === "open") assert.ok(seen.some((s) => /is running/i.test(s)), "it says that Lala is running");
