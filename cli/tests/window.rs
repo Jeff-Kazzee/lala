@@ -434,6 +434,47 @@ fn bringing_work_in_never_writes_over_an_ignored_file() {
     assert!(got.unwrap_err().starts_with("Your own folder has a file .env") && !w.repo.join("hello.txt").exists());
     std::fs::rename(w.repo.join(".env"), w.repo.join("my.env")).unwrap();
     m.merge(&id).unwrap();
+    // A file where the work brings a folder, and a file that the user took out of git and the work changed.
+    let git = |a: &[&str]| tools::git(&w.repo, a).unwrap();
+    std::fs::create_dir_all(m.own(&id).join("cache/deep")).unwrap();
+    std::fs::write(m.own(&id).join("cache/deep/result"), "theirs").unwrap();
+    std::fs::write(m.own(&id).join(".env"), "theirs again").unwrap();
+    m.commit(&id, "more").unwrap();
+    git(&["rm", "-q", "--cached", ".env"]);
+    git(&["commit", "-q", "-m", "out"]);
+    std::fs::write(w.repo.join(".git/info/exclude"), ".env\ncache\n").unwrap();
+    for f in [".env", "cache"] {
+        std::fs::write(w.repo.join(f), "mine").unwrap();
+        let got = m.merge(&id);
+        assert_eq!(std::fs::read_to_string(w.repo.join(f)).ok().as_deref(), Some("mine"), "{f}");
+        assert!(got.unwrap_err().starts_with(&format!("Your own folder has a file {f} ")));
+        std::fs::remove_file(w.repo.join(f)).unwrap();
+        if f == ".env" {
+            // With the user's version back in git, only the folder is left.
+            git(&["revert", "--no-edit", "HEAD"]);
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("nowhere", w.repo.join("cache")).unwrap();
+        assert!(m.merge(&id).unwrap_err().starts_with("Your own folder has a file cache "));
+        std::fs::remove_file(w.repo.join("cache")).unwrap();
+    }
+    std::fs::create_dir(w.repo.join("cache")).unwrap();
+    m.merge(&id).unwrap();
+    assert!(w.repo.join("cache/deep/result").exists(), "a folder is in nobody's way");
+    // The other way around: a file where the user has a folder with something of their own in it.
+    std::fs::remove_dir_all(m.own(&id).join("cache")).unwrap();
+    std::fs::write(m.own(&id).join("cache"), "theirs").unwrap();
+    tools::git(&m.own(&id), &["add", "-f", "cache"]).unwrap();
+    m.commit(&id, "a file now").unwrap();
+    std::fs::write(w.repo.join("cache/deep/own"), "mine").unwrap();
+    let got = m.merge(&id);
+    assert_eq!(std::fs::read_to_string(w.repo.join("cache/deep/own")).ok().as_deref(), Some("mine"));
+    assert!(got.unwrap_err().starts_with("Your own folder has a file cache/deep/own "));
+    std::fs::remove_file(w.repo.join("cache/deep/own")).unwrap();
+    m.merge(&id).unwrap();
+    assert!(w.repo.join("cache").is_file());
 }
 
 #[test]

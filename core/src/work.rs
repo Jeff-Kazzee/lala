@@ -483,10 +483,19 @@ impl Lala {
         if into.is_empty() {
             return Err("Your own folder isn't on a branch.".into());
         }
-        // Git writes over a file it ignores without a word, and that one is in no commit.
-        let new = tools::git(dir, &["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", &format!("HEAD...{branch}")])?;
-        if let Some(f) = new.split('\0').filter(|f| !f.is_empty() && dir.join(f).symlink_metadata().is_ok()).find(|f| tools::git(dir, &["cat-file", "-e", &format!("HEAD:{f}")]).is_err()) {
-            return Err(format!("Your own folder has a file {f} that is in no commit, and this work brings one too. Move or rename yours first, so it isn't lost."));
+        // Git writes over a file it ignores without a word, and that one is in no commit. It can also lie where the work has a
+        // folder. A link counts as a file.
+        let new = tools::git(dir, &["diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", &format!("HEAD...{branch}")])?;
+        let all = tools::git(dir, &["ls-tree", "-r", "-t", "--name-only", "--full-tree", "-z", "HEAD"])?;
+        let known: std::collections::HashSet<&str> = all.split('\0').collect();
+        for f in new.split('\0').filter(|f| !f.is_empty()) {
+            let parents = f.match_indices('/').map(|(i, _)| &f[..i]).filter(|p| dir.join(p).symlink_metadata().is_ok_and(|m| !m.is_dir()));
+            let same = Some(f).filter(|f| dir.join(f).symlink_metadata().is_ok());
+            // A folder there goes with all that is in it.
+            let inside = if dir.join(f).is_dir() { tools::git(dir, &["--literal-pathspecs", "ls-files", "--others", "-z", "--", f])? } else { String::new() };
+            if let Some(f) = parents.chain(same).find(|p| !known.contains(p)).or(inside.split('\0').find(|p| !p.is_empty())) {
+                return Err(format!("Your own folder has a file {f} that is in no commit, and this work brings one too. Move or rename yours first, so it isn't lost."));
+            }
         }
         if let Err(e) = tools::git(dir, &["merge", "--no-edit", &branch]) {
             let _ = tools::git(dir, &["merge", "--abort"]);
