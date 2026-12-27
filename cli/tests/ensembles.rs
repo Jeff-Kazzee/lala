@@ -1962,8 +1962,8 @@ fn accepting_the_final_edit_keeps_the_staged_version_out_of_history() {
     assert_eq!(origin(&w, &["for-each-ref", "refs/lala"]), "");
 }
 
-#[test]
-fn retained_history_needs_separate_consent_for_each_agent_push() {
+/// The judge would allow a push. Decline it, then accept only the local work.
+fn retained_history() -> (world::World, std::sync::Arc<Lala>, String) {
     let w = world();
     ignoring(&w);
     let m = w.open();
@@ -1974,6 +1974,46 @@ fn retained_history_needs_separate_consent_for_each_agent_push() {
     m.answer(&id, &end.id, true).unwrap();
     until(&m, &id, "the local save", |m| !m.busy());
     assert!(leaks(&w, &id) && m.allowed().is_empty());
+    (w, m, id)
+}
+
+#[cfg(unix)]
+fn indirect_sharing_is_refused(call: &str) {
+    use lala_core::guard::{Rule, What};
+    let (w, m, id) = retained_history();
+    let tip = tools::git(&m.own(&id), &["rev-parse", "HEAD"]).unwrap();
+    for saved in [false, true] {
+        if saved {
+            m.allow(Rule { kind: What::Run, text: call.into(), project: None }).unwrap();
+        }
+        let rules = m.allowed();
+        let before = note(&m, &id, "chat.jsonl").len();
+        m.send_ensemble(&id, "build", &format!("does <{call}> case-indirect-{saved}"), &[]).unwrap();
+        let end = first_decision(&m, &id);
+        assert!(origin(&w, &["for-each-ref"]).is_empty(), "history left before consent, saved rule: {saved}");
+        assert_eq!(end.kind, Kind::End);
+        assert!(note(&m, &id, "chat.jsonl")[before..].contains("can't check this way of sharing"));
+        assert_eq!(tools::git(&m.own(&id), &["rev-parse", "HEAD"]).unwrap(), tip);
+        assert_eq!(m.allowed(), rules);
+        m.answer(&id, &end.id, false).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn indirect_sharing_through_a_pipeline_is_refused() {
+    indirect_sharing_is_refused("echo 'git push origin HEAD' | sh");
+}
+
+#[cfg(unix)]
+#[test]
+fn indirect_sharing_during_rebase_is_refused() {
+    indirect_sharing_is_refused("git rebase -x'git push origin HEAD:refs/heads/x' HEAD~1");
+}
+
+#[test]
+fn retained_history_needs_separate_consent_for_each_agent_push() {
+    let (w, m, id) = retained_history();
     // A judge's yes, then a saved rule, then a second call after allowing one.
     for (n, yes) in [false, true, false].into_iter().enumerate() {
         if n == 1 {

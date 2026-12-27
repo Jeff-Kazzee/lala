@@ -85,16 +85,22 @@ fn git(word: &str) -> bool {
     name.eq_ignore_ascii_case("git") || name.eq_ignore_ascii_case("git.exe")
 }
 
+struct Command {
+    words: Vec<String>,
+    pipes_output: bool,
+}
+
 /// Read literal arguments, not shell programs. Quotes can contain whitespace and
 /// separators. If the shell could be running more code, keep the conservative scan.
-fn literal_commands(call: &str) -> Option<Vec<Vec<String>>> {
+fn literal_commands(call: &str) -> Option<Vec<Command>> {
     // Bound per-word allocation. Oversized calls stay on the conservative path.
     if call.len() > 20_000 {
         return None;
     }
     let (mut commands, mut words, mut word) = (vec![], vec![], String::new());
     let (mut quote, mut started) = (None, false);
-    for c in call.chars().chain(['\n']) {
+    let mut chars = call.chars().chain(['\n']).peekable();
+    while let Some(c) = chars.next() {
         if quote != Some('\'') && matches!(c, '\\' | '$' | '`') {
             return None;
         }
@@ -109,7 +115,8 @@ fn literal_commands(call: &str) -> Option<Vec<Vec<String>>> {
                     started = false;
                 }
                 if ENDS.contains(&c) && !words.is_empty() {
-                    commands.push(std::mem::take(&mut words));
+                    let pipes_output = c == '|' && chars.peek() != Some(&'|');
+                    commands.push(Command { words: std::mem::take(&mut words), pipes_output });
                 }
             }
             None => {
@@ -119,6 +126,16 @@ fn literal_commands(call: &str) -> Option<Vec<Vec<String>>> {
         }
     }
     quote.is_none().then_some(commands)
+}
+
+/// A rebase command can be attached to --exec= or to x in a short option group.
+/// With a separate argument the ordinary nested-command scan sees the full word.
+fn attached_exec(option: &str) -> Option<&str> {
+    if option.starts_with("--") {
+        return option.strip_prefix("--exec=");
+    }
+    let (_, script) = option.strip_prefix('-')?.split_once('x')?;
+    Some(script)
 }
 
 /// A rebase with two names moves the second one, which can be any branch.
@@ -150,29 +167,54 @@ impl Moves {
             m.indirect(call);
             return m;
         };
-        for words in commands {
-            let args: Vec<_> = words.iter().map(String::as_str).collect();
-            match args.as_slice() {
-                [program, rest @ ..] if git(program) => {
-                    // Some Git operations take a command to execute.
-                    let (command, args) = verb(rest);
-                    let nested = command != "commit" && args.iter().any(|a| matches!(*a, "foreach" | "-x" | "--exec" | "--upload-pack")
-                        || a.starts_with("--exec=") || a.starts_with("--upload-pack="));
-                    if nested {
-                        m.indirect(&words.join(" "));
-                    } else {
-                        m.git(command, args);
-                    }
+        for pipeline in commands.split_inclusive(|c| !c.pipes_output) {
+            // Text can become code downstream, even through several filters.
+            // Keep the literal shortcut only when the rest just handles data.
+            let last_consumer = pipeline.iter().rposition(|c| {
+                !matches!(c.words[0].as_str(), "cat" | "head" | "tail" | "tee" | "grep" | "rg")
+            }).unwrap_or(0);
+            for (i, stage) in pipeline.iter().enumerate() {
+                m.literal(&stage.words);
+                if i < last_consumer {
+                    m.program(&stage.words[1..].join(" "));
                 }
-                // These take text or paths. Substitutions were excluded above.
-                ["command", "-v" | "-V", ..] => {}
-                ["grep" | "rg" | "echo" | "printf" | "cat" | "ls" | "which" | "type" | "rm" | "cp" | "mv" | "chmod", ..] => {}
-                // A wrapper may execute an argument, even a quoted one. Only
-                // scan this command, not a neighbouring commit's message.
-                _ => m.indirect(&words.join(" ")),
             }
         }
         m
+    }
+
+    // Code inside another command cannot be approved as a standalone push
+    // or a direct commit. Keep its effects separate from the outer command.
+    fn program(&mut self, script: &str) {
+        let mut nested = Self::default();
+        nested.indirect(script);
+        self.sends |= nested.leaves(true);
+    }
+
+    fn literal(&mut self, words: &[String]) {
+        let args: Vec<_> = words.iter().map(String::as_str).collect();
+        match args.as_slice() {
+            [program, rest @ ..] if git(program) => {
+                let (command, args) = verb(rest);
+                if command == "rebase" {
+                    for script in args.iter().filter_map(|a| attached_exec(a)) {
+                        self.program(script);
+                    }
+                }
+                let nested = command != "commit" && args.iter().any(|a| matches!(*a, "foreach" | "-x" | "--exec" | "--upload-pack")
+                    || a.starts_with("--exec=") || a.starts_with("--upload-pack="));
+                if nested {
+                    self.indirect(&words.join(" "));
+                } else {
+                    self.git(command, args);
+                }
+            }
+            // These take text or paths. Substitutions were excluded above.
+            ["command", "-v" | "-V", ..] => {}
+            ["grep" | "rg" | "echo" | "printf" | "cat" | "ls" | "which" | "type" | "rm" | "cp" | "mv" | "chmod", ..] => {}
+            // A wrapper may execute an argument, even a quoted one.
+            _ => self.indirect(&words.join(" ")),
+        }
     }
 
     /// A nested invocation is never eligible for the checked, standalone push.
@@ -432,6 +474,26 @@ mod tests {
             "git clone -q . ../copy && git push", "git notes list && git up", "grep -rn git src | git send-pack origin HEAD",
         ] {
             assert!(Moves::of(call).leaves(false), "{call}");
+        }
+    }
+
+    #[test]
+    fn executable_input_is_not_just_text() {
+        for call in [
+            "echo 'git push origin HEAD' | sh", "echo git push origin HEAD | sh",
+            "printf 'git push origin HEAD' | bash", "echo 'git push origin HEAD' | cat | sh",
+            "git rebase -x'git push origin HEAD:refs/heads/x' HEAD~1", "git rebase -x 'git push' HEAD~1",
+            "git rebase --exec='git push' HEAD~1", "git rebase -ix'git push' HEAD~1",
+        ] {
+            let m = Moves::of(call);
+            assert!(m.leaves(false) && !m.direct(), "{call}");
+        }
+        for call in [
+            "echo 'git push origin HEAD' | cat", "printf 'git push' | head -1 | tee guide",
+            "git commit -m 'Explain git push | sh' && git log -1 | head", "git rebase -i HEAD~3",
+            "echo 'git push' || echo retry", "echo 'git push' | cat && node -v", "git status | wc -l", "git rebase -x'cargo test' HEAD~1",
+        ] {
+            assert!(!Moves::of(call).leaves(false), "{call}");
         }
     }
 
