@@ -19,3 +19,69 @@ jobs:
         with: { node-version: 24 }
       - run: rustup update stable && rustup default stable && rustup component add clippy
       - run: bash dev/checks.sh
+  # The same checks on Windows and on a Mac with Apple silicon, the two systems Lala ships for besides Linux.
+  # They test the pull request's own last commit, and fail if the tests that matter there did not run.
+  # No installer, no signing, no window: builds.yml and first-start.yml do those.
+  native:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest, arch: X64 }
+          - { name: macos-apple-silicon, os: macos-latest, arch: ARM64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run: { shell: bash }
+    env:
+      WANT: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - name: Runner and commit
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          [ "$RUNNER_ARCH" = "$ARCH" ] || { echo "::error::Wanted a $ARCH runner, got $RUNNER_ARCH."; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$WANT" ] || { echo "::error::Checked out $(git rev-parse HEAD), wanted $WANT."; exit 1; }
+          echo "$RUNNER_OS $RUNNER_ARCH at $WANT" | tee -a "$GITHUB_STEP_SUMMARY"
+          uname -a; git --version; node --version
+      - run: rustup update stable && rustup default stable && rustup component add clippy
+      - run: bash dev/checks.sh 2>&1 | tee "$RUNNER_TEMP/checks.log"
+      - name: The tests that matter ran
+        run: |
+          log="$RUNNER_TEMP/checks.log"
+          tr -d '\r' < "$log" > "$log.lf"
+          passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$log.lf" | awk '{ s += $1 } END { print s + 0 }')
+          echo "$passed tests passed on $RUNNER_OS $RUNNER_ARCH." | tee -a "$GITHUB_STEP_SUMMARY"
+          bad=0
+          [ "$passed" -ge 120 ] || { echo "::error::Only $passed tests passed. Expect 120 or more."; bad=1; }
+          # Commits and pushes wait for a yes, including commands over several lines.
+          need=(
+            commits_leave_only_by_a_command_that_lala_can_look_at_first
+            git_arguments_are_data_and_only_a_real_command_can_move_history
+            literal_messages_and_local_operations_still_have_branch_boundaries
+            an_upstream_push_runs_as_one_native_git_command
+            a_commit_nobody_accepted_waits_for_a_yes
+            a_commit_in_the_users_own_folder_waits_for_a_yes
+            direct_commits_wait_for_a_person_and_the_crew_can_switch_back
+            a_push_confirmation_is_for_one_action_on_one_destination_and_one_tip
+            ordinary_git_work_uses_the_normal_command_permission
+          )
+          # Ordinary shell commands through real Pi. These tests are Unix only.
+          if [ "$RUNNER_OS" = macOS ]; then need+=(
+            ask_shows_each_command_before_it_runs
+            auto_keeps_the_judges_questions
+            ordinary_git_searches_in_pipelines_can_be_refused_or_allowed_once
+            indirect_sharing_through_a_pipeline_is_refused
+            a_formatting_hook_that_changed_the_commit_is_reported_accurately
+          ); fi
+          for t in "${need[@]}"; do
+            grep -Eq "^test ([a-z_]+::)*$t \.\.\. ok$" "$log.lf" || { echo "::error::$t did not pass here."; bad=1; }
+          done
+          exit $bad
