@@ -366,6 +366,28 @@ await point("a call that changes after it was checked doesn't run", async () => 
   same(await go("bash", i), undefined);
   i.command = "ls -l";
 });
+await point("a saved push runs only the checked command, and only if Lala returns one", async () => {
+  await start("auto");
+  const raw = "git push --all origin", checked = "git push origin " + "a".repeat(40) + "~0:refs/heads/main";
+  for (const toolName of ["bash", "powershell"]) {
+    for (const reply of [{ command: checked }, { no: "Work changed." }, {}, undefined]) {
+      const input = { command: raw }, calls = [];
+      const ui = { input: async (title, data) => {
+        calls.push(title);
+        if (title === "lala:may") return JSON.stringify({ push: true, rules: [raw] });
+        assert.equal(JSON.parse(data).allowed, true);
+        return JSON.stringify(reply);
+      } };
+      const result = await hook({ toolName, input }, { cwd, ui });
+      assert.deepEqual(calls, ["lala:may", "lala:push"]);
+      if (reply?.command) {
+        assert.equal(result, undefined);
+        assert.equal(input.command, checked);
+        assert.throws(() => { input.command = raw; }, /changed this call/);
+      } else assert.equal(result?.block, true);
+    }
+  }
+});
 await point("a codemode script can't spend money on other models without a question", async () => {
   const run = async (mode, role) => {
     await start(mode, undefined, role);
@@ -476,6 +498,24 @@ await point("installing, looking at and starting programs stays as it was", () =
   await start("full");
   for (const [n, i] of [["write", { path: "~/.local/bin/git" }], ["bash", { command: "cp git ~/.local/bin/" }]]) same(await asks(n, i), "free");
 }));
+await point("Lala hears whether a command touches the user's own folder, and can say no before the judge is asked", async () => {
+  const far = realpathSync(mkdtempSync(join(tmpdir(), "gate-far-"))), app = join(far, "app"), copy = join(far, "copy"), sent = [];
+  for (const d of [app, copy]) mkdirSync(d);
+  process.env.LALA_PROJECT = app;
+  try {
+    await start("auto");
+    [says, judged] = ['{"safe": true, "why": "Fine."}', []];
+    let answer = {};
+    const ui = { setStatus() {}, input: async (_t, what) => (sent.push(JSON.parse(what).theirs), JSON.stringify(answer)), confirm: async (_t, what) => (sent.push(JSON.parse(what).theirs), true) };
+    const go = (command) => hook({ toolName: "bash", input: { command } }, { cwd: copy, ui, model, modelRegistry });
+    for (const [command, theirs] of [["git push", false], [`git -C "${app.replaceAll("\\", "/")}" merge next`, true], ["cd ../app && git reset next", true], ["git -C $LALA_PROJECT pull ../copy", true]]) {
+      sent.length = 0;
+      same([(await go(command))?.block, ...sent], [undefined, theirs, theirs], command);
+    }
+    [answer, judged, sent.length] = [{ no: "In two steps, please.", rules: ["git push"] }, [], 0];
+    same([await go("git push"), judged.length, sent.length], [{ block: true, reason: "In two steps, please." }, 0, 1]);
+  } finally { delete process.env.LALA_PROJECT; }
+});
 await point("a commit in the user's own folder is theirs to allow, and one in a session's copy is free", async () => {
   const far = realpathSync(mkdtempSync(join(tmpdir(), "gate-own-"))), app = join(far, "app"), copy = join(far, "copy"), at = app.replaceAll("\\", "/");
   for (const d of [join(app, "in"), copy]) mkdirSync(d, { recursive: true });

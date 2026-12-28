@@ -165,7 +165,8 @@ const change = ({ path, content, edits, ...rest }: any) => [String(path ?? ""), 
 
 /// What stands in the way of a call. `kind` and `text` are what the list is asked about, `rule` is what it would get.
 /// Without a `kind` only the user can say yes. With `user` the list can too, but not the judge. `loud` is worth a line in the chat when the judge lets it go.
-type Held = { why: string; what: string; kind?: string; text?: string; rule?: string; hit?: RegExp; user?: boolean; loud?: boolean };
+/// `theirs` is a command that touches the user's own folder and not only the session's copy.
+type Held = { why: string; what: string; kind?: string; text?: string; rule?: string; hit?: RegExp; user?: boolean; loud?: boolean; theirs?: boolean; local?: boolean };
 
 const judging = `You guard a person's computer. An AI agent wants to make one tool call while the person is away. You decide if it may go ahead without asking them.
 
@@ -341,15 +342,18 @@ export default function (pi: any) {
     if ((pis && !reading.test(e.toolName) && !handled.test(e.toolName)) || (!pis && !(own && lalas.test(e.toolName)))) return unknown(e, cwd, trusted, { from, pis, namespace, hint: !!annotations?.readOnlyHint });
     const ours = settings(trusted), { inside, above } = programs(cwd);
     if (e.toolName === "bash" || e.toolName === "powershell") {
-      const what = String(e.input.command ?? ""), text = what.trim(), run = { what, text, kind: "run" };
-      const named = paths(what, cwd);
-      if (!plainly(what) && (oursIn.test(what) || named.some(ours))) return { why: "touches Lala's or Pi's own settings", what };
-      if (!onlyLooks(what) && (paths(started(what), cwd).some(inside) || (places.test(what) && named.some(above)))) return { why: "touches the folders Lala starts programs from", what };
+      const what = String(e.input.command ?? ""), text = what.trim(), named = paths(what, cwd);
+      const theirs = !!project && [cwd, ...named].some((p) => !outside(project, p)), run = { what, text, kind: "run", theirs };
+      if (!plainly(what) && (oursIn.test(what) || named.some(ours))) return { why: "touches Lala's or Pi's own settings", what, text, theirs };
+      if (!onlyLooks(what) && (paths(started(what), cwd).some(inside) || (places.test(what) && named.some(above)))) return { why: "touches the folders Lala starts programs from", what, text, theirs };
       const hit = asksFirst.find(([r]) => r.test(what)) ?? (named.some(isKey) ? [keys, "opens sign-ins or keys"] as const : undefined);
       // In a session's copy a commit stays on the session's branch, and Lala sees it at the end. In the user's own folder it is in their history at once.
-      if (commits(what) && !onlyLooks(what) && project && [cwd, ...named].some((p) => !outside(project, p))) return { ...run, why: "saves a commit straight into your own project", rule: hit ? text : offer(text), hit: hit?.[0], user: true };
+      if (commits(what) && !onlyLooks(what) && theirs) return { ...run, why: "saves a commit straight into your own project", rule: hit ? text : offer(text), hit: hit?.[0], user: true };
       if (hit) return { ...run, why: hit[1], rule: text, hit: hit[0], loud: true };
-      return (mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd)) ? { ...run, why: "runs a command", rule: offer(text) } : undefined;
+      if ((mode === "ask" && !plainly(what)) || (mode === "auto" && !harmless(what, cwd))) return { ...run, why: "runs a command", rule: offer(text) };
+      // An otherwise free commit still needs Rust to check which branch the copy is on.
+      if (commits(what) && !onlyLooks(what)) return { ...run, why: "runs a command", local: true };
+      return;
     }
     // From here on it is one of Pi's own tools for files, or Lala's own. Lala has no say over what is read, except for this.
     if ((e.toolName === "read" || e.toolName === "grep") && [e.input.path ?? ".", join(e.input.path ?? ".", "_")].some((p) => isKey(at(cwd, p)))) return { why: "opens sign-ins or keys", what: String(e.input.path) };
@@ -366,17 +370,34 @@ export default function (pi: any) {
   };
 
   /// Ask the list, the judge and the user, in that order. Returns why not, or nothing when it may go.
-  const settle = async (ctx: any, tool: string, h: Held | string | undefined): Promise<string | undefined> => {
+  const settle = async (ctx: any, tool: string, h: Held | string | undefined, pin?: (command: string) => void, toolCallId?: string): Promise<string | undefined> => {
     if (!h || typeof h === "string") return h;
-    let judged;
-    if (h.kind) {
-      const { rules = [], asked = [] } = JSON.parse((await ctx.ui.input("lala:may", JSON.stringify({ kind: h.kind, text: h.text }))) || "{}");
+    let judged, push = false, allowed = false;
+    // A command involving protected settings has text but no kind. It still has to
+    // pass the Git boundary. Neither the list nor the judge may let it run.
+    if (h.kind || h.text) {
+      const answer = await ctx.ui.input("lala:may", JSON.stringify({ kind: h.kind, text: h.text, theirs: h.theirs }));
+      if (!answer) return "Lala couldn't check this call. Try again.";
+      const { rules = [], asked = [], no, direct, push: checkPush } = JSON.parse(answer);
+      if (no) return no;
+      if (h.local && !direct && !checkPush) return;
+      if (direct && h.kind === "run") h = { ...h, user: true, rule: undefined, why: h.theirs ? "saves a commit straight into your own project" : "saves a commit outside this session's branch" };
       // "npm run *" doesn't reach as far as "npm run x publish". A rule covers a command on the list above only when it names it.
-      if (rules.some((r: string) => !h.hit || (h.kind === "run" && r === h.text) || h.hit.test(r))) return;
-      if (mode === "auto" && !h.user) judged = await judge(ctx, tool, h, asked);
+      allowed = !direct && !!h.kind && rules.some((r: string) => !h.hit || (h.kind === "run" && r === h.text) || h.hit.test(r));
+      push = checkPush === true;
+      if (allowed && !push) return;
+      if (h.kind && !allowed && mode === "auto" && !h.user) judged = await judge(ctx, tool, h, asked);
     }
-    // Lala decides: it counts the judge's yes, or asks the user.
-    const ok = await ctx.ui.confirm("lala:gate", JSON.stringify({ why: h.why, what: h.what, kind: h.kind, loud: h.loud, judged, rule: h.rule ? { kind: h.kind, text: h.rule } : null }));
+    const gate = { why: h.why, what: h.what, kind: h.kind, loud: h.loud, theirs: h.theirs, judged, rule: h.rule ? { kind: h.kind, text: h.rule } : null };
+    if (push) {
+      // Even a command on the list needs the exact history checked. Run only the resulting refspecs.
+      const reply = await ctx.ui.input("lala:push", JSON.stringify({ ...gate, allowed, cwd: ctx.cwd, toolCallId }));
+      const { command, no } = JSON.parse(reply || "{}");
+      if (no || !pin || typeof command !== "string" || !command) return no || "Lala couldn't check this push. Nothing was sent.";
+      pin(command);
+      return;
+    }
+    const ok = await ctx.ui.confirm("lala:gate", JSON.stringify(gate));
     return ok ? undefined : "The user said no. Don't try another way around it. Carry on without it, or say what is blocked.";
   };
 
@@ -386,9 +407,11 @@ export default function (pi: any) {
     if (no) return { block: true, reason: no };
     if (mode === "full") return;
     const cwd = ctx.cwd ?? process.cwd(), before = JSON.stringify(e.input);
-    const reason = await settle(ctx, e.toolName, check(e, cwd, ctx.isProjectTrusted?.() ? cwd : ""));
+    let pinned: string | undefined;
+    const reason = await settle(ctx, e.toolName, check(e, cwd, ctx.isProjectTrusted?.() ? cwd : ""), (command) => { pinned = command; }, e.toolCallId);
     if (reason) return { block: true, reason };
     if (JSON.stringify(e.input) !== before) return { block: true, reason: changed };
+    if (pinned) e.input.command = pinned;
     // Other plugins hear of the call after this. Pi's own tools and Lala's never write to their input, so theirs can be closed.
     // A plugin's tool may, so there another plugin's code still has the last word, as it has over everything else it does.
     const from = pi.getAllTools().find((t: any) => t.name === e.toolName)?.sourceInfo;

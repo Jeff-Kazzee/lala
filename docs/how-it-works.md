@@ -28,9 +28,17 @@ A failed check, a missing verdict, an empty list of checks or a change Lala dete
 - **Not yet** ends that run and leaves the files as they are. Send the lead a correction, such as “Keep the first paragraph and change only the title.”
 - **Research** asks for a report with sources in `evidence/report.md`. It finishes without asking. Its agents have a shell and can change files. Lala doesn't commit what is pending in the copy after Research. It says in the chat that the changes aren't saved. Review them in **Changes**.
 
+**Files Git ignores.** Deleting a file leaves earlier versions readable in Git. Before accepting, saving or sharing session work, Lala checks the pending snapshot and every new commit since the session's starting commit, including merged history. It names each ignored file and counts different versions. A path already tracked at the start can still be edited normally. A file Git ignores that stays outside Git can stay on disk.
+
+Lala remembers the ignore rules it sees at the start of a crew and at each check, including private and global Git exclusions. It also checks committed `.gitignore` changes. It can't recover an old private rule that disappeared before Lala ever saw it, or identify a secret by its contents.
+
+**Not yet** leaves the work in place. Ask the crew to remove sensitive files from the history. Replace any exposed keys. **Keep them** and **Accept it** cover the named versions locally. A different version needs a new answer. **Commit**, **Bring into**, **Push** and **Open a pull request** wait for that decision. Press the button again afterward. Sharing ignored history always needs a separate yes in the confirmation for that push or pull request. If Lala can't check the history, fix the problem and retry. [Agent pushes](permissions.md#what-can-an-agent-push) have their own permission check.
+
+**Edits after staging.** Accept and Commit save the files as they are on disk. If the staged version differs from both the last commit and the final files, Lala keeps it locally and puts a Git command in chat to [read it again](files.md#back-up). A rejected commit leaves the previous staging in place. If a Git hook changes a commit, Lala tells you the commit exists and asks you to review it.
+
 When a crew finishes, the lead can report back or send more work if the goal still needs it.
 
-To share the branch before merging, open **Changes**. **Push** sends the branch to the project's `origin` remote. **Open a pull request** pushes first, then uses the GitHub CLI. Check where `origin` points before sharing.
+To share the branch before merging, open **Changes**. **Push** sends the branch to the project's `origin` remote. **Open a pull request** pushes first, then uses the GitHub CLI. Check where `origin` points before sharing. A narrow fetch setting can keep the branch out of the local list of remote branches. Lala sets its upstream after a successful push and keeps your fetch settings.
 
 ## Limits
 

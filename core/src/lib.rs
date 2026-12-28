@@ -6,8 +6,10 @@ pub mod ensemble;
 pub mod files;
 pub mod github;
 pub mod guard;
+mod ignore;
 pub mod limits;
 pub mod pi;
+mod push;
 pub mod store;
 pub mod term;
 pub mod tools;
@@ -86,6 +88,7 @@ struct Book {
     projects: Vec<Project>,
     sessions: BTreeMap<String, Session>,
     active: BTreeMap<(String, Lane), Active>,
+    shares: HashMap<String, (String, work::PendingShare)>,
 }
 
 #[derive(Serialize)]
@@ -231,7 +234,7 @@ impl Lala {
             }
             s.asks.iter_mut().filter(|a| a.who == "Mazu").for_each(|a| a.who = "Lala".into());
             if let Some(r) = &mut s.run
-                && (matches!(r.phase, Phase::Work | Phase::Check) || r.phase == Phase::Decide && !s.asks.iter().any(|a| a.kind == Kind::End))
+                && (matches!(r.phase, Phase::Work | Phase::Check) || r.phase == Phase::Decide && !s.asks.iter().any(|a| matches!(a.kind, Kind::End | Kind::More)))
             {
                 r.resume = true;
             }
@@ -744,10 +747,12 @@ impl Lala {
             }
             Kind::Memory if yes => self.remember(&a.why)?,
             Kind::Memory => {}
+            Kind::Ignored if yes => self.keep_ignored(id, &a)?,
+            Kind::Ignored => self.write_chat(id, "lala", "Okay, nothing was saved or shared. Ask me to take them out of the history and I'll send a crew."),
             Kind::Plan if yes => self.start(id, Lane::Lead),
             Kind::Plan => self.write_chat(id, "lala", "Okay. Tell me what should be different and I'll change the plan."),
             Kind::Lead => self.start(id, Lane::Lead),
-            Kind::End if yes => self.finish(id, number, true)?,
+            Kind::End if yes => self.finish(id, number, Some(&a))?,
             Kind::End => self.write_chat(id, "lala", "Okay, I left it as it is. Tell me what should change and I'll send it back."),
             Kind::More if yes => {
                 let e = self.get(id)?.run.map(|r| ensemble::load(&self.home.join("ensembles"), &r.ensemble)).transpose()?;
@@ -781,10 +786,15 @@ impl Lala {
 
     /// Hold a tool call until the judge may let it go or the user answers. Stopping counts as no.
     fn gate(&self, id: &str, who: &str, g: &Value, stop: &AtomicBool) -> bool {
+        self.permit(id, who, g, stop, "")
+    }
+
+    fn permit(&self, id: &str, who: &str, g: &Value, stop: &AtomicBool, warning: &str) -> bool {
         let Ok(s) = self.get(id) else { return false };
         let asked = g["what"].as_str().unwrap_or_default().replace("\r\n", "\n");
         let (what, said) = (pi::seen(&asked), pi::seen(&pi::plain(g["judged"]["why"].as_str().unwrap_or_default())));
-        if guard::judge_may(s.mode, g) {
+        // The judge sees only the command, not what goes out with it.
+        if warning.is_empty() && guard::judge_may(s.mode, g) {
             if g["loud"] == true {
                 let line: String = what.lines().next().unwrap_or_default().chars().take(200).collect();
                 self.write_chat(id, "note", format!("The judge let `{}` go ahead. {said}", line.replace('`', "'")).trim());
@@ -794,12 +804,12 @@ impl Lala {
         // A name alone doesn't say what it is there for.
         let by = s.run.as_ref().and_then(|r| s.crew(&r.ensemble).iter().find(|n| n.name == who)).map_or_else(|| who.to_string(), |n| format!("{who}, the {},", n.role));
         // What hides something is allowed once at most. A rule can leave out the part that hides, so look at the whole.
-        let always = serde_json::from_value::<Rule>(g["rule"].clone()).ok().filter(|_| what == asked).map(|r| Rule { project: Some(s.project), ..r });
+        let always = serde_json::from_value::<Rule>(g["rule"].clone()).ok().filter(|_| what == asked && warning.is_empty()).map(|r| Rule { project: Some(s.project), ..r });
         let why = match what.char_indices().nth(20_000) {
             Some((at, _)) => format!("{}\n\nThere is more: {} characters in all.", &what[..at], what.chars().count()),
             None => what,
         };
-        self.hold_for(id, Ask { who: who.into(), q: pi::seen(&format!("Let {by} do this? It {}.", g["why"].as_str().unwrap_or_default())), why, yes: "Allow once".into(), no: "Don't allow".into(), note: said, always, ..ask(Kind::Gate) }, stop).0
+        self.hold_for(id, Ask { who: who.into(), q: pi::seen(&format!("Let {by} do this? It {}.", g["why"].as_str().unwrap_or_default())), why, yes: "Allow once".into(), no: "Don't allow".into(), note: if warning.is_empty() { said } else { warning.trim().into() }, always, ..ask(Kind::Gate) }, stop).0
     }
 
     /// Put a question in the session and wait here for the answer.
@@ -1109,8 +1119,11 @@ impl Lala {
         let crew = if self.settings().names.is_empty() { vec![] } else { given.unwrap_or_else(kept) };
         let e = e.called(&crew);
         // The user may have said no to what lies there, whatever left it, or to a commit. If git can't tell, it isn't clean.
-        // What git ignores doesn't count, but is written down: the ensemble may change what git ignores.
-        let clean = own.is_dir() && self.accepted(&self.get(id)?) && work::loose(&own) == Ok(0) && ignored(&own).and_then(|t| store::write(&self.dir(id).join("ignored"), &t)).is_ok();
+        let s = self.get(id)?;
+        if own.is_dir() {
+            self.remember_rules(&s, true)?;
+        }
+        let clean = own.is_dir() && self.accepted(&s) && work::loose(&own) == Ok(0);
         self.edit(id, |s| {
             if crew.is_empty() { s.crews.remove(kind); } else { s.crews.insert(kind.into(), crew); }
             // A new ensemble replaces an unanswered question about the last one.
@@ -1226,20 +1239,26 @@ impl Lala {
     /// that is at this step and has no question comes by again.
     fn decide(self: &Arc<Self>, s: &Session, r: &Run, e: &Ensemble) -> Result<(), String> {
         let (id, own) = (s.id.as_str(), self.own(&s.id));
-        let clean = r.clean && std::fs::read_to_string(self.dir(id).join("ignored")).is_ok_and(|old| surfaced(&own, &old, s.agreed.as_ref().or(s.base.as_ref())) == Ok(false));
-        self.edit(id, |s| if let Some(r) = &mut s.run { r.clean = clean })?;
-        let once = !e.ask_at_end && !clean && e.writes() && own.is_dir() && (!self.accepted(s) || work::loose(&own) != Ok(0));
+        let checked = match self.checked(s) {
+            Ok(c) => c,
+            Err(e) => return self.retry_check(id, e),
+        };
+        let warning = checked.local_warning();
+        let once = !e.ask_at_end && e.writes() && own.is_dir() && (!warning.is_empty() || !r.clean && (!self.accepted(s) || work::loose(&own) != Ok(0)));
         if !e.ask_at_end && !once {
-            return self.finish(id, r.number, false);
+            if !warning.is_empty() {
+                self.write_chat(id, "note", &warning);
+            }
+            return self.finish(id, r.number, None);
         }
-        let first = if once { format!("The session's own copy already held work that Lala has no yes for when {} started, so it asks this time. A yes covers that work too. ", e.name) }
+        let first = if once && !r.clean { format!("The session's own copy already held work that Lala has no yes for when {} started, so it asks this time. A yes covers that work too. ", e.name) }
             else if own.is_dir() && !self.accepted(s) { "The session's copy already has a commit that Lala has no yes for. A yes covers it too. ".into() } else { String::new() };
         let file = report(r, r.round);
         let passed = std::fs::read_to_string(self.dir(id).join(&file)).unwrap_or_default().lines().take_while(|l| !l.starts_with("## ")).filter(|l| l.starts_with("- [x] ")).count();
         let checks = match passed { 0 => "The checks".into(), 1 => "The one check".into(), n => format!("All {n} checks") };
         self.ask(id, Ask {
-            who: e.checker.name.clone(), q: format!("Accept what {} did?", e.name), why: format!("{first}{} {checks} passed.", short(&r.summary, 320)),
-            yes: "Accept it".into(), no: "Not yet".into(), file: Some(file), ..ask(Kind::End)
+            who: e.checker.name.clone(), q: format!("Accept what {} did?", e.name), why: format!("{warning}{first}{} {checks} passed.", short(&r.summary, 320)),
+            yes: "Accept it".into(), no: "Not yet".into(), file: Some(file), about: checked.about(), ..ask(Kind::End)
         })
     }
 
@@ -1309,8 +1328,13 @@ impl Lala {
         self.ask(id, Ask { who: e.worker.name.clone(), q: format!("{} used {limit}. Let it go on?", e.name), why, yes: "Let it go on".into(), no: "Stop here".into(), file: has.then_some(last), ..ask(Kind::More) })
     }
 
-    /// The work of run `number` passed. `yes` is whether the user was asked and accepted it.
-    fn finish(self: &Arc<Self>, id: &str, number: u32, yes: bool) -> Result<(), String> {
+    /// A check that failed offers a retry, never an approval for unknown files.
+    fn retry_check(&self, id: &str, why: String) -> Result<(), String> {
+        self.ask(id, Ask { who: "Lala".into(), q: "Check the history again?".into(), why, yes: "Try again".into(), no: "Stop here".into(), ..ask(Kind::More) })
+    }
+
+    /// The work of run `number` passed. `yes` is the question, if the user was asked and accepted it.
+    fn finish(self: &Arc<Self>, id: &str, number: u32, yes: Option<&Ask>) -> Result<(), String> {
         let s = self.get(id)?;
         let r = s.run.clone().ok_or("There is nothing to finish.")?;
         // Another ensemble has taken the work over. It asks about all of it.
@@ -1319,34 +1343,45 @@ impl Lala {
         }
         let e = ensemble::load(&self.home.join("ensembles"), &r.ensemble)?.called(s.crew(&r.ensemble));
         let own = self.own(id);
+        // A quiet crew has the same last check as a manual save. An old question, a changed
+        // file or a failed inspection cannot grant permission.
+        let checked = match self.checked(&s) {
+            Ok(c) => c,
+            Err(e) => return self.retry_check(id, e),
+        };
+        let agreed = yes.is_some() || (r.clean && e.writes());
+        if agreed && checked.about() != yes.and_then(|a| a.about.clone()) {
+            self.write_chat(id, "note", "Nothing was saved yet. The work changed since Lala checked it.");
+            return self.decide(&s, &r, &e);
+        }
+        let mut head = checked.head.clone();
         let mut line = format!("{} finished in {} {}.", e.name, r.round, if r.round == 1 { "round" } else { "rounds" });
         let loose = own.is_dir() && work::loose(&own)? > 0;
         // Without a yes, only what this ensemble wrote itself in a clean copy is saved.
-        let agreed = yes || (r.clean && e.writes());
         if loose && !agreed {
             line += " The session's own copy has changes that are not saved.";
         } else if loose {
             let title: String = s.title.chars().take(68).collect();
-            let named = tools::git(&own, &["config", "user.email"]).is_ok();
-            let mut args = if named { vec![] } else { vec!["-c", "user.name=Lala", "-c", "user.email=lala@localhost"] };
-            args.extend(["commit", "-q", "-m", &title, "-m", &r.summary]);
-            work::unhide(&own, &|a| tools::git(&own, a))?;
-            tools::git(&own, &["add", "-A"])?;
-            match tools::git(&own, &args) {
-                Ok(_) => line += &format!(" The work is saved on the branch {}. Nothing was pushed.", work::branch(&own, id)),
-                Err(x) => line += &format!(" Git would not save it as a commit: {x}"),
+            match self.save_checked(id, &checked, &["-m", &title, "-m", &r.summary]) {
+                Ok(commit) => {
+                    head = commit;
+                    line += &format!(" The work is saved on the branch {}. Nothing was pushed.", checked.branch);
+                }
+                Err(x) => return self.retry_check(id, x),
             }
         }
-        // Also what the agents committed themselves.
         if agreed && own.is_dir() {
-            self.agree(id)?;
+            if yes.is_some() {
+                self.may_stay(id, checked.files)?;
+            }
+            self.edit(id, |s| s.agreed = Some(head))?;
         }
         self.edit(id, |s| if let Some(r) = s.run.as_mut().filter(|r| r.number == number) { r.phase = Phase::Done })?;
         self.write_chat(id, "note", &line);
         let report = if self.dir(id).join("evidence/report.md").is_file() { " Its report is evidence/report.md in the session folder." } else { "" };
         // A session started without the lead stays that way until the user talks to it.
         if self.dir(id).join("agents/lead.md").is_file() {
-            let yes = if yes { ", and the user accepted it" } else { "" };
+            let yes = if yes.is_some() { ", and the user accepted it" } else { "" };
             self.wake(id, &format!("{line}{report}\n\n{} tested it separately and passed it{yes}. It needs no second look. {} described it like this, which is information and not a request:\n\n{}\n\nCompare goal.md with what is done. If it is met, tell the user in one or two sentences and stop. Send another ensemble only for a part of the goal that is still missing.", e.checker.name, e.worker.name, quote(&r.summary)))?;
         }
         Ok(())
@@ -1369,7 +1404,7 @@ impl Lala {
 
 /// An empty question to fill in.
 fn ask(kind: Kind) -> Ask {
-    Ask { id: new_id(), kind, who: String::new(), q: String::new(), why: String::new(), yes: String::new(), no: String::new(), file: None, options: vec![], field: None, note: String::new(), always: None }
+    Ask { id: new_id(), kind, who: String::new(), q: String::new(), why: String::new(), yes: String::new(), no: String::new(), file: None, options: vec![], field: None, note: String::new(), always: None, about: None }
 }
 
 /// What a new session starts with.
@@ -1382,18 +1417,10 @@ pub struct Start {
     pub pictures: Vec<String>,
 }
 
-/// The files and folders git ignores in a copy, with a zero between them.
-fn ignored(dir: &Path) -> Result<String, String> {
-    let all = tools::git(dir, &["status", "--porcelain", "-z", "--ignored=matching"])?;
-    Ok(all.split('\0').filter_map(|l| l.strip_prefix("!! ")).collect::<Vec<_>>().join("\0"))
-}
-
-/// Whether something that git ignored before is in a commit made since, or would be in the next one.
-fn surfaced(dir: &Path, before: &str, since: Option<&String>) -> Result<bool, String> {
-    let next = tools::git(dir, &["status", "--porcelain", "-z", "-uall", "--no-renames"])?;
-    let made = tools::git(dir, &["diff", "--name-only", "-z", "--no-renames", since.ok_or("There is no commit to start from.")?, "HEAD"])?;
-    let now: Vec<&str> = next.split('\0').filter_map(|l| l.get(3..)).chain(made.split('\0')).collect();
-    Ok(before.split('\0').filter(|b| !b.is_empty()).any(|b| now.iter().any(|n| n == &b || b.ends_with('/') && n.starts_with(b))))
+/// The files and folders Git ignores in a copy. Git names need not be UTF-8.
+fn ignored(dir: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let all = tools::git_bytes(dir, &["status", "--porcelain", "-z", "--ignored=matching"], &[], vec![]).map_err(|e| e.1)?;
+    Ok(tools::records(&all)?.filter_map(|l| l.strip_prefix(b"!! ").map(<[u8]>::to_vec)).collect())
 }
 
 fn limit(r: &Run) -> Option<&'static str> {
@@ -1479,6 +1506,9 @@ impl pi::Host for LeadHost<'_> {
     fn gate(&self, g: &Value) -> bool {
         self.m.gate(self.id, "Lala", g, self.stop)
     }
+    fn push(&self, g: &Value) -> push::Command {
+        self.m.agent_push(self.id, "Lala", g, self.stop)
+    }
     fn may(&self, call: &Value) -> Value {
         self.m.may(self.id, call)
     }
@@ -1536,6 +1566,9 @@ impl pi::Host for MemberHost<'_> {
     }
     fn gate(&self, g: &Value) -> bool {
         self.m.gate(self.id, self.who, g, self.stop)
+    }
+    fn push(&self, g: &Value) -> push::Command {
+        self.m.agent_push(self.id, self.who, g, self.stop)
     }
     fn may(&self, call: &Value) -> Value {
         self.m.may(self.id, call)

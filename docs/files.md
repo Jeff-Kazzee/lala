@@ -22,11 +22,14 @@ Inside a session, `session.json` holds the state and questions. `chat.jsonl` hol
 - `evidence/` holds round records and drafts. A new report can replace `report.md`.
 - `agents/` holds prompts and Pi conversations. `pictures/` holds attachments.
 - `marks.jsonl` and `kept/` help Lala go back to earlier messages. `usage.jsonl` records this session's usage.
-- `ignored` lists what Git left out of the copy when the last crew started.
+- `ignore-rules.json` keeps the ignore rules and ignored names Lala has seen, including private exclusions. Older sessions can also have a list of names in `ignored`. Keep these records private.
+- `ignored.json` pairs each ignored path you agreed to keep locally with the Git ID of its contents. This file grants no permission to push. Allowing a push leaves it unchanged.
 
 Pi keeps its own settings and accounts separately. **Setup → Behaviour** shows Pi's folder. The window also remembers appearance and pane layout in local web storage.
 
 ## Back up
+
+When Lala saves edits made after staging, it can keep the earlier staged tree under `refs/lala/<session>/staged/` in your project. Until you delete the session, use the reference from the chat with `git show <reference>:path/to/file`. These trees can include private files. Lala's pushes exclude them.
 
 Quit Lala and let any terminal session finish. Copy the entire Lala folder **and** your project folders, including hidden Git data. Keep the backup private. It can include file contents, tool output and pictures.
 
