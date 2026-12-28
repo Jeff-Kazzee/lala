@@ -1770,6 +1770,76 @@ fn ordinary_git_messages_and_local_clones_keep_their_saved_permission() {
 }
 
 #[cfg(unix)]
+mod ordinary_shell {
+    use super::*;
+    use lala_core::guard::{Rule, What};
+    use std::fs;
+
+    fn check(mode: Mode) {
+        // The judge still asks about both searches. A quoted phrase must reach it intact.
+        let commit = "git add hello.txt && git commit -q -m \"$(cat <<'EOF'\nAdd hooks\n\nThe git setup now works.\nEOF\n)\"";
+        let folder = "mkdir -p src/git && ls src/git";
+        let filter = "sed -n '/git setup/p' docs/guide.md | cat";
+        let bisect = "git bisect start";
+        for (call, runs_in_auto) in [
+            (commit, true), (folder, true), (filter, true), (bisect, true),
+            ("grep -rn 'git push' docs | wc -l", false), ("grep -rn 'git push' docs | sort", false),
+        ] {
+            let w = world();
+            fs::create_dir(w.repo.join("docs")).unwrap();
+            fs::write(w.repo.join("docs/guide.md"), "git setup\nThen git push it.\n").unwrap();
+            tools::git(&w.repo, &["add", "docs"]).unwrap();
+            tools::git(&w.repo, &["commit", "-qm", "guide"]).unwrap();
+            let main = tools::git(&w.repo, &["rev-parse", "main"]).unwrap();
+            let m = w.open();
+            m.set(Settings { mode, ..m.settings() }).unwrap();
+            // The worker writes hello.txt first. No command has saved permission.
+            m.allow(Rule { kind: What::Folder, text: ".".into(), project: None }).unwrap();
+            let rules = m.allowed();
+            let id = w.run(&m, &format!("does <{call}> case-ordinary-shell"));
+            let q = first_decision(&m, &id);
+            let run = mode == Mode::Auto && runs_in_auto;
+            if q.kind == Kind::Gate {
+                m.answer(&id, &q.id, false).unwrap();
+                asked(&m, &id, Kind::End);
+            }
+            assert_eq!(q.kind, if run { Kind::End } else { Kind::Gate }, "{call}");
+            if !run {
+                assert_eq!(q.why, call);
+            }
+            // End also follows an early refusal. Check what Pi actually returned.
+            let worker = fs::read_dir(m.dir(&id).join("agents")).unwrap().map(|e| e.unwrap().path())
+                .find(|p| p.to_string_lossy().ends_with("-worker.jsonl")).unwrap();
+            let result = fs::read_to_string(worker).unwrap().lines().filter_map(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                .map(|v| v["message"].clone()).find(|v| v["role"] == "toolResult" && v["toolName"] == "bash").unwrap();
+            assert_eq!(result["isError"], !run, "{call}: {result}");
+            if run && call == filter {
+                assert_eq!(result["content"][0]["text"], "git setup\n");
+            }
+            let own = m.own(&id);
+            let message = if run && call == commit { "Add hooks\n\nThe git setup now works." } else { "guide" };
+            assert_eq!(tools::git(&own, &["log", "-1", "--format=%B"]).unwrap(), message, "{call}");
+            assert_eq!(own.join("src/git").is_dir(), run && call == folder, "{call}");
+            let start = tools::git(&own, &["rev-parse", "--git-path", "BISECT_START"]).unwrap();
+            assert_eq!(own.join(start).is_file(), run && call == bisect, "{call}");
+            assert_eq!(tools::git(&w.repo, &["rev-parse", "main"]).unwrap(), main);
+            assert!(origin(&w, &["for-each-ref"]).is_empty());
+            assert_eq!(m.allowed(), rules);
+        }
+    }
+
+    #[test]
+    fn ask_shows_each_command_before_it_runs() {
+        check(Mode::Ask);
+    }
+
+    #[test]
+    fn auto_keeps_the_judges_questions() {
+        check(Mode::Auto);
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn ordinary_git_searches_in_pipelines_can_be_refused_or_allowed_once() {
     use lala_core::guard::{Rule, What};

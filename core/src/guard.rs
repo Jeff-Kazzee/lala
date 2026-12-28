@@ -90,6 +90,49 @@ struct Command {
     pipes_output: bool,
 }
 
+// Only plain relative names, never options or shell patterns.
+fn plain_path(path: &str) -> bool {
+    !path.starts_with('-') && path.split('/').all(|part| {
+        !matches!(part, "" | "." | "..") && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    })
+}
+
+fn phrase(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ')
+}
+
+/// A final -m argument made by cat reading plain prose from one quoted here-document. Keep
+/// the add and commit for the usual branch checks. Never skip a command
+/// before the message, after the first delimiter, or inside a substitution.
+fn before_message(call: &str) -> Option<&str> {
+    let (head, doc) = call.split_once(" \"$(cat <<'")?;
+    let commit = match head.split_once(" && ") {
+        Some((add, commit)) if plain_path(add.strip_prefix("git add ")?) => commit,
+        Some(_) => return None,
+        None => head,
+    };
+    if !matches!(commit, "git commit -m" | "git commit -q -m") {
+        return None;
+    }
+    let (tag, rest) = doc.split_once("'\n")?;
+    let (body, end) = rest.strip_suffix("\n)\"")?.rsplit_once('\n')?;
+    if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') || tag != end
+        || !body.bytes().all(|b| b.is_ascii_alphanumeric() || b" .,\n".contains(&b))
+        || body.lines().any(|line| line == tag) {
+        return None;
+    }
+    Some(head)
+}
+
+/// Only a two-stage search with a fixed, non-executing consumer. If there
+/// is another stage, keep tracing the producer's text through the pipeline.
+fn search_summary(pipeline: &[Command]) -> bool {
+    let [search, sink] = pipeline else { return false };
+    let [program, option, pattern, path] = search.words.as_slice() else { return false };
+    program == "grep" && option == "-rn" && phrase(pattern) && plain_path(path)
+        && !sink.pipes_output && (sink.words == ["wc", "-l"] || sink.words == ["sort"])
+}
+
 /// Read literal arguments, not shell programs. Quotes can contain whitespace and
 /// separators. If the shell could be running more code, keep the conservative scan.
 fn literal_commands(call: &str) -> Option<Vec<Command>> {
@@ -97,6 +140,7 @@ fn literal_commands(call: &str) -> Option<Vec<Command>> {
     if call.len() > 20_000 {
         return None;
     }
+    let call = before_message(call).unwrap_or(call);
     let (mut commands, mut words, mut word) = (vec![], vec![], String::new());
     let (mut quote, mut started) = (None, false);
     let mut chars = call.chars().chain(['\n']).peekable();
@@ -175,7 +219,7 @@ impl Moves {
             }).unwrap_or(0);
             for (i, stage) in pipeline.iter().enumerate() {
                 m.literal(&stage.words);
-                if i < last_consumer {
+                if i < last_consumer && !search_summary(pipeline) {
                     m.program(&stage.words[1..].join(" "));
                 }
             }
@@ -194,6 +238,15 @@ impl Moves {
     fn literal(&mut self, words: &[String]) {
         let args: Vec<_> = words.iter().map(String::as_str).collect();
         match args.as_slice() {
+            // Starting a bisect can restore a previous branch. Count it as a
+            // switch in the copy, never as a read or as permission for bisect run.
+            ["git", "bisect", "start"] => {
+                self.moves += 1;
+                self.switches = true;
+            }
+            ["mkdir", "-p", path] if plain_path(path) => {}
+            ["sed", "-n", script, path] if plain_path(path)
+                && script.strip_prefix('/').and_then(|s| s.strip_suffix("/p")).is_some_and(phrase) => {}
             [program, rest @ ..] if git(program) => {
                 let (command, args) = verb(rest);
                 if command == "rebase" {
@@ -474,6 +527,30 @@ mod tests {
             "git clone -q . ../copy && git push", "git notes list && git up", "grep -rn git src | git send-pack origin HEAD",
         ] {
             assert!(Moves::of(call).leaves(false), "{call}");
+        }
+    }
+
+    #[test]
+    fn literal_messages_and_local_operations_still_have_branch_boundaries() {
+        let message = "git add guide.md && git commit -q -m \"$(cat <<'NOTE'\nDocument git setup\nNOTE\n)\"";
+        let commit = Moves::of(message);
+        assert!(commit.direct() && !commit.leaves(false) && commit.leaves(true));
+        let bisect = Moves::of("git bisect start");
+        assert!(!bisect.direct() && !bisect.leaves(false) && bisect.leaves(true));
+        for call in [
+            "mkdir -p tools/git && ls tools/git", "sed -n '/git setup/p' guide.md | cat",
+            "grep -rn 'git push' guides | sort", "grep -rn 'git push' guides | wc -l",
+        ] {
+            assert!(!Moves::of(call).leaves(true), "{call}");
+        }
+        for call in [
+            &format!("{message} && git push"), "git bisect start && git commit -m next", "git bisect run git push",
+            "git commit -m \"$(cat <<'END'\nText\nEND\ngit push\nEND\n)\"",
+            "mkdir -p tools/git && git push", "sed -n '/git setup/p' guide.md | cat | sh",
+            "grep -rn 'git push' guides | sort | sh", "grep -rn 'git push' guides | wc -l | sh",
+        ] {
+            let m = Moves::of(call);
+            assert!(m.leaves(false) && !m.direct(), "{call}");
         }
     }
 
