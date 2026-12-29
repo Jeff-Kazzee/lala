@@ -39,6 +39,16 @@ pub enum Kind {
     Ignored,
 }
 
+impl Kind {
+    /// A tool or plugin can only receive the answer while its call is still running.
+    pub fn survives_restart(self) -> bool {
+        match self {
+            Self::Gate | Self::Plugin => false,
+            Self::End | Self::More | Self::Lead | Self::Plan | Self::Memory | Self::Ignored => true,
+        }
+    }
+}
+
 /// How much agents may do without asking.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 #[serde(rename_all = "lowercase")]

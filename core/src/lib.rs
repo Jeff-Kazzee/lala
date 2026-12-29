@@ -226,7 +226,7 @@ impl Lala {
                 s.base = s.base.or(made);
             }
             // A held tool call died with the last process. Its agent will ask again.
-            s.asks.retain(|a| !matches!(a.kind, Kind::Gate | Kind::Plugin));
+            s.asks.retain(|a| a.kind.survives_restart());
             // A member could be called Lala while the lead was Mazu. There can only be one, so the member goes by its role.
             for n in s.crews.values_mut().flatten().filter(|n| !ensemble::name_ok(&n.name)) {
                 s.asks.iter_mut().filter(|a| a.who == n.name).for_each(|a| a.who = n.role.clone());
