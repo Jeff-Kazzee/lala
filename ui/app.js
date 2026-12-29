@@ -229,6 +229,25 @@ function keep(f) {
 }
 const drawChat = () => { $("#old").innerHTML = chat.items.map((m, i) => message(m, chat.items[i - 1], chat.from + i)).join(""); drawPics(); };
 
+// Numbered plan notes opt a session into a small index beside the current question.
+// Links name files, never verdicts. The core owns the run state and all answers.
+function trail() {
+  const paths = listing.notes;
+  if (!paths.includes("plan-1.md")) return "";
+  const link = (path, label) => paths.includes(path) ? `<button class="link" data-f="${E(path)}" data-k="trail ${E(path)}">${E(label)}</button>` : "";
+  const versions = paths.filter((p) => /^plan-[1-9]\d*\.md$/.test(p)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  const plans = versions.length <= 3 ? versions : [versions[0], ...versions.slice(-2)];
+  const checks = paths.flatMap((path) => {
+    const m = /^evidence\/(?:(.+)-(\d+)-)?round-(\d+)\.md$/.exec(path);
+    return m ? [{ path, run: Number(m[2] ?? 1), round: Number(m[3]) }] : [];
+  }).sort((a, b) => a.run - b.run || a.round - b.round);
+  const recent = checks.slice(-2).map(({ path, run, round }) => link(path, `Run ${run}, round ${round}`));
+  return `<section class="trail" aria-label="Session record">
+    <div>${link("goal.md", "Goal")}${plans.map((p) => link(p, "Plan " + p.slice(5, -3))).join("")}${link("decisions.md", "Decisions")}${link("connections.md", "Connections")}</div>
+    ${recent.length ? `<div>Evidence ${recent.join("")}</div>` : ""}
+  </section>`;
+}
+
 function tail() {
   if (!cur) return;
   const s = session();
@@ -239,6 +258,7 @@ function tail() {
   if (e && crew.length) {
     html += `<section class="ens"><header><h3>${E(e.name)}</h3><span>${E(e.line)}</span></header><ol class="loop">${e.steps.map((t, i) => `<li class="${i < e.at ? "was" : i === e.at ? "now" : ""}"${i === e.at ? ' aria-current="step"' : ""}>${E(t)}${crew[i] && crew[i].name !== crew[i].role ? `<small>${E(crew[i].name)}</small>` : ""}</li>`).join("")}</ol><span>${busy ? `${E(busy.name)} is ${E(doing(busy.doing))}` : s.asks.length ? "Waiting for you" : ""}</span></section>`;
   }
+  html += trail();
   for (const l of s.lines) html += `<p class="aside plug-line">${E(l)}</p>`;
   for (const a of s.asks) {
     const why = a.kind === "gate" ? `<pre${a.why.split("\n").length > 12 ? ' tabindex="0"' : ""}>${E(a.why)}</pre>${a.note ? `<p>${E(a.note)}</p>` : ""}` : a.why ? `<p>${inline(a.why, notes())}</p>` : "", id = E(a.id);
@@ -399,6 +419,7 @@ async function refreshFiles() {
   const id = cur, l = id && (await call("list_files", { id }));
   if (!l || id !== cur) return;
   listing = l;
+  tail();
   $("#n-changed").textContent = l.changed.length || "";
   if (right === "changes") return readWork();
   if (right !== "files") return;

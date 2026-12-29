@@ -10,6 +10,7 @@ drive follow send-work
 
 ## Features
 
+- [Follow a change of plan](tide-clock.md): compare the plans, reopen a saved question and inspect both checks.
 - [Send work out](send-work.md): say what you want, a crew does it, someone else checks it, you decide.
 - [Permissions](permissions.md): the four modes, the judge, and the list of what is always allowed.
 - [Look at the work and keep it](keep-work.md): files, changes, the terminal, bringing work into your branch, pushing it.
