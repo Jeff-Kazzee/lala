@@ -307,9 +307,14 @@ await type("#editor", "my draft");
 // An agent writes a file while someone types in the middle of another one.
 const words = await js("const e = document.querySelector('#editor'); e.setSelectionRange(3, 3); return e.value");
 const here = await js("return document.querySelector('#inbox [data-s][aria-current=true]').dataset.s");
+assert.equal(await js("return document.querySelectorAll('.trail').length"), 0);
+for (const n of [10, 1, 2]) writeFileSync(at(`lala/sessions/${here}/plan-${n}.md`), `# Version ${n}\n`);
 writeFileSync(at(`lala/sessions/${here}/evidence/late.md`), "# Late\n");
 await js("window.__TAURI__.core.invoke('rename', { id: arguments[0], title: 'Make hello.txt' })", here);
 await has("#files .row", "evidence/late.md");
+await has(".trail", "Plan 10");
+assert.deepEqual(await js("return [...document.querySelectorAll('.trail [data-f^=plan-]')].map(e => e.textContent)"), ["Plan 1", "Plan 2", "Plan 10"]);
+assert.equal(await js("return document.querySelector('.trail [data-f*=round]').dataset.f"), "evidence/build-2-round-1.md");
 await type("#editor", "own ");
 assert.equal(await js("return document.querySelector('#editor').value"), words.slice(0, 3) + "own " + words.slice(3), "the cursor stays where it was");
 await click("#r-changes");
@@ -324,6 +329,16 @@ assert.ok(await js("return document.querySelector('#editor').value.includes('my 
 await click("#unedit");
 assert.ok(!existsSync(at("repo/hello.txt")));
 done("changes are shown, a yes saves them on the session's own branch");
+
+await size(680);
+const original = '.trail [data-f="plan-1.md"]';
+await js("const t = document.querySelector('.trail'); t.scrollIntoView({ block: 'center' }); t.querySelector('button').focus()");
+assert.ok(await js("const t = document.querySelector('.trail'); return t.scrollWidth <= t.clientWidth && [...t.querySelectorAll('button')].every(b => b.tabIndex === 0)"));
+await shot("5-record-narrow");
+await type(original, "\uE007");
+await has(".doc", "Version 1");
+await size(1440);
+done("the session record wraps and Enter opens the original plan");
 
 await click("#settle");
 await has("#toast", "Settled.");

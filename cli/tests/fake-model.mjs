@@ -1,5 +1,6 @@
 // A pretend model, so the tests run real Pi processes for free. It plays each role from the words in the task.
 import http from "node:http";
+import { tideClock } from "./tide-clock.mjs";
 const seen = {};
 const plan = (m, tools, ask) => {
   const has = (n) => tools.includes(n);
@@ -27,6 +28,8 @@ const plan = (m, tools, ask) => {
     if (said.startsWith("call ") && step === 0) return JSON.parse(said.slice(5).split("\n\n(Lala's note")[0]);
     if (said.startsWith("call ")) return "Tool said: " + text(m.at(-1)).slice(0, 300);
   }
+  const tide = tideClock({ has, said, step, all, result: text(m.at(-1)) });
+  if (tide) return tide;
   if (has("propose_plan")) return step ? "Read it, please." : ["propose_plan", { plan: "# Plan\n\n1. Make hello.txt" }];
   if (has("start_ensemble")) {
     if (text(m[last]).includes(" finished in ")) return "All done.";

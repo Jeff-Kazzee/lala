@@ -2322,3 +2322,50 @@ fn a_removed_staged_file_is_recoverable_locally_but_excluded_from_push_all() {
     assert_eq!(origin(&w, &["for-each-ref", "refs/lala"]), "");
     assert!(tools::git(&w.repo.with_file_name("remote.git"), &["cat-file", "-e", &blob]).is_err());
 }
+
+#[test]
+fn the_tide_card_waits_for_a_decision_across_restarts() {
+    let w = world();
+    std::fs::write(w.repo.join("README.md"), "# Tide Clock\n").unwrap();
+    tools::git(&w.repo, &["commit", "-am", "Name the clock"]).unwrap();
+    let m = w.open();
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "Make a tide card").unwrap();
+    let change = asked(&m, &id, Kind::Lead);
+    until(&m, &id, "the lead to pause", |m| !m.busy());
+    let original = note(&m, &id, "plan-1.md");
+    assert!(note(&m, &id, "evidence/round-1.md").contains("Passed. 1 of 1"));
+    assert!(!m.own(&id).join("tide.txt").exists());
+    m.close();
+    drop(m);
+
+    let m = w.open();
+    assert_eq!(asked(&m, &id, Kind::Lead).id, change.id);
+    m.answer(&id, &change.id, true).unwrap();
+    assert!(m.answer(&id, &change.id, true).is_err());
+    let end = asked(&m, &id, Kind::End);
+    assert_eq!(end.file.as_deref(), Some("evidence/build-2-round-1.md"));
+    assert!(note(&m, &id, end.file.as_ref().unwrap()).contains("**tide.txt** High tide at 08:20 UTC"));
+    assert!(note(&m, &id, "plan-2.md").contains("You approved UTC"));
+    assert_eq!(saved(&m, &id).0, "");
+    m.answer(&id, &end.id, true).unwrap();
+    until(&m, &id, "the decision to be recorded", |m| !m.busy() && note(m, &id, "decisions.md").contains("one zone"));
+    assert_eq!(note(&m, &id, "plan-1.md"), original);
+    assert_eq!(tools::git(&w.repo, &["show", &format!("lala/{id}:tide.txt")]).unwrap(), "High tide at 08:20 UTC");
+    assert!(!w.repo.join("tide.txt").exists());
+    assert_eq!(tools::git(&w.repo, &["ls-remote", "origin"]).unwrap(), "");
+}
+
+#[test]
+fn declining_the_tide_change_keeps_builder_home() {
+    let w = world();
+    std::fs::write(w.repo.join("README.md"), "# Tide Clock\n").unwrap();
+    tools::git(&w.repo, &["commit", "-am", "Name the clock"]).unwrap();
+    let m = w.open();
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "Make a tide card").unwrap();
+    let change = asked(&m, &id, Kind::Lead);
+    m.answer(&id, &change.id, false).unwrap();
+    until(&m, &id, "the lead to acknowledge the pause", |m| !m.busy() && m.chat(&id, None).1.last().unwrap().text == "Builder stayed paused.");
+    assert_eq!(m.session(&id).unwrap().run.unwrap().number, 1);
+    assert!(!m.dir(&id).join("plan-2.md").exists());
+    assert!(!m.own(&id).join("tide.txt").exists());
+}
