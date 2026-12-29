@@ -27,7 +27,7 @@ export function tideClock({ has, said, step, all, result }) {
   if (has("start_ensemble")) {
     const preview = connection(said, step);
     if (preview) return preview;
-    if (said.startsWith("Make a tide card")) return [
+    if (said === all && said.startsWith("Make a tide card")) return [
       note("goal.md", "# Tide Clock\n\nMake a one-line card for the sample high tide. Keep it in this session."),
       note("plan-1.md", "# Original plan\n\nScout checks the project name. Builder writes High tide at 08:20 in tide.txt. A separate checker reads it."),
       note("connections.md", "# Connection previews\n\nSimulated, read only. No sign-in or network. In a new session type Preview followed by the service name.\n\n" + Object.entries(scopes).map(([n, scope]) => "- Preview " + n + " · " + scope).join("\n")),
@@ -47,6 +47,8 @@ export function tideClock({ has, said, step, all, result }) {
     if (said.startsWith("Build finished in ") && said.includes("Tide Clock card")) return step
       ? "### High tide at 08:20 UTC\n\n" + change + "\n\n- Scout confirmed Tide Clock. Skeptic checked the source.\n- Builder added the zone. Checker read the saved line.\n\nOne explicit zone instead of none. Reader comprehension is unmeasured. Simulated model cost $0."
       : note("decisions.md", change + "\n\nThe accepted card names one zone, up from zero. See evidence/build-2-round-1.md. No reader study was run.");
+    // Never fall through to the default hello.txt exercise after a refusal.
+    if (all.startsWith("Make a tide card") || all.startsWith("Preview ")) return "This demo has no more steps. Start a new session to try again.";
     return;
   }
   const survey = all.includes("Tide Clock survey."), build = all.includes("Tide Clock card.");

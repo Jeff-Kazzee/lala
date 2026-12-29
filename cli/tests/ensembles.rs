@@ -2356,16 +2356,34 @@ fn the_tide_card_waits_for_a_decision_across_restarts() {
 }
 
 #[test]
-fn declining_the_tide_change_keeps_builder_home() {
+fn a_follow_up_after_either_tide_refusal_never_starts_another_job() {
     let w = world();
     std::fs::write(w.repo.join("README.md"), "# Tide Clock\n").unwrap();
     tools::git(&w.repo, &["commit", "-am", "Name the clock"]).unwrap();
     let m = w.open();
-    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "Make a tide card").unwrap();
-    let change = asked(&m, &id, Kind::Lead);
-    m.answer(&id, &change.id, false).unwrap();
-    until(&m, &id, "the lead to acknowledge the pause", |m| !m.busy() && m.chat(&id, None).1.last().unwrap().text == "Builder stayed paused.");
-    assert_eq!(m.session(&id).unwrap().run.unwrap().number, 1);
-    assert!(!m.dir(&id).join("plan-2.md").exists());
-    assert!(!m.own(&id).join("tide.txt").exists());
+    let project = m.add_project(&w.repo).unwrap();
+    for (approve_plan, words) in [(true, "Say 08:20 UTC+0 instead"), (false, "Use UTC")] {
+        let id = m.new_session(&project.id, "Make a tide card").unwrap();
+        let change = asked(&m, &id, Kind::Lead);
+        let goal = note(&m, &id, "goal.md");
+        m.answer(&id, &change.id, approve_plan).unwrap();
+        if approve_plan {
+            let end = asked(&m, &id, Kind::End);
+            m.answer(&id, &end.id, false).unwrap();
+        }
+        until(&m, &id, "the lead to pause", |m| !m.busy());
+        if !approve_plan {
+            assert_eq!(m.chat(&id, None).1.last().unwrap().text, "Builder stayed paused.");
+        }
+        let number = if approve_plan { 2 } else { 1 };
+        assert_eq!(m.session(&id).unwrap().run.unwrap().number, number);
+        assert_eq!(m.dir(&id).join("plan-2.md").exists(), approve_plan);
+        assert_eq!(m.own(&id).join("tide.txt").exists(), approve_plan);
+        m.say(&id, words).unwrap();
+        until(&m, &id, "a reply", |m| !m.busy());
+        assert_eq!(note(&m, &id, "goal.md"), goal);
+        assert_eq!(m.session(&id).unwrap().run.unwrap().number, number);
+        assert!(m.chat(&id, None).1.last().unwrap().text.contains("demo"));
+        assert_eq!(saved(&m, &id).0, "");
+    }
 }
