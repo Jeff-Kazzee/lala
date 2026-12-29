@@ -2486,3 +2486,23 @@ fn a_crew_after_going_back_does_not_wake_up_with_the_memory_of_another() {
     let told = memory(&m, &back, &format!("build-{n}-checker-1"));
     assert!(told.contains("case-after") && !told.contains("case-before") && !told.contains("The report is in"), "{told}");
 }
+
+#[test]
+fn the_lead_hears_only_about_the_report_that_just_finished() {
+    let w = world();
+    let m = w.open();
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "count").unwrap();
+    until(&m, &id, "the lead to rest", |m| !m.busy());
+    let evidence = m.dir(&id).join("evidence");
+    std::fs::create_dir_all(&evidence).unwrap();
+    std::fs::write(evidence.join("report.md"), "# Old").unwrap();
+    for task in ["report case-first", "case-next"] {
+        m.send_ensemble(&id, "research", task, &[]).unwrap();
+        until(&m, &id, "the lead to hear from Research", |m| !m.busy());
+    }
+    let told = memory(&m, &id, "lead");
+    let turns: Vec<_> = told.lines().filter(|l| l.contains("Research finished in")).collect();
+    assert_eq!(turns.len(), 2, "{told}");
+    assert!(turns[0].contains("Its report is evidence/report-round-1.md"), "{}", turns[0]);
+    assert!(!turns[1].contains("Its report is"), "{}", turns[1]);
+}
