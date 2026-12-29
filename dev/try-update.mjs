@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 
 if (!process.env.GITHUB_ACTIONS) throw new Error("This installs Lala and writes to the home folder. It only runs on GitHub's machines.");
 const [fresh, shots] = process.argv.slice(2, 4).map((p) => resolve(p)), way = process.argv[4];
-const WIN = process.platform === "win32", OLD = "0.1.0", NEW = "0.1.1", RELEASE = `https://github.com/Jeff-Kazzee/lala/releases/download/v${OLD}/`;
+const WIN = process.platform === "win32", OLD = "0.1.0", NEW = "0.1.1", RELEASE = `https://github.com/kazzee-labs/lala/releases/download/v${OLD}/`;
 const home = homedir(), lala = join(home, "Lala"), pi = join(home, ".pi/agent"), project = join(home, "Tide Clock"), marker = ["qz7tidemark", "k9lanternx"];
 const { LOCALAPPDATA: local, APPDATA: roaming, ProgramData: everyone, PUBLIC: open4all } = process.env;
 const exe = WIN ? join(local, "Lala/lala-app.exe") : "/usr/bin/lala-app", app = "lala-app.exe";
