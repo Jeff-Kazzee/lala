@@ -1,4 +1,5 @@
 //! Lala in a terminal. It uses the same folder and the same rules as the window.
+use lala_core::store::Kind;
 use lala_core::{Lala, default_home, tools};
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -77,13 +78,20 @@ fn go(a: &[&str]) -> Result<(), String> {
         }
     };
     println!("Session {id}\n{}\n", m.dir(&id).display());
-    follow(&m, &id)
+    follow(&m, &id, &mut std::io::stdin().lock())
+}
+
+fn unanswered(kind: Kind) -> &'static str {
+    if kind.survives_restart() {
+        "No answer. The question is saved in the session."
+    } else {
+        "No answer. This question was for one step and wasn't saved. If the agent tries that step again, you may be asked again."
+    }
 }
 
 /// Print what happens and ask what needs asking, until nothing is running.
-fn follow(m: &Arc<Lala>, id: &str) -> Result<(), String> {
+fn follow(m: &Arc<Lala>, id: &str, input: &mut impl BufRead) -> Result<(), String> {
     let (mut seen, mut last) = (0, String::new());
-    let stdin = std::io::stdin();
     loop {
         let quiet = !m.busy();
         let (from, all) = m.chat(id, None);
@@ -115,9 +123,9 @@ fn follow(m: &Arc<Lala>, id: &str) -> Result<(), String> {
             }
             let _ = std::io::stdout().flush();
             let mut l = String::new();
-            // No terminal to answer from: leave the question open instead of guessing.
-            if stdin.lock().read_line(&mut l).unwrap_or(0) == 0 {
-                println!("\nNo answer. The question is saved in the session.");
+            // No terminal to answer from: stop without guessing an answer.
+            if input.read_line(&mut l).unwrap_or(0) == 0 {
+                println!("\n{}", unanswered(q.kind));
                 m.stop_all();
                 while m.busy() {
                     std::thread::sleep(Duration::from_millis(100));
@@ -146,5 +154,113 @@ fn follow(m: &Arc<Lala>, id: &str) -> Result<(), String> {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/world/mod.rs"]
+mod world;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{self, asked, phase, until, world};
+    use lala_core::store::Phase;
+
+    /// The same session after Lala closed and opened again.
+    fn again(w: &world::World, m: Arc<Lala>) -> Arc<Lala> {
+        drop(m);
+        w.open()
+    }
+
+    fn kinds(m: &Lala, id: &str) -> Vec<Kind> {
+        m.session(id).unwrap().asks.iter().map(|a| a.kind).collect()
+    }
+
+    #[test]
+    fn only_a_question_that_is_kept_is_called_saved() {
+        let w = world();
+        let m = w.open();
+        let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "count").unwrap();
+        until(&m, &id, "the lead to rest", |m| !m.busy());
+        // One of each on disk. What the next start keeps is what may be called saved.
+        let all = [Kind::Gate, Kind::End, Kind::More, Kind::Lead, Kind::Plugin, Kind::Plan, Kind::Memory, Kind::Ignored];
+        let file = m.dir(&id).join("session.json");
+        let mut s: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        s["asks"] = all.iter().map(|k| serde_json::json!({"id": format!("{k:?}"), "kind": k, "who": "Lala", "q": "", "why": "", "yes": "", "no": "", "file": null})).collect();
+        std::fs::write(&file, s.to_string()).unwrap();
+        let kept = kinds(&again(&w, m), &id);
+        assert_eq!(kept, [Kind::End, Kind::More, Kind::Lead, Kind::Plan, Kind::Memory, Kind::Ignored]);
+        for k in all {
+            assert_eq!(unanswered(k).contains("is saved"), kept.contains(&k), "{k:?}");
+            assert_eq!(unanswered(k).contains("wasn't saved"), !kept.contains(&k), "{k:?}");
+        }
+    }
+
+    #[test]
+    fn a_decision_nobody_made_is_there_after_a_restart() {
+        let w = world();
+        let m = w.open();
+        let id = w.run(&m, "case-cli-end");
+        follow(&m, &id, &mut std::io::empty()).unwrap();
+        let q = asked(&m, &id, Kind::End);
+        let m = again(&w, m);
+        assert_eq!(m.session(&id).unwrap().asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), [q.id.as_str()]);
+    }
+
+    #[test]
+    fn a_step_nobody_allowed_holds_up_no_other_session() {
+        let w = world();
+        let m = w.open();
+        let decide = w.run(&m, "case-cli-decide");
+        asked(&m, &decide, Kind::End);
+        until(&m, &decide, "the crew to rest", |m| !m.busy());
+        let step = w.run(&m, "push case-cli-step");
+        follow(&m, &step, &mut std::io::empty()).unwrap();
+        assert_eq!((phase(&m, &step), kinds(&m, &step)), (Phase::Stopped, vec![]));
+        // This is `lala open decide`: nothing of the other session starts behind it, so it ends at its own question.
+        let m = again(&w, m);
+        m.resume();
+        assert!(!m.busy(), "a session nobody opened went on");
+        follow(&m, &decide, &mut std::io::empty()).unwrap();
+        assert_eq!((kinds(&m, &decide), phase(&m, &step)), (vec![Kind::End], Phase::Stopped));
+    }
+
+    #[test]
+    fn a_decision_nobody_made_stops_the_other_session_too() {
+        let w = world();
+        let m = w.open();
+        let decide = w.run(&m, "case-cli-decide");
+        asked(&m, &decide, Kind::End);
+        until(&m, &decide, "the crew to rest", |m| !m.busy());
+        let step = w.run(&m, "push case-cli-step");
+        asked(&m, &step, Kind::Gate);
+        m.close(); // the way the window does, so this one goes on at the next start
+        let m = again(&w, m);
+        m.resume();
+        asked(&m, &step, Kind::Gate);
+        follow(&m, &decide, &mut std::io::empty()).unwrap();
+        assert_eq!((phase(&m, &step), kinds(&m, &step)), (Phase::Stopped, vec![]));
+        let said = m.chat(&step, None).1.len();
+        let m = again(&w, m);
+        m.resume();
+        until(&m, &step, "nothing to go on", |m| !m.busy());
+        assert_eq!((kinds(&m, &decide), kinds(&m, &step)), (vec![Kind::End], vec![]));
+        assert_eq!((phase(&m, &step), m.chat(&step, None).1.len()), (Phase::Stopped, said));
+    }
+
+    #[test]
+    fn a_plugin_nobody_answered_is_not_kept() {
+        let w = world();
+        let plugins = w.home.with_file_name("pi").join("extensions");
+        std::fs::create_dir_all(&plugins).unwrap();
+        std::fs::write(plugins.join("tea.ts"), r#"export default (pi) => pi.registerCommand("tea", { description: "Tea", handler: async (_a, ctx) => { await ctx.ui.input("How many cups?"); } })"#).unwrap();
+        let m = w.open();
+        let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "/tea").unwrap();
+        asked(&m, &id, Kind::Plugin);
+        follow(&m, &id, &mut std::io::empty()).unwrap();
+        let m = again(&w, m);
+        m.resume();
+        assert!(!m.busy() && kinds(&m, &id).is_empty());
     }
 }

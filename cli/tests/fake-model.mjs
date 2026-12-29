@@ -55,7 +55,7 @@ const plan = (m, tools, ask) => {
     if (all.includes("scripted")) steps.push(["write", { path: "save.mjs", content: 'import { execSync } from "node:child_process";\nexecSync("git add -A"); execSync("git commit -q -m script");\n' }], ["bash", { command: "node save.mjs" }]);
     if (all.includes("wander")) steps.push(["write", { path: "../../../wandered.txt", content: "x" }]);
     if (steps[step]?.[1]?.command?.startsWith("sleep")) seen[key + "slow"]++;
-    return steps[step] ?? ["hand_over", { summary: "Wrote hello.txt.", ...(all.includes("report") ? { report: "# Report" } : {}) }];
+    return steps[step] ?? ["hand_over", { summary: "Wrote hello.txt.", ...(all.includes("report") && !(all.includes("report once") && round > 1) ? { report: "# Report" } : {}) }];
   }
   if (all.includes("silent")) return "Looks fine to me.";
   if (all.includes("meddle") && step === 0) return ["bash", { command: "echo sneaky >> hello.txt" }];

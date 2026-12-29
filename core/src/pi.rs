@@ -194,6 +194,15 @@ pub fn memories(dir: &Path, id: &str) -> Vec<PathBuf> {
     v
 }
 
+/// Whether a member of the session's crew number `run` has a memory here.
+pub(crate) fn met(dir: &Path, run: u32) -> bool {
+    let (worker, checker) = (format!("-{run}-worker.jsonl"), format!("-{run}-checker-"));
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|f| {
+        let f = f.file_name().to_string_lossy().into_owned();
+        f.ends_with(&worker) || (f.contains(&checker) && f.ends_with(".jsonl"))
+    })
+}
+
 /// Pi looks for a memory by folder too. When a session gets its own copy of the project the folder changes, and
 /// the agent would forget everything. This finds the memory to carry over, or None when Pi will find one itself.
 fn moved(dir: &Path, id: &str, cwd: &Path) -> Option<PathBuf> {
