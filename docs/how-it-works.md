@@ -15,7 +15,7 @@ When the first crew starts, Lala asks Git for a separate working folder on a bra
 ## What a round checks
 
 1. The worker tries the task and hands over a summary.
-2. A separate checker starts with fresh memory. It gets the task, the summary and access to the files. It gives a verdict and says what it checked.
+2. A separate checker starts with fresh memory. It gets the task, the summary, this round's report if there is one, and access to the files. It gives a verdict and says what it checked.
 3. Lala writes the result under **Files → Notes**. Look for `evidence/round-1.md` on the first run. If the work fails, the worker gets the findings and tries again. It remembers earlier rounds in this run.
 
 A failed check, a missing verdict, an empty list of checks or a change Lala detects in the project during checking fails the round. Avoid editing the copy while the checker works. The comparison uses Git and can miss changes, including ignored files.
@@ -26,7 +26,7 @@ A failed check, a missing verdict, an empty list of checks or a change Lala dete
 
 - **Build** asks **Accept what Build did?** Choose **Accept it** to have Lala commit pending changes in the copy. Review all of **Changes** first. This includes edits you made there too. [Merge separately](get-started.md#check-the-work-and-bring-it-home).
 - **Not yet** ends that run and leaves the files as they are. Send the lead a correction, such as “Keep the first paragraph and change only the title.”
-- **Research** asks for a report with sources in `evidence/report.md`. It finishes without asking. Its agents have a shell and can change files. Lala doesn't commit what is pending in the copy after Research. It says in the chat that the changes aren't saved. Review them in **Changes**.
+- **Research** asks for a report with sources. Each round's report gets its own file, such as `evidence/report-round-1.md`. It finishes without asking. Its agents have a shell and can change files. Lala doesn't commit what is pending in the copy after Research. It says in the chat that the changes aren't saved. Review them in **Changes**.
 
 **Files Git ignores.** Deleting a file leaves earlier versions readable in Git. Before accepting, saving or sharing session work, Lala checks the pending snapshot and every new commit since the session's starting commit, including merged history. It names each ignored file and counts different versions. A path already tracked at the start can still be edited normally. A file Git ignores that stays outside Git can stay on disk.
 

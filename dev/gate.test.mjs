@@ -139,7 +139,7 @@ const kept = join(home, "sessions/s1/evidence");
 process.env.LALA_DRAFTS = kept;
 says = '{"safe": false, "why": "No."}';
 await start("auto", join(home, "hooks2.json"));
-for (const [f, x] of [["post.md", false], ["data.json", false], ["in/deep.md", false], ["round-1.md", true], ["build-2-round-3.md", true], ["../goal.md", true], ["../session.json", true]])
+for (const [f, x] of [["post.md", false], ["data.json", false], ["in/deep.md", false], ["round-1.md", true], ["report-round-1.md", true], ["research-2-report-round-3.md", true], ["build-2-round-3.md", true], ["../goal.md", true], ["../session.json", true]])
   assert.deepEqual([await held("write", { path: join(kept, f) }), judged.length], [x, x && !f.endsWith(".json") ? 1 : 0], `draft ${f}`);
 // A link in the folder's place opens nothing.
 for (const [n, to] of [["s8", home], ["s9", join(home, "..")]]) {

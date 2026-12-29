@@ -1124,13 +1124,15 @@ impl Lala {
             self.remember_rules(&s, true)?;
         }
         let clean = own.is_dir() && self.accepted(&s) && work::loose(&own) == Ok(0);
+        let agents = self.dir(id).join("agents");
         self.edit(id, |s| {
             if crew.is_empty() { s.crews.remove(kind); } else { s.crews.insert(kind.into(), crew); }
             // A new ensemble replaces an unanswered question about the last one.
             s.asks.retain(|a| !matches!(a.kind, Kind::More | Kind::End));
             s.run = Some(Run {
                 ensemble: kind.into(),
-                number: s.run.as_ref().map_or(1, |r| r.number + 1),
+                // After going back to an earlier point, later crews still have their memory here. A new one must not wake up with it.
+                number: (s.run.as_ref().map_or(1, |r| r.number + 1)..).find(|n| !pi::met(&agents, *n)).unwrap_or(1),
                 task,
                 phase: Phase::Work,
                 round: 1,
@@ -1140,6 +1142,7 @@ impl Lala {
                 tokens: 0,
                 tokens_allowed: e.limits.tokens,
                 summary: String::new(),
+                report_hash: None,
                 findings: String::new(),
                 resume: false,
                 clean,
@@ -1197,11 +1200,14 @@ impl Lala {
             if working {
                 let v = got.unwrap_or_default();
                 let summary = v["summary"].as_str().unwrap_or("The worker stopped without a summary.").to_string();
-                if let Some(t) = v["report"].as_str().filter(|t| !t.trim().is_empty()) {
-                    store::write(&self.dir(id).join("evidence/report.md"), t)?;
-                }
+                // Each round's report has a file of its own, so a later one never stands in for it.
+                let report = v["report"].as_str().filter(|t| !t.trim().is_empty()).map(|t| {
+                    let file = record(&r, "report-round", r.round);
+                    store::write(&self.dir(id).join(&file), t).map(|()| files::hash(t.as_bytes()))
+                }).transpose()?;
                 self.edit(id, |s| if let Some(r) = &mut s.run {
                     r.summary = summary;
+                    r.report_hash = report;
                     r.phase = Phase::Check;
                     r.resume = false;
                 })?;
@@ -1226,6 +1232,7 @@ impl Lala {
                 self.edit(id, |s| if let Some(r) = &mut s.run {
                     r.findings = if findings.is_empty() { "The checks did not pass. See the evidence.".into() } else { findings };
                     r.round += 1;
+                    r.report_hash = None;
                     r.phase = Phase::Work;
                     r.resume = false;
                 })?;
@@ -1271,16 +1278,19 @@ impl Lala {
         tools.push(tool.into());
         // The worker remembers earlier rounds. The checker starts fresh each time, so it can't talk itself into a pass.
         let memory = if working { format!("{}-{}-worker", r.ensemble, r.number) } else { format!("{}-{}-checker-{}", r.ensemble, r.number, r.round) };
-        let report = self.dir(&s.id).join("evidence/report.md");
+        // What this round's worker handed over. A report from another round or crew is never mentioned.
+        let handed = || {
+            let more = self.reported(&s.id, r).map(|f| format!("\n\nThe report is in {}.", files::plain(&self.dir(&s.id).join(f)))).unwrap_or_default();
+            format!("\n\n{} says:\n\n{}{more}", e.worker.name, r.summary)
+        };
         let mut prompt = if r.resume {
-            format!("You were interrupted. Carry on from where you stopped, then call {tool}. If you have no memory of this, here is the task again.\n\n{}", r.task)
+            format!("You were interrupted. Carry on from where you stopped, then call {tool}. If you have no memory of this, here is the task again.\n\n{}{}", r.task, if working { String::new() } else { handed() })
         } else if working && r.round > 1 {
             format!("{} did not pass your work. Fix this, then call hand_over again.\n\n{}", e.checker.name, r.findings)
         } else if working {
             format!("The task:\n\n{}", r.task)
         } else {
-            let more = if report.is_file() { format!("\n\nThe report is in {}.", files::plain(&report)) } else { String::new() };
-            format!("The task was:\n\n{}\n\n{} says:\n\n{}{more}", r.task, e.worker.name, r.summary)
+            format!("The task was:\n\n{}{}", r.task, handed())
         };
         let called = if e.worker.name == e.worker.role { String::new() } else {
             let other = if working { &e.checker } else { &e.worker };
@@ -1316,6 +1326,14 @@ impl Lala {
             prompt = format!("You stopped without calling {tool}. Finish anything left, then call {tool}.");
         }
         Ok(())
+    }
+
+    /// Only advertise this round's handoff if the file still matches what the worker supplied.
+    fn reported(&self, id: &str, r: &Run) -> Option<String> {
+        let expected = r.report_hash.as_ref()?;
+        let file = record(r, "report-round", r.round);
+        let bytes = std::fs::read(self.dir(id).join(&file)).ok()?;
+        (files::hash(&bytes) == *expected).then_some(file)
     }
 
     fn more(&self, id: &str, e: &Ensemble, r: &Run, limit: &str) -> Result<(), String> {
@@ -1378,7 +1396,7 @@ impl Lala {
         }
         self.edit(id, |s| if let Some(r) = s.run.as_mut().filter(|r| r.number == number) { r.phase = Phase::Done })?;
         self.write_chat(id, "note", &line);
-        let report = if self.dir(id).join("evidence/report.md").is_file() { " Its report is evidence/report.md in the session folder." } else { "" };
+        let report = self.reported(id, &r).map(|f| format!(" Its report is {f} in the session folder.")).unwrap_or_default();
         // A session started without the lead stays that way until the user talks to it.
         if self.dir(id).join("agents/lead.md").is_file() {
             let yes = if yes.is_some() { ", and the user accepted it" } else { "" };
@@ -1472,7 +1490,12 @@ fn short(text: &str, max: usize) -> String {
 
 /// The file that says how a round went.
 fn report(r: &Run, round: u32) -> String {
-    format!("evidence/{}round-{round}.md", if r.number > 1 { format!("{}-{}-", r.ensemble, r.number) } else { String::new() })
+    record(r, "round", round)
+}
+
+/// A file about one round of one run. Agents can't write over a name that ends like this without a yes.
+fn record(r: &Run, what: &str, round: u32) -> String {
+    format!("evidence/{}{what}-{round}.md", if r.number > 1 { format!("{}-{}-", r.ensemble, r.number) } else { String::new() })
 }
 
 fn evidence(e: &Ensemble, r: &Run, checks: &[Value], good: usize, pass: bool, findings: &str) -> String {

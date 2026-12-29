@@ -19,7 +19,7 @@ Open **Setup → Look and keys**. The bottom of the page shows the folder Lala i
 Inside a session, `session.json` holds the state and questions. `chat.jsonl` holds the conversation. Each line of a `.jsonl` file is one record.
 
 - `goal.md`, `decisions.md` and `plan.md` appear as the lead writes them.
-- `evidence/` holds round records and drafts. A new report can replace `report.md`.
+- `evidence/` holds round records, reports and drafts. Each report has the crew's round in its name, such as `report-round-1.md`. Older sessions may have a `report.md`.
 - `agents/` holds prompts and Pi conversations. `pictures/` holds attachments.
 - `marks.jsonl` and `kept/` help Lala go back to earlier messages. `usage.jsonl` records this session's usage.
 - `ignore-rules.json` keeps the ignore rules and ignored names Lala has seen, including private exclusions. Older sessions can also have a list of names in `ignored`. Keep these records private.

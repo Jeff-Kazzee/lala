@@ -132,6 +132,9 @@ pub struct Run {
     pub tokens: u64,
     pub tokens_allowed: u64,
     pub summary: String,
+    /// Hash of the report handed over in this round, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_hash: Option<String>,
     pub findings: String,
     /// The turn in this phase was cut short, so carry on instead of starting it over.
     pub resume: bool,

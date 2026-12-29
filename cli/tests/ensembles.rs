@@ -2387,3 +2387,102 @@ fn a_follow_up_after_either_tide_refusal_never_starts_another_job() {
         assert_eq!(saved(&m, &id).0, "");
     }
 }
+
+/// Everything one agent was told and said, as Pi keeps it.
+fn memory(m: &Lala, id: &str, agent: &str) -> String {
+    let end = format!("_{agent}.jsonl");
+    std::fs::read_dir(m.dir(id).join("agents")).unwrap().flatten().map(|f| f.path()).filter(|f| f.to_string_lossy().ends_with(&end)).map(|f| std::fs::read_to_string(f).unwrap()).collect()
+}
+
+/// Close Lala, change what it kept of a session, and open it again.
+fn reopened(w: &world::World, m: std::sync::Arc<Lala>, id: &str, change: impl Fn(&mut serde_json::Value)) -> std::sync::Arc<Lala> {
+    m.close();
+    drop(m);
+    let f = w.home.join("sessions").join(id).join("session.json");
+    let mut s: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    change(&mut s);
+    std::fs::write(f, s.to_string()).unwrap();
+    w.open()
+}
+
+#[test]
+fn a_checker_hears_only_of_the_report_of_its_own_round() {
+    let w = world();
+    let m = w.open();
+    let id = w.run(&m, "report once, fail once case-report");
+    asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    let told = |agent: &str| memory(&m, &id, agent);
+    assert!(told("build-1-checker-2").contains("The task was") && !told("build-1-checker-2").contains("The report is in"), "round 2 brought none: {}", told("build-1-checker-2"));
+    assert!(told("build-1-checker-1").contains("evidence/report-round-1.md."), "its own report: {}", told("build-1-checker-1"));
+    assert_eq!(note(&m, &id, "evidence/report-round-1.md"), "# Report");
+    // The next crew brings none, then one brings its own, and the first stays as it was. An old report.md means nothing.
+    std::fs::write(m.dir(&id).join("evidence/report.md"), "# Old").unwrap();
+    std::fs::write(m.dir(&id).join("evidence/report-round-1.md"), "# First").unwrap();
+    for (kind, task) in [("build", "case-none"), ("research", "report case-own")] {
+        m.send_ensemble(&id, kind, task, &[]).unwrap();
+        until(&m, &id, "everyone to rest", |m| !m.busy());
+        if kind == "build" {
+            m.answer(&id, &asked(&m, &id, Kind::End).id, true).unwrap();
+            until(&m, &id, "everyone to rest", |m| !m.busy());
+        }
+    }
+    assert!(told("build-2-checker-1").contains("The task was") && !told("build-2-checker-1").contains("The report is in"), "{}", told("build-2-checker-1"));
+    assert!(told("research-3-checker-1").contains("evidence/research-3-report-round-1.md."), "{}", told("research-3-checker-1"));
+    assert_eq!((note(&m, &id, "evidence/report.md").as_str(), note(&m, &id, "evidence/report-round-1.md").as_str()), ("# Old", "# First"));
+}
+
+#[test]
+fn a_checker_that_starts_again_hears_of_its_own_report_only() {
+    // The report of this round, a missing or edited file, and a session from before Lala kept whose report it is.
+    for (case, has) in [("there", true), ("gone", false), ("changed", false), ("older", false)] {
+        let w = world();
+        let m = w.open();
+        let id = w.run(&m, &format!("report case-again-{case}"));
+        asked(&m, &id, Kind::End);
+        until(&m, &id, "everyone to rest", |m| !m.busy());
+        let dir = m.dir(&id);
+        // Closed in the middle of the check, before the checker remembered anything.
+        let m = reopened(&w, m, &id, |s| {
+            s["run"]["phase"] = "check".into();
+            s["asks"] = serde_json::json!([]);
+            if case == "older" {
+                s["run"].as_object_mut().unwrap().remove("report_hash");
+            }
+        });
+        for f in std::fs::read_dir(dir.join("agents")).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().contains("-checker-")) {
+            std::fs::remove_file(f.path()).unwrap();
+        }
+        std::fs::write(dir.join("evidence/report.md"), "# Someone else's").unwrap();
+        if case == "gone" {
+            std::fs::remove_file(dir.join("evidence/report-round-1.md")).unwrap();
+        } else if case == "changed" {
+            std::fs::write(dir.join("evidence/report-round-1.md"), "# Replaced").unwrap();
+        }
+        m.resume();
+        asked(&m, &id, Kind::End);
+        let told = memory(&m, &id, "build-1-checker-1");
+        assert!(told.contains("You were interrupted") && told.contains("Wrote hello.txt."), "it hears what was handed over: {told}");
+        assert_eq!((told.contains("evidence/report-round-1.md."), told.contains("The report is in")), (has, has), "{case}: {told}");
+    }
+}
+
+#[test]
+fn a_crew_after_going_back_does_not_wake_up_with_the_memory_of_another() {
+    let w = world();
+    let m = w.open();
+    let id = m.new_session(&m.add_project(&w.repo).unwrap().id, "which tools do you have. case-early").unwrap();
+    until(&m, &id, "the lead to rest", |m| !m.busy());
+    m.say(&id, "count one").unwrap();
+    until(&m, &id, "the lead to rest", |m| !m.busy());
+    let at = *m.marks(&id).last().unwrap();
+    m.send_ensemble(&id, "build", "report case-before", &[]).unwrap();
+    asked(&m, &id, Kind::End);
+    until(&m, &id, "everyone to rest", |m| !m.busy());
+    let back = m.fork(&id, Some(at)).unwrap();
+    m.send_ensemble(&back, "build", "case-after", &[]).unwrap();
+    asked(&m, &back, Kind::End);
+    let n = m.session(&back).unwrap().run.unwrap().number;
+    let told = memory(&m, &back, &format!("build-{n}-checker-1"));
+    assert!(told.contains("case-after") && !told.contains("case-before") && !told.contains("The report is in"), "{told}");
+}
