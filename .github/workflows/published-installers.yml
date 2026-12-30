@@ -17,11 +17,14 @@ jobs:
     timeout-minutes: 12
     steps:
       - name: Check the downloaded package and launch the installed app
-        shell: ${{ runner.os == 'Windows' && 'python {0}' || 'python3 {0}' }}
+        shell: bash
         env:
           SCENARIO: ${{ matrix.scenario }}
           HOSTED: ${{ runner.environment }}
         run: |
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          "$py" - <<'PY'
           import hashlib, json, os, platform, plistlib, sqlite3, subprocess, time
           from contextlib import closing
           from pathlib import Path
@@ -169,3 +172,4 @@ jobs:
               if upgrade:
                   assert all(digest(p) == h for p, h in before.items())
                   print("Preserved both projects, four messages, goals, settings and searchable sessions")
+          PY
