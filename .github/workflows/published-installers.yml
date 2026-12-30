@@ -1,0 +1,171 @@
+name: Published installer checks
+on:
+  push:
+    branches: [task/t476-package-checks]
+permissions: {}
+jobs:
+  install:
+    if: github.repository_id == '1511732068' && github.repository == 'kazzee-labs/lala'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, scenario: clean }
+          - { os: macos-15, scenario: clean }
+          - { os: macos-15, scenario: upgrade }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - name: Check the downloaded package and launch the installed app
+        shell: ${{ runner.os == 'Windows' && 'python {0}' || 'python3 {0}' }}
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          HOSTED: ${{ runner.environment }}
+        run: |
+          import hashlib, json, os, platform, plistlib, sqlite3, subprocess, time
+          from contextlib import closing
+          from pathlib import Path
+
+          env = os.environ
+          if not __debug__ or env["HOSTED"] != "github-hosted" or env["GITHUB_ACTIONS"] != "true":
+              raise SystemExit("For disposable GitHub-hosted runners only")
+          win = platform.system() == "Windows"
+          upgrade = env["SCENARIO"] == "upgrade"
+          assert (win and not upgrade) or (platform.system() == "Darwin" and platform.machine() == "arm64")
+          home = Path.home()
+          data = home / "Lala"
+          assert not data.exists() and not (home / "Mazu").exists()
+          assert not any(v in env for v in ("LALA_HOME", "MAZU_HOME"))
+          tmp = Path(env["RUNNER_TEMP"]) / "package-checks"
+          tmp.mkdir()
+          bundle = home / "Applications/Lala.app"
+          exe = Path(env["LOCALAPPDATA"]) / "Lala/lala-app.exe" if win else bundle / "Contents/MacOS/lala-app"
+          assert not exe.exists() and not bundle.exists()
+          if not win:
+              assert not Path("/Applications/Lala.app").exists()
+              bundle.parent.mkdir(exist_ok=True)
+
+          def run(*args):
+              return subprocess.check_output(list(map(str, args)), timeout=150, text=True).strip()
+
+          def digest(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+
+          def install(version, expected):
+              name = "Lala_" + version + ("_x64-setup.exe" if win else "_aarch64.dmg")
+              package = tmp / name
+              url = "https://github.com/kazzee-labs/lala/releases/download/v" + version + "/" + name
+              run("curl.exe" if win else "curl", "-fsSL", "--proto", "=https", "--max-time", "90", "-o", package, url)
+              assert digest(package) == expected
+              print("Verified", name, expected, flush=True)
+              if win:
+                  subprocess.run([str(package), "/S"], check=True, timeout=120)
+                  assert exe.is_file()
+                  assert run("powershell", "-NoProfile", "-Command",
+                             "(Get-Item -LiteralPath ($env:LOCALAPPDATA + '\\Lala\\lala-app.exe')).VersionInfo.ProductVersion").startswith(version)
+              else:
+                  mount = tmp / ("mount-" + version)
+                  mount.mkdir()
+                  run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, package)
+                  try:
+                      app = mount / "Lala.app"
+                      info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+                      assert info["CFBundleIdentifier"] == "dev.jeffkazzee.lala"
+                      assert info["CFBundleShortVersionString"] == version
+                      assert info["CFBundleExecutable"] == exe.name
+                      assert "arm64" in run("lipo", "-archs", app / "Contents/MacOS" / exe.name)
+                      if bundle.exists():
+                          assert upgrade and version == "0.1.1"
+                          bundle.rename(tmp / "previous.app")
+                      run("ditto", app, bundle)
+                      assert digest(exe) == digest(app / "Contents/MacOS" / exe.name)
+                      run("codesign", "--verify", "--deep", "--strict", bundle)
+                  finally:
+                      run("hdiutil", "detach", mount)
+              print("Installed", version, digest(exe), flush=True)
+
+          def seed():
+              data.mkdir()
+              projects = []
+              for i, word in enumerate(("orchard", "harbor")):
+                  folder = tmp / word
+                  folder.mkdir()
+                  run("git", "init", "-q", str(folder))
+                  projects.append(dict(id=word, path=str(folder), name=word.title(), repo=""))
+                  session = data / "sessions" / (word + "-1")
+                  session.mkdir(parents=True)
+                  now = int(time.time()) - 30 + i
+                  meta = dict(id=session.name, project=word, title=word.title(), created=now,
+                              updated=now+1, settled=False, asks=[], run=None, base=None, pending=[])
+                  (session / "session.json").write_text(json.dumps(meta))
+                  (session / "goal.md").write_text("Preserve " + word)
+                  messages = [dict(at=now+j, who=who, text=word+" "+who) for j, who in enumerate(("you", "lala"))]
+                  (session / "chat.jsonl").write_text("".join(json.dumps(m)+"\n" for m in messages))
+              (data / "projects.json").write_text(json.dumps(projects))
+              (data / "settings.json").write_text(json.dumps(dict(mode="ask", notify=False, names="tides")))
+              return {p: digest(p) for p in data.rglob("*") if p.is_file()}
+
+          def launch(shape, ordinary=False):
+              marker = tmp / ("usable-" + str(time.time_ns()))
+              child = dict(env)
+              if not ordinary:
+                  child["LALA_TIMING"] = str(marker)
+              app = subprocess.Popen([str(exe)], env=child)
+              try:
+                  verify(app, shape, marker, ordinary)
+              finally:
+                  if app.poll() is None:
+                      app.terminate()
+                      app.wait(timeout=20)
+
+          def verify(app, shape, marker, ordinary):
+              db = data / "lala.db"
+              for _ in range(60):
+                  time.sleep(1)
+                  assert app.poll() is None
+                  if not ordinary and not (marker.is_file() and marker.read_text().strip().isdigit()):
+                      continue
+                  if not db.is_file():
+                      continue
+                  with closing(sqlite3.connect(db.as_uri()+"?mode=ro", uri=True)) as c:
+                      if c.execute("PRAGMA user_version").fetchone()[0] != shape:
+                          continue
+                      if upgrade:
+                          rows = c.execute("SELECT session,text FROM chat").fetchall()
+                          if len(rows) < 4:
+                              continue
+                          assert sorted(rows) == sorted((w+"-1", w+" "+who) for w in ("orchard","harbor") for who in ("you","lala"))
+                          assert c.execute("SELECT DISTINCT session FROM chat WHERE chat MATCH 'orchard'").fetchall() == [("orchard-1",)]
+                      assert c.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+                  break
+              else:
+                  raise RuntimeError("Database did not reach the expected state")
+              print("Ordinary launch" if ordinary else "Frontend reported usable", flush=True)
+              time.sleep(5)
+              assert app.poll() is None
+              if win:
+                  run("powershell", "-NoProfile", "-Command",
+                      "$p=Get-Process -Id "+str(app.pid)+"; if (!$p.MainWindowHandle -or !$p.Responding -or !$p.CloseMainWindow()) { exit 1 }")
+              else:
+                  run("swift", "-e", "import AppKit\nlet p = NSRunningApplication(processIdentifier: "+str(app.pid)+")!\n"
+                      'precondition(p.bundleIdentifier == "dev.jeffkazzee.lala" && p.isFinishedLaunching && p.terminate())')
+              assert app.wait(timeout=30) == 0
+              print("Launch, database integrity and normal exit passed. Schema", shape, flush=True)
+
+          if upgrade:
+              install("0.1.0", "aba0c4dea28cf065158cd9a03e4763a95fa6ab5ee40b8e98e7d9090bf70a7fca")
+              before = seed()
+              launch(2)
+              assert all(digest(p) == h for p, h in before.items())
+              old_db = digest(data / "lala.db")
+
+          install("0.1.1", "e18ac7b863dd9992de4acc6c4dc525456a1a0d26cd426d28fc0a3b46f47ec3ed" if win
+                  else "5b970bfbec9590a1a6bfb4641ac7ef069f99080b40062c03650558dcd9236e52")
+          if upgrade:
+              assert digest(data / "lala.db") == old_db
+              assert all(digest(p) == h for p, h in before.items())
+          for ordinary in (False, True):
+              launch(3, ordinary)
+              if upgrade:
+                  assert all(digest(p) == h for p, h in before.items())
+                  print("Preserved both projects, four messages, goals, settings and searchable sessions")
